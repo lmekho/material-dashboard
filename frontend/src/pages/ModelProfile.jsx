@@ -1,0 +1,121 @@
+import React, { useEffect, useState } from "react";
+import { useParams, useNavigate } from "react-router-dom";
+import { api } from "@/lib/api";
+import { ArrowLeft, VideoCamera, ChatCircleDots, Gift, Lock, Star, Broadcast } from "@phosphor-icons/react";
+import { motion } from "framer-motion";
+import GiftDrawer from "@/components/GiftDrawer";
+import { toast } from "sonner";
+
+export default function ModelProfile() {
+  const { modelId } = useParams();
+  const nav = useNavigate();
+  const [model, setModel] = useState(null);
+  const [gifts, setGifts] = useState([]);
+  const [showGift, setShowGift] = useState(false);
+
+  useEffect(() => {
+    api.get(`/models/${modelId}`).then((r) => setModel(r.data));
+    api.get("/gifts").then((r) => setGifts(r.data));
+  }, [modelId]);
+
+  if (!model) return <div className="p-6 text-white/60">Loading…</div>;
+
+  return (
+    <div className="pb-32">
+      {/* Hero */}
+      <div className="relative h-[65vh]">
+        <img src={model.photo_url} alt={model.name} className="w-full h-full object-cover" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#050507] via-black/30 to-transparent" />
+        <button data-testid="profile-back" onClick={() => nav(-1)} className="absolute top-4 left-4 w-10 h-10 rounded-full glass grid place-items-center">
+          <ArrowLeft size={20} className="text-white" />
+        </button>
+        {model.is_live && (
+          <div className="absolute top-4 right-4 px-3 py-1.5 rounded-full bg-[#FF2A9D] flex items-center gap-1.5">
+            <Broadcast size={14} weight="fill" className="text-white" />
+            <span className="text-xs font-black text-white uppercase">Live</span>
+          </div>
+        )}
+        <div className="absolute bottom-6 left-4 right-4">
+          <div className="flex items-center gap-2">
+            {model.is_online && <span className="w-3 h-3 rounded-full bg-[#00E676] pulse-dot" />}
+            <h1 className="font-display text-5xl font-black text-white tracking-tighter">{model.name}</h1>
+          </div>
+          <div className="flex items-center gap-3 mt-2 text-white/80">
+            <img src={`https://flagcdn.com/w40/${model.country_code}.png`} className="w-5 h-4" alt="" />
+            <span className="text-sm font-medium">{model.country}</span>
+            <span className="text-white/40">·</span>
+            <Star size={14} weight="fill" className="text-[#F59E0B]" />
+            <span className="text-sm font-mono font-bold">{model.rating?.toFixed(1)}</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="px-5 mt-4">
+        <p className="text-white/70 leading-relaxed">{model.bio}</p>
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          {model.languages?.map((l) => (
+            <span key={l} className="px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-semibold text-white/80">{l}</span>
+          ))}
+        </div>
+
+        {/* Pricing bento */}
+        <div className="mt-5 grid grid-cols-2 gap-3">
+          <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4">
+            <div className="flex items-center gap-2 text-white/50 text-xs uppercase font-bold tracking-widest">
+              <VideoCamera size={14} weight="duotone" /> Video
+            </div>
+            <p className="font-mono font-black text-white text-2xl mt-1">120 <span className="text-sm text-[#F59E0B]">/min</span></p>
+          </div>
+          <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4">
+            <div className="flex items-center gap-2 text-white/50 text-xs uppercase font-bold tracking-widest">
+              <Lock size={14} weight="duotone" /> Private
+            </div>
+            <p className="font-mono font-black text-white text-2xl mt-1">{model.private_price_per_min} <span className="text-sm text-[#F59E0B]">/min</span></p>
+          </div>
+        </div>
+
+        {/* Gifts row */}
+        <p className="text-xs uppercase tracking-widest font-bold text-[#FF2A9D] mt-6">Send a Gift</p>
+        <div className="flex gap-2 mt-2 overflow-x-auto pb-2">
+          {gifts.slice(0, 6).map((g) => (
+            <button
+              key={g.id}
+              data-testid={`profile-gift-${g.id}`}
+              onClick={async () => {
+                try {
+                  await api.post(`/gifts/send/${modelId}`, { gift_id: g.id });
+                  toast.success(`Sent ${g.emoji}`);
+                } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+              }}
+              className="shrink-0 w-20 rounded-2xl bg-[#121217] border border-white/[0.06] p-2 flex flex-col items-center gap-1 active:scale-95"
+            >
+              <span className="text-3xl">{g.emoji}</span>
+              <span className="text-[10px] font-mono font-bold text-[#F59E0B]">{g.cost}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Sticky action bar */}
+      <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[480px] glass p-3 flex gap-2 z-30">
+        <button
+          data-testid="profile-chat"
+          onClick={() => nav(`/app/chat/${modelId}`)}
+          className="flex-1 h-12 rounded-full bg-white/10 border border-white/20 text-white font-bold flex items-center justify-center gap-2"
+        >
+          <ChatCircleDots size={18} weight="fill" /> Chat
+        </button>
+        <button
+          data-testid="profile-call"
+          onClick={() => nav(`/app/call/new/${modelId}`)}
+          className="flex-[2] h-12 rounded-full brand-gradient text-white font-black flex items-center justify-center gap-2 shadow-lg"
+        >
+          <VideoCamera size={20} weight="fill" /> Start Video Call
+        </button>
+      </div>
+
+      <GiftDrawer open={showGift} onClose={() => setShowGift(false)} modelId={modelId} />
+    </div>
+  );
+}

@@ -1,0 +1,80 @@
+import React, { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { api } from "@/lib/api";
+import { Broadcast, VideoCamera, Lock } from "@phosphor-icons/react";
+import { motion } from "framer-motion";
+import { toast } from "sonner";
+import { useAuth } from "@/context/AuthContext";
+
+export default function Live() {
+  const [models, setModels] = useState([]);
+  const nav = useNavigate();
+  const { refreshWallet } = useAuth();
+
+  useEffect(() => {
+    api.get("/live/sessions").then((r) => setModels(r.data));
+  }, []);
+
+  const requestPrivate = async (modelId) => {
+    try {
+      const { data } = await api.post(`/live/${modelId}/private_request`);
+      await refreshWallet();
+      toast.success("Model accepted — entering private show 🔒");
+      nav(`/app/call/${data.id}`);
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Could not start private show");
+    }
+  };
+
+  return (
+    <div className="pb-24">
+      <div className="px-4 pt-4 pb-3">
+        <h1 className="font-display text-3xl font-black text-white">Live Now</h1>
+        <p className="text-white/60 text-sm">Join a broadcast or take a model private</p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 px-3">
+        {models.map((m, i) => (
+          <motion.div
+            key={m.id}
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: i * 0.04 }}
+            data-testid={`live-card-${m.id}`}
+            className="relative rounded-2xl overflow-hidden aspect-[3/4] bg-[#121217] border border-white/[0.05]"
+          >
+            <img src={m.photo_url} alt={m.name} className="w-full h-full object-cover" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
+            <div className="absolute top-2 left-2 px-2 py-1 rounded-full bg-[#FF2A9D] flex items-center gap-1">
+              <Broadcast size={12} weight="fill" className="text-white" />
+              <span className="text-[10px] font-black text-white uppercase">Live</span>
+            </div>
+            <div className="absolute bottom-3 left-3 right-3">
+              <p className="font-display font-bold text-white">{m.name}</p>
+              <p className="text-white/70 text-xs">{m.country}</p>
+              <div className="mt-2 flex gap-2">
+                <button
+                  data-testid={`live-join-${m.id}`}
+                  onClick={() => nav(`/app/model/${m.id}`)}
+                  className="flex-1 h-9 rounded-full bg-white/10 border border-white/20 text-white text-xs font-bold flex items-center justify-center gap-1"
+                >
+                  <VideoCamera size={14} /> Join
+                </button>
+                <button
+                  data-testid={`live-private-${m.id}`}
+                  onClick={() => requestPrivate(m.id)}
+                  className="h-9 px-3 rounded-full brand-gradient text-white text-xs font-bold flex items-center gap-1"
+                >
+                  <Lock size={14} weight="fill" /> {m.private_price_per_min}/min
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        ))}
+        {models.length === 0 && (
+          <p className="col-span-2 text-center text-white/50 py-10">No live sessions right now.</p>
+        )}
+      </div>
+    </div>
+  );
+}
