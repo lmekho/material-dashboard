@@ -1,0 +1,93 @@
+import React, { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
+import { motion } from "framer-motion";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Star, Broadcast } from "@phosphor-icons/react";
+import { api } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
+
+export default function ModelLogin() {
+  const nav = useNavigate();
+  const { setSession } = useAuth();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    try {
+      const { data } = await api.post("/model/auth/login", { email, password });
+      const modelUser = { ...data.model, role: "model" };
+      setSession(data.token, modelUser);
+      toast.success(`Welcome back, ${data.model.name}!`);
+      nav("/model/dashboard");
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Login failed");
+    } finally { setLoading(false); }
+  };
+
+  return (
+    <div className="mobile-shell flex flex-col items-center pt-10 px-6 pb-16">
+      <motion.div
+        initial={{ opacity: 0, y: -20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5 }}
+        className="text-center mb-8"
+      >
+        <div className="inline-flex items-center gap-2">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#FF2A9D] to-[#F59E0B] grid place-items-center shadow-xl">
+            <Star size={26} weight="fill" className="text-white" />
+          </div>
+          <h1 className="font-display text-4xl font-black text-white tracking-tighter">
+            Model<span className="text-brand-gradient"> Studio</span>
+          </h1>
+        </div>
+        <p className="text-white/60 text-sm mt-3">Sign in to your creator dashboard</p>
+      </motion.div>
+
+      <form onSubmit={submit} className="w-full space-y-3">
+        <Input
+          data-testid="model-login-email"
+          type="email" required autoComplete="email"
+          placeholder="Your creator email"
+          value={email} onChange={(e) => setEmail(e.target.value)}
+          className="h-12 bg-[#121217] border-white/10 rounded-full px-5"
+        />
+        <Input
+          data-testid="model-login-password"
+          type="password" required
+          placeholder="Password"
+          value={password} onChange={(e) => setPassword(e.target.value)}
+          className="h-12 bg-[#121217] border-white/10 rounded-full px-5"
+        />
+        <Button
+          data-testid="model-login-submit"
+          type="submit" disabled={loading}
+          className="w-full h-12 rounded-full brand-gradient text-white font-bold shadow-lg"
+        >
+          <Broadcast size={20} weight="fill" className="mr-2" />
+          Enter Model Studio
+        </Button>
+      </form>
+
+      <button
+        onClick={() => nav("/login")}
+        className="mt-8 text-white/40 text-xs hover:text-white/70"
+      >
+        ← Back to main login
+      </button>
+
+      <div className="mt-10 rounded-2xl bg-[#121217] border border-white/[0.06] p-4 w-full">
+        <p className="text-white/50 text-[11px] uppercase tracking-widest font-bold">Demo accounts</p>
+        <p className="text-white/80 text-xs mt-1 font-mono">
+          isil@gomeet.com / Model@123<br />
+          mally@gomeet.com / Model@123<br />
+          bebel@gomeet.com / Model@123
+        </p>
+      </div>
+    </div>
+  );
+}

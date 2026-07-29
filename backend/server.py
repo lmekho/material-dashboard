@@ -68,6 +68,17 @@ async def require_admin(user=Depends(current_user)):
         raise HTTPException(403, "Admin only")
     return user
 
+async def current_model(authorization: Optional[str] = Header(None)) -> dict:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(401, "Missing token")
+    data = decode_token(authorization.split(" ", 1)[1])
+    if data.get("role") != "model":
+        raise HTTPException(403, "Model token required")
+    model = await db.models.find_one({"id": data["sub"]}, {"_id": 0})
+    if not model:
+        raise HTTPException(401, "Model not found")
+    return model
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -102,6 +113,21 @@ class ModelCreateIn(BaseModel):
     private_price_per_min: int = 240
     is_online: bool = True
     tags: List[str] = []
+    login_email: Optional[EmailStr] = None
+    login_password: Optional[str] = None
+
+class ModelLoginIn(BaseModel):
+    email: EmailStr
+    password: str
+
+class ModelUpdateIn(BaseModel):
+    bio: Optional[str] = None
+    languages: Optional[List[str]] = None
+    private_price_per_min: Optional[int] = None
+    photo_url: Optional[str] = None
+    tags: Optional[List[str]] = None
+    is_online: Optional[bool] = None
+    is_live: Optional[bool] = None
 
 class SendMessageIn(BaseModel):
     text: Optional[str] = None
@@ -139,16 +165,16 @@ COIN_PACKAGES = [
 ]
 
 SEED_MODELS = [
-    {"name": "Işıl", "country": "Turkey", "country_code": "tr", "photo_url": "https://images.pexels.com/photos/6835861/pexels-photo-6835861.jpeg", "languages": ["Turkish", "English"], "tags": ["new"]},
-    {"name": "Mally", "country": "Philippines", "country_code": "ph", "photo_url": "https://images.pexels.com/photos/19727017/pexels-photo-19727017.jpeg", "languages": ["English"], "tags": ["popular"]},
-    {"name": "Bebel", "country": "Brazil", "country_code": "br", "photo_url": "https://images.unsplash.com/photo-1603775020644-eb8decd79994", "languages": ["Portuguese", "English"], "tags": []},
-    {"name": "Aline T'attoo", "country": "Brazil", "country_code": "br", "photo_url": "https://images.unsplash.com/photo-1616639943825-e0fbad20a3d3", "languages": ["Portuguese"], "tags": ["live"]},
-    {"name": "Angela", "country": "USA", "country_code": "us", "photo_url": "https://images.unsplash.com/photo-1494790108377-be9c29b29330", "languages": ["English"], "tags": ["popular"]},
-    {"name": "Nurse Karen", "country": "USA", "country_code": "us", "photo_url": "https://images.unsplash.com/photo-1544005313-94ddf0286df2", "languages": ["English"], "tags": ["new"]},
-    {"name": "Milina", "country": "Russia", "country_code": "ru", "photo_url": "https://images.unsplash.com/photo-1524504388940-b1c1722653e1", "languages": ["Russian", "English"], "tags": []},
-    {"name": "Lilit", "country": "Armenia", "country_code": "am", "photo_url": "https://images.unsplash.com/photo-1517841905240-472988babdf9", "languages": ["English"], "tags": []},
-    {"name": "Layla", "country": "UAE", "country_code": "ae", "photo_url": "https://images.unsplash.com/photo-1508214751196-bcfd4ca60f91", "languages": ["Arabic", "English"], "tags": ["arabic"]},
-    {"name": "Putu", "country": "Indonesia", "country_code": "id", "photo_url": "https://images.unsplash.com/photo-1531123897727-8f129e1688ce", "languages": ["English"], "tags": []},
+    {"name": "Işıl", "slug": "isil", "country": "Turkey", "country_code": "tr", "photo_url": "https://images.pexels.com/photos/6835861/pexels-photo-6835861.jpeg", "languages": ["Turkish", "English"], "tags": ["new"]},
+    {"name": "Mally", "slug": "mally", "country": "Philippines", "country_code": "ph", "photo_url": "https://images.pexels.com/photos/19727017/pexels-photo-19727017.jpeg", "languages": ["English"], "tags": ["popular"]},
+    {"name": "Bebel", "slug": "bebel", "country": "Brazil", "country_code": "br", "photo_url": "https://images.unsplash.com/photo-1603775020644-eb8decd79994", "languages": ["Portuguese", "English"], "tags": []},
+    {"name": "Aline T'attoo", "slug": "aline", "country": "Brazil", "country_code": "br", "photo_url": "https://images.unsplash.com/photo-1616639943825-e0fbad20a3d3", "languages": ["Portuguese"], "tags": ["live"]},
+    {"name": "Angela", "slug": "angela", "country": "USA", "country_code": "us", "photo_url": "https://images.unsplash.com/photo-1494790108377-be9c29b29330", "languages": ["English"], "tags": ["popular"]},
+    {"name": "Nurse Karen", "slug": "karen", "country": "USA", "country_code": "us", "photo_url": "https://images.unsplash.com/photo-1544005313-94ddf0286df2", "languages": ["English"], "tags": ["new"]},
+    {"name": "Milina", "slug": "milina", "country": "Russia", "country_code": "ru", "photo_url": "https://images.unsplash.com/photo-1524504388940-b1c1722653e1", "languages": ["Russian", "English"], "tags": []},
+    {"name": "Lilit", "slug": "lilit", "country": "Armenia", "country_code": "am", "photo_url": "https://images.unsplash.com/photo-1517841905240-472988babdf9", "languages": ["English"], "tags": []},
+    {"name": "Layla", "slug": "layla", "country": "UAE", "country_code": "ae", "photo_url": "https://images.unsplash.com/photo-1508214751196-bcfd4ca60f91", "languages": ["Arabic", "English"], "tags": ["arabic"]},
+    {"name": "Putu", "slug": "putu", "country": "Indonesia", "country_code": "id", "photo_url": "https://images.unsplash.com/photo-1531123897727-8f129e1688ce", "languages": ["English"], "tags": []},
 ]
 
 # ---------- Startup: seed ----------
@@ -188,8 +214,8 @@ async def startup():
 
     # Seed models
     if await db.models.count_documents({}) == 0:
-        for m in SEED_MODELS:
-            await db.models.insert_one({
+        for i, m in enumerate(SEED_MODELS):
+            doc = {
                 "id": str(uuid.uuid4()),
                 "name": m["name"],
                 "country": m["country"],
@@ -206,8 +232,24 @@ async def startup():
                 "total_earnings_coins": 0,
                 "rating": 4.7,
                 "created_at": now_iso(),
-            })
-        logger.info(f"Seeded {len(SEED_MODELS)} models")
+            }
+            # First 3 models get login credentials for demo purposes
+            if i < 3:
+                doc["login_email"] = f"{m['slug']}@gomeet.com"
+                doc["password_hash"] = hash_pw("Model@123")
+            await db.models.insert_one(doc)
+        logger.info(f"Seeded {len(SEED_MODELS)} models (first 3 have login credentials)")
+
+    # Ensure existing seeded models have credentials (for previous DBs)
+    for i, seed in enumerate(SEED_MODELS[:3]):
+        email = f"{seed['slug']}@gomeet.com"
+        existing = await db.models.find_one({"name": seed["name"]})
+        if existing and not existing.get("password_hash"):
+            await db.models.update_one(
+                {"id": existing["id"]},
+                {"$set": {"login_email": email, "password_hash": hash_pw("Model@123")}},
+            )
+            logger.info(f"Attached credentials to model {seed['name']} → {email}")
 
 # ---------- Auth ----------
 @api.post("/auth/register")
@@ -298,12 +340,12 @@ async def list_models(filter: Optional[str] = None, q: Optional[str] = None):
             query["languages"] = {"$regex": f"^{filter}$", "$options": "i"}
     if q:
         query["name"] = {"$regex": q, "$options": "i"}
-    docs = await db.models.find(query, {"_id": 0}).to_list(200)
+    docs = await db.models.find(query, {"_id": 0, "password_hash": 0}).to_list(200)
     return docs
 
 @api.get("/models/{model_id}")
 async def get_model(model_id: str):
-    m = await db.models.find_one({"id": model_id}, {"_id": 0})
+    m = await db.models.find_one({"id": model_id}, {"_id": 0, "password_hash": 0})
     if not m:
         raise HTTPException(404, "Model not found")
     return m
@@ -316,19 +358,27 @@ async def live_models():
 # ---------- Admin: manage models ----------
 @api.post("/admin/models")
 async def admin_create_model(body: ModelCreateIn, _=Depends(require_admin)):
+    data = body.model_dump()
+    login_email = data.pop("login_email", None)
+    login_password = data.pop("login_password", None)
     m = {
         "id": str(uuid.uuid4()),
-        **body.model_dump(),
+        **data,
         "is_live": False,
         "rate_per_min": CALL_RATE_PER_MIN,
         "total_earnings_coins": 0,
         "rating": 4.5,
         "created_at": now_iso(),
     }
+    if login_email and login_password:
+        if await db.models.find_one({"login_email": login_email}):
+            raise HTTPException(400, "Model login email already used")
+        m["login_email"] = login_email
+        m["password_hash"] = hash_pw(login_password)
     if not m.get("gallery"):
         m["gallery"] = [m["photo_url"]]
     await db.models.insert_one(m)
-    m.pop("_id", None)
+    m.pop("_id", None); m.pop("password_hash", None)
     return m
 
 @api.delete("/admin/models/{model_id}")
@@ -394,6 +444,88 @@ async def remove_friend(model_id: str, user=Depends(current_user)):
 async def friend_status(model_id: str, user=Depends(current_user)):
     f = await db.friends.find_one({"user_id": user["id"], "model_id": model_id})
     return {"is_friend": bool(f)}
+
+# ---------- Model Auth & Dashboard ----------
+@api.post("/model/auth/login")
+async def model_login(body: ModelLoginIn):
+    m = await db.models.find_one({"login_email": body.email})
+    if not m or not verify_pw(body.password, m.get("password_hash", "")):
+        raise HTTPException(401, "Invalid model credentials")
+    token = sign_token({"sub": m["id"], "role": "model"})
+    m.pop("_id", None); m.pop("password_hash", None)
+    return {"token": token, "model": m}
+
+@api.get("/model/me")
+async def model_me(m=Depends(current_model)):
+    m.pop("password_hash", None)
+    return m
+
+@api.patch("/model/me")
+async def model_update_me(body: ModelUpdateIn, m=Depends(current_model)):
+    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    if updates:
+        await db.models.update_one({"id": m["id"]}, {"$set": updates})
+    doc = await db.models.find_one({"id": m["id"]}, {"_id": 0, "password_hash": 0})
+    return doc
+
+@api.post("/model/live/toggle")
+async def model_toggle_live(m=Depends(current_model)):
+    new_status = not m.get("is_live", False)
+    await db.models.update_one({"id": m["id"]}, {"$set": {"is_live": new_status, "is_online": True}})
+    return {"is_live": new_status}
+
+@api.get("/model/earnings")
+async def model_earnings(m=Depends(current_model)):
+    total = m.get("total_earnings_coins", 0)
+    # Recent calls in the last 30 days
+    calls = await db.calls.find({"model_id": m["id"]}, {"_id": 0}).sort("started_at", -1).to_list(50)
+    gifts = await db.gifts.find({"model_id": m["id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    total_calls = len(calls)
+    total_minutes = sum(max(1, round(c.get("coins_billed", 0) / max(c.get("rate_per_min", 1), 1))) for c in calls)
+    return {
+        "total_earnings_coins": total,
+        "usd_equivalent": round(total * 0.005, 2),  # illustrative: 200 coins ≈ $1
+        "total_calls": total_calls,
+        "total_minutes": total_minutes,
+        "total_gifts": len(gifts),
+        "recent_calls": calls[:10],
+        "recent_gifts": gifts[:10],
+    }
+
+@api.get("/model/incoming_calls")
+async def model_incoming_calls(m=Depends(current_model)):
+    calls = await db.calls.find({"model_id": m["id"], "status": "live"}, {"_id": 0}).sort("started_at", -1).to_list(20)
+    # Enrich with caller info
+    out = []
+    for c in calls:
+        u = await db.users.find_one({"id": c["user_id"]}, {"_id": 0, "password_hash": 0})
+        c["caller"] = {"display_name": u.get("display_name") if u else "User", "avatar_url": u.get("avatar_url") if u else None}
+        # Agora token for the model to join
+        uid = int(str(uuid.uuid4().int)[:9])
+        c["agora"] = {
+            "app_id": os.environ.get("AGORA_APP_ID", ""),
+            "token": build_agora_token(c["channel"], uid),
+            "uid": uid,
+            "channel": c["channel"],
+        }
+        out.append(c)
+    return out
+
+@api.get("/model/messages")
+async def model_messages(m=Depends(current_model)):
+    # group messages by user
+    conv = {}
+    async for msg in db.messages.find({"model_id": m["id"]}).sort("created_at", -1):
+        uid = msg["user_id"]
+        if uid not in conv:
+            conv[uid] = {"user_id": uid, "last_message": msg.get("text") or (msg.get("gift_name") or "Gift"), "last_at": msg["created_at"]}
+    out = []
+    for uid, c in conv.items():
+        u = await db.users.find_one({"id": uid}, {"_id": 0, "password_hash": 0})
+        if u:
+            out.append({**c, "user": u})
+    out.sort(key=lambda x: x["last_at"], reverse=True)
+    return out
 
 # ---------- Wallet / Coins ----------
 @api.get("/wallet/me")
@@ -515,6 +647,14 @@ async def start_call(body: CallStartIn, user=Depends(current_user)):
     await db.models.update_one({"id": body.model_id}, {"$inc": {"total_earnings_coins": int(rate * MODEL_SHARE)}})
     await db.calls.insert_one(call)
     call.pop("_id", None)
+    # Agora credentials for the caller (user)
+    uid = int(str(uuid.uuid4().int)[:9])
+    call["agora"] = {
+        "app_id": os.environ.get("AGORA_APP_ID", ""),
+        "token": build_agora_token(call["channel"], uid),
+        "uid": uid,
+        "channel": call["channel"],
+    }
     return call
 
 @api.post("/calls/{call_id}/tick")
@@ -555,6 +695,13 @@ async def get_call(call_id: str, user=Depends(current_user)):
         raise HTTPException(404, "Not found")
     model = await db.models.find_one({"id": call["model_id"]}, {"_id": 0})
     call["model"] = model
+    uid = int(str(uuid.uuid4().int)[:9])
+    call["agora"] = {
+        "app_id": os.environ.get("AGORA_APP_ID", ""),
+        "token": build_agora_token(call["channel"], uid),
+        "uid": uid,
+        "channel": call["channel"],
+    }
     return call
 
 # ---------- Messages ----------
@@ -638,7 +785,7 @@ async def send_message(model_id: str, body: SendMessageIn, user=Depends(current_
 # ---------- Live streams ----------
 @api.get("/live/sessions")
 async def live_sessions():
-    docs = await db.models.find({"is_live": True}, {"_id": 0}).to_list(50)
+    docs = await db.models.find({"is_live": True}, {"_id": 0, "password_hash": 0}).to_list(50)
     return docs
 
 @api.post("/live/{model_id}/private_request")
@@ -649,7 +796,6 @@ async def private_request(model_id: str, user=Depends(current_user)):
     price = model.get("private_price_per_min", 240)
     if user.get("coins", 0) < price:
         raise HTTPException(402, f"Need at least {price} coins for private show")
-    # For MVP: auto-accept, create a private call
     call = {
         "id": str(uuid.uuid4()),
         "user_id": user["id"],
@@ -665,6 +811,13 @@ async def private_request(model_id: str, user=Depends(current_user)):
     await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -price}})
     await db.models.update_one({"id": model_id}, {"$inc": {"total_earnings_coins": int(price * MODEL_SHARE)}})
     await db.calls.insert_one(call); call.pop("_id", None)
+    uid = int(str(uuid.uuid4().int)[:9])
+    call["agora"] = {
+        "app_id": os.environ.get("AGORA_APP_ID", ""),
+        "token": build_agora_token(call["channel"], uid),
+        "uid": uid,
+        "channel": call["channel"],
+    }
     return call
 
 # ---------- First Impressions ----------
@@ -689,16 +842,31 @@ async def match_decide(body: LikeIn, user=Depends(current_user)):
     # Mutual match: always true if user liked (mocked)
     return {"match": body.liked}
 
-# ---------- Agora token (mock/real) ----------
+# ---------- Agora token (real) ----------
+def build_agora_token(channel: str, uid: int, ttl: int = 3600) -> str:
+    app_id = os.environ.get("AGORA_APP_ID", "")
+    cert = os.environ.get("AGORA_APP_CERTIFICATE", "")
+    if not app_id or not cert:
+        return ""
+    try:
+        from agora_token_builder import RtcTokenBuilder
+        expire_ts = int(time.time()) + ttl
+        # role = 1 (publisher)
+        return RtcTokenBuilder.buildTokenWithUid(app_id, cert, channel, uid, 1, expire_ts)
+    except Exception as e:
+        logger.error(f"Agora token build failed: {e}")
+        return ""
+
 @api.post("/agora/token")
 async def agora_token(payload: dict, user=Depends(current_user)):
     app_id = os.environ.get("AGORA_APP_ID", "")
     cert = os.environ.get("AGORA_APP_CERTIFICATE", "")
-    if not app_id or not cert:
-        # Return mock token, frontend will use mock video
-        return {"app_id": "", "token": "", "mock": True, "channel": payload.get("channel", "")}
-    # Real token generation would go here (agora-token-builder)
-    return {"app_id": app_id, "token": "REAL_TOKEN_PLACEHOLDER", "mock": False, "channel": payload.get("channel", "")}
+    channel = payload.get("channel", "")
+    uid = int(payload.get("uid", 0)) or int(str(uuid.uuid4().int)[:9])
+    if not app_id or not cert or not channel:
+        return {"app_id": app_id, "token": "", "mock": True, "channel": channel, "uid": uid}
+    token = build_agora_token(channel, uid, 3600)
+    return {"app_id": app_id, "token": token, "mock": False, "channel": channel, "uid": uid}
 
 # ---------- Health ----------
 @api.get("/")

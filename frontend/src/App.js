@@ -15,6 +15,9 @@ import CallRoom from "@/pages/CallRoom";
 import Wallet from "@/pages/Wallet";
 import Profile from "@/pages/Profile";
 import AdminPanel from "@/pages/AdminPanel";
+import ModelLogin from "@/pages/ModelLogin";
+import ModelDashboard from "@/pages/ModelDashboard";
+import ModelCallRoom from "@/pages/ModelCallRoom";
 import BottomNav from "@/components/BottomNav";
 import TopBar from "@/components/TopBar";
 
@@ -24,6 +27,7 @@ function ProtectedShell({ hideChrome = false }) {
   if (loading) return <div className="min-h-screen grid place-items-center text-white/60">Loading…</div>;
   if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
   if (user.role === "admin") return <Navigate to="/admin" replace />;
+  if (user.role === "model") return <Navigate to="/model/dashboard" replace />;
   return (
     <div className="mobile-shell">
       {!hideChrome && <TopBar />}
@@ -41,10 +45,19 @@ function AdminGuard() {
   return <Outlet />;
 }
 
+function ModelGuard() {
+  const { user, loading } = useAuth();
+  if (loading) return <div className="min-h-screen grid place-items-center text-white/60">Loading…</div>;
+  if (!user) return <Navigate to="/model/login" replace />;
+  if (user.role !== "model") return <Navigate to="/app/discover" replace />;
+  return <Outlet />;
+}
+
 function LandingRedirect() {
   const { user } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
   if (user.role === "admin") return <Navigate to="/admin" replace />;
+  if (user.role === "model") return <Navigate to="/model/dashboard" replace />;
   return <Navigate to="/app/discover" replace />;
 }
 
@@ -56,8 +69,9 @@ function App() {
         <Routes>
           <Route path="/" element={<LandingRedirect />} />
           <Route path="/login" element={<Login />} />
+          <Route path="/model/login" element={<ModelLogin />} />
 
-          {/* Chromed app */}
+          {/* Chromed user app */}
           <Route element={<ProtectedShell />}>
             <Route path="/app/discover" element={<Discover />} />
             <Route path="/app/live" element={<Live />} />
@@ -77,6 +91,11 @@ function App() {
 
           <Route element={<AdminGuard />}>
             <Route path="/admin" element={<AdminPanel />} />
+          </Route>
+
+          <Route element={<ModelGuard />}>
+            <Route path="/model/dashboard" element={<ModelDashboard />} />
+            <Route path="/model/call/:callId" element={<ModelCallRoom />} />
           </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />

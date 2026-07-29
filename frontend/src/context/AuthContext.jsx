@@ -11,8 +11,19 @@ export function AuthProvider({ children }) {
     const token = localStorage.getItem("gm_token");
     if (!token) { setLoading(false); return; }
     try {
-      const { data } = await api.get("/auth/me");
-      setUser(data);
+      // Decode role from token to pick the right endpoint
+      let role = "user";
+      try {
+        const payload = JSON.parse(atob(token.split(".")[1]));
+        role = payload.role || "user";
+      } catch {}
+      if (role === "model") {
+        const { data } = await api.get("/model/me");
+        setUser({ ...data, role: "model" });
+      } else {
+        const { data } = await api.get("/auth/me");
+        setUser(data);
+      }
     } catch {
       localStorage.removeItem("gm_token");
     } finally {

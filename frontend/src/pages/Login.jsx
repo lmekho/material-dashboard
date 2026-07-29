@@ -84,9 +84,12 @@ export default function Login() {
       </motion.div>
 
       <Tabs defaultValue="user" className="w-full">
-        <TabsList data-testid="login-tabs" className="grid grid-cols-2 w-full bg-[#121217] border border-white/10 rounded-full p-1 h-12">
+        <TabsList data-testid="login-tabs" className="grid grid-cols-3 w-full bg-[#121217] border border-white/10 rounded-full p-1 h-12">
           <TabsTrigger data-testid="tab-user" value="user" className="rounded-full data-[state=active]:bg-white data-[state=active]:text-black font-bold">
-            User Login
+            User
+          </TabsTrigger>
+          <TabsTrigger data-testid="tab-model" value="model" className="rounded-full data-[state=active]:bg-white data-[state=active]:text-black font-bold">
+            Model
           </TabsTrigger>
           <TabsTrigger data-testid="tab-admin" value="admin" className="rounded-full data-[state=active]:bg-white data-[state=active]:text-black font-bold">
             Admin
@@ -191,6 +194,19 @@ export default function Login() {
           <p className="text-white/40 text-[11px] text-center leading-relaxed">
             Admins add models, view earnings, and manage users.
           </p>
+        </TabsContent>
+
+        <TabsContent value="model" className="mt-6 space-y-4">
+          <div className="text-center">
+            <p className="text-white/70 text-sm">Sign in to your Model Studio to go live, set your price, and see earnings.</p>
+            <Button
+              data-testid="btn-goto-model-login"
+              onClick={() => nav("/model/login")}
+              className="w-full h-12 mt-4 rounded-full brand-gradient text-white font-bold shadow-lg"
+            >
+              Open Model Studio →
+            </Button>
+          </div>
         </TabsContent>
       </Tabs>
     </div>
