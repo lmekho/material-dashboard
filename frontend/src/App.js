@@ -18,6 +18,7 @@ import AdminPanel from "@/pages/AdminPanel";
 import ModelLogin from "@/pages/ModelLogin";
 import ModelDashboard from "@/pages/ModelDashboard";
 import ModelCallRoom from "@/pages/ModelCallRoom";
+import ModelOnboarding from "@/pages/ModelOnboarding";
 import BottomNav from "@/components/BottomNav";
 import TopBar from "@/components/TopBar";
 
@@ -95,6 +96,7 @@ function App() {
 
           <Route element={<ModelGuard />}>
             <Route path="/model/dashboard" element={<ModelDashboard />} />
+            <Route path="/model/onboarding" element={<ModelOnboarding />} />
             <Route path="/model/call/:callId" element={<ModelCallRoom />} />
           </Route>
 

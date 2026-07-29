@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
@@ -6,49 +6,105 @@ import { motion } from "framer-motion";
 import { toast } from "sonner";
 import {
   Broadcast, Coins, VideoCamera, Gift, ChatCircleDots,
-  SignOut, Star, Lock, Phone, Sparkle,
+  SignOut, Star, Lock, Phone, Sparkle, Bank, CurrencyBtc, ArrowRight,
+  ShieldCheck, Warning,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
+import { useAppWebSocket } from "@/lib/useAppWebSocket";
+import { playRingtone } from "@/lib/ringtone";
+import IncomingCallModal from "@/components/IncomingCallModal";
 
 export default function ModelDashboard() {
   const { user, setUser, logout } = useAuth();
   const nav = useNavigate();
   const [me, setMe] = useState(null);
   const [earnings, setEarnings] = useState(null);
-  const [incoming, setIncoming] = useState([]);
   const [tab, setTab] = useState("overview");
   const [savedBio, setSavedBio] = useState("");
   const [privatePrice, setPrivatePrice] = useState(240);
+  const [payoutMethod, setPayoutMethod] = useState(null);
+  const [payouts, setPayouts] = useState([]);
+  const [payoutCoins, setPayoutCoins] = useState(2000);
+  const [incoming, setIncoming] = useState(null);
+  const ringStopRef = useRef(null);
 
   const load = async () => {
-    const [{ data: m }, { data: e }, { data: inc }] = await Promise.all([
+    const [{ data: m }, { data: e }] = await Promise.all([
       api.get("/model/me"),
       api.get("/model/earnings"),
-      api.get("/model/incoming_calls"),
     ]);
+    if (m.kyc_status !== "approved") {
+      nav("/model/onboarding");
+      return;
+    }
     setMe(m);
     setEarnings(e);
-    setIncoming(inc);
     setSavedBio(m.bio || "");
     setPrivatePrice(m.private_price_per_min || 240);
+    // Load payout data
+    try {
+      const [{ data: pm }, { data: ps }] = await Promise.all([
+        api.get("/model/payout/method"),
+        api.get("/model/payouts"),
+      ]);
+      setPayoutMethod(pm);
+      setPayouts(ps);
+    } catch {}
   };
 
   useEffect(() => {
     if (!user || user.role !== "model") { nav("/model/login"); return; }
     load();
-    const int = setInterval(() => api.get("/model/incoming_calls").then(({ data }) => setIncoming(data)), 6000);
-    return () => clearInterval(int);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // WebSocket → ring on incoming_call
+  useAppWebSocket((event) => {
+    if (event.type === "incoming_call") {
+      setIncoming(event);
+      // start ringing
+      ringStopRef.current?.();
+      ringStopRef.current = playRingtone();
+    } else if (event.type === "kyc_approved") {
+      toast.success("You're verified! You can now go live 🎉");
+      load();
+    } else if (event.type === "payout_paid") {
+      toast.success(`Payout of $${event.usd_amount} marked paid ✅`);
+      load();
+    }
+  });
+
+  const stopRing = () => { ringStopRef.current?.(); ringStopRef.current = null; };
+
+  const acceptCall = async () => {
+    stopRing();
+    // fetch the model's Agora creds for this call
+    try {
+      const { data } = await api.get("/model/incoming_calls");
+      const call = data.find((c) => c.id === incoming.call_id);
+      if (!call) { toast.error("Call no longer active"); setIncoming(null); return; }
+      sessionStorage.setItem(`gm_agora_${call.id}`, JSON.stringify(call.agora));
+      setIncoming(null);
+      nav(`/model/call/${call.id}`);
+    } catch {
+      toast.error("Failed to join call");
+      setIncoming(null);
+    }
+  };
+
+  const declineCall = () => { stopRing(); setIncoming(null); };
+
   const toggleLive = async () => {
-    const { data } = await api.post("/model/live/toggle");
-    setMe((m) => ({ ...m, is_live: data.is_live }));
-    setUser((u) => (u ? { ...u, is_live: data.is_live } : u));
-    toast.success(data.is_live ? "You are LIVE 🎥" : "Went offline");
+    try {
+      const { data } = await api.post("/model/live/toggle");
+      setMe((m) => ({ ...m, is_live: data.is_live }));
+      toast.success(data.is_live ? "You are LIVE 🎥" : "Went offline");
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Failed");
+    }
   };
 
   const saveProfile = async () => {
@@ -60,22 +116,38 @@ export default function ModelDashboard() {
     toast.success("Profile updated");
   };
 
-  const joinCall = (call) => {
-    // Persist agora token so ModelCallRoom can use it
-    sessionStorage.setItem(`gm_agora_${call.id}`, JSON.stringify(call.agora));
-    nav(`/model/call/${call.id}`);
+  const savePayoutMethod = async (kind, form) => {
+    const { data } = await api.patch("/model/payout/method", { kind, ...form });
+    setPayoutMethod(data.method);
+    toast.success("Payout method saved");
+  };
+
+  const requestPayout = async () => {
+    try {
+      await api.post("/model/payout/request", { coins: parseInt(payoutCoins) });
+      toast.success("Payout requested — you'll be paid within 3 business days");
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Request failed");
+    }
   };
 
   if (!me) return <div className="min-h-screen grid place-items-center text-white/60">Loading…</div>;
 
+  const usdAvailable = ((earnings?.total_earnings_coins || 0) / 200).toFixed(2);
+
   return (
     <div className="min-h-screen bg-[#050507] text-white pb-10">
-      {/* Header */}
       <header className="glass px-5 py-4 flex items-center justify-between sticky top-0 z-30">
         <div className="flex items-center gap-3">
           <img src={me.photo_url} alt={me.name} className="w-11 h-11 rounded-full object-cover ring-2 ring-[#FF2A9D]/40" />
           <div>
-            <p className="font-display font-black text-lg leading-none">{me.name}</p>
+            <p className="font-display font-black text-lg leading-none flex items-center gap-1">
+              {me.name}
+              {me.kyc_status === "approved" && (
+                <ShieldCheck size={16} weight="fill" className="text-[#00E676]" />
+              )}
+            </p>
             <div className="flex items-center gap-1 mt-0.5">
               <img src={`https://flagcdn.com/w20/${me.country_code}.png`} alt="" className="w-3.5 h-2.5" />
               <span className="text-[11px] text-white/60">{me.country}</span>
@@ -85,7 +157,6 @@ export default function ModelDashboard() {
             </div>
           </div>
         </div>
-
         <div className="flex items-center gap-2">
           <button
             data-testid="model-live-toggle"
@@ -110,58 +181,16 @@ export default function ModelDashboard() {
       </header>
 
       <div className="max-w-2xl mx-auto px-5">
-        {/* Incoming calls banner */}
-        {incoming.length > 0 && (
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            data-testid="incoming-calls"
-            className="mt-4 rounded-2xl bg-gradient-to-r from-[#FF2A9D] to-[#7C3AED] p-4 shadow-xl"
-          >
-            <p className="text-white/90 text-xs font-black uppercase tracking-widest">
-              📞 {incoming.length} incoming call{incoming.length > 1 ? "s" : ""}
-            </p>
-            <div className="mt-3 space-y-2">
-              {incoming.map((c) => (
-                <div key={c.id} className="flex items-center gap-3 bg-black/30 rounded-xl p-3">
-                  <img
-                    src={c.caller?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${c.user_id}`}
-                    className="w-10 h-10 rounded-full object-cover"
-                    alt=""
-                  />
-                  <div className="flex-1">
-                    <p className="font-bold text-white text-sm">{c.caller?.display_name || "User"}</p>
-                    <p className="text-white/70 text-xs flex items-center gap-1">
-                      {c.kind === "private" && <Lock size={10} weight="fill" />}
-                      {c.rate_per_min} coins/min
-                    </p>
-                  </div>
-                  <button
-                    data-testid={`join-call-${c.id}`}
-                    onClick={() => joinCall(c)}
-                    className="h-10 px-4 rounded-full bg-[#00E676] text-black font-black text-sm active:scale-95"
-                  >
-                    Join
-                  </button>
-                </div>
-              ))}
-            </div>
-          </motion.div>
-        )}
-
-        {/* Tab strip */}
-        <div className="mt-6 flex gap-2">
-          {["overview", "profile", "history"].map((t) => (
+        <div className="mt-6 flex gap-2 overflow-x-auto no-scrollbar">
+          {["overview", "profile", "payouts", "history"].map((t) => (
             <button
               key={t}
               data-testid={`dash-tab-${t}`}
               onClick={() => setTab(t)}
-              className={`h-9 px-4 rounded-full text-sm font-bold capitalize ${
+              className={`h-9 px-4 rounded-full text-sm font-bold capitalize shrink-0 ${
                 tab === t ? "bg-white text-black" : "bg-white/5 border border-white/10 text-white/70"
               }`}
-            >
-              {t}
-            </button>
+            >{t}</button>
           ))}
         </div>
 
@@ -169,7 +198,7 @@ export default function ModelDashboard() {
           <div className="mt-4 space-y-4">
             <div className="rounded-3xl overflow-hidden relative p-6" style={{ background: "linear-gradient(135deg, #1a1a22 0%, #3d1a2a 100%)" }}>
               <div className="absolute -top-10 -right-10 w-40 h-40 rounded-full bg-[#F59E0B]/30 blur-3xl" />
-              <p className="text-white/60 text-xs uppercase tracking-widest font-bold">Lifetime Earnings</p>
+              <p className="text-white/60 text-xs uppercase tracking-widest font-bold">Available Balance</p>
               <div className="flex items-baseline gap-3 mt-2">
                 <p data-testid="earnings-coins" className="font-mono font-black text-white text-5xl">
                   {earnings.total_earnings_coins}
@@ -177,26 +206,21 @@ export default function ModelDashboard() {
                 <span className="text-[#F59E0B] font-bold text-lg">coins</span>
               </div>
               <p className="text-white/50 text-sm mt-1">
-                ≈ <span className="text-white font-bold">${earnings.usd_equivalent}</span> USD
+                ≈ <span className="text-white font-bold">${usdAvailable}</span> USD ready for payout
               </p>
+              <button
+                data-testid="btn-request-payout"
+                onClick={() => setTab("payouts")}
+                className="mt-4 h-10 px-4 rounded-full bg-white text-black font-bold text-sm inline-flex items-center gap-2"
+              >
+                Request payout <ArrowRight size={14} weight="bold" />
+              </button>
             </div>
 
             <div className="grid grid-cols-3 gap-3">
               <StatCard icon={Phone} label="Calls" value={earnings.total_calls} tid="stat-calls" />
               <StatCard icon={VideoCamera} label="Minutes" value={earnings.total_minutes} tid="stat-minutes" />
               <StatCard icon={Gift} label="Gifts" value={earnings.total_gifts} tid="stat-gifts" />
-            </div>
-
-            <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-5">
-              <h3 className="font-display font-bold text-lg flex items-center gap-2">
-                <Sparkle size={20} weight="duotone" className="text-[#FF2A9D]" />
-                Tips to earn more
-              </h3>
-              <ul className="mt-3 space-y-2 text-sm text-white/70">
-                <li>• Go Live during peak evening hours to attract private-show requests</li>
-                <li>• Reply quickly in chat — engaged fans send bigger gifts 💎</li>
-                <li>• Set a fair private price (200-400 coins/min converts best)</li>
-              </ul>
             </div>
           </div>
         )}
@@ -207,30 +231,23 @@ export default function ModelDashboard() {
               <label className="text-white/50 text-xs uppercase tracking-widest font-bold">Bio</label>
               <Textarea
                 data-testid="profile-bio"
-                value={savedBio}
-                onChange={(e) => setSavedBio(e.target.value)}
-                rows={4}
-                className="mt-2 bg-black/40 border-white/10 text-white"
+                value={savedBio} onChange={(e) => setSavedBio(e.target.value)}
+                rows={4} className="mt-2 bg-black/40 border-white/10 text-white"
               />
             </div>
-
             <div>
               <label className="text-white/50 text-xs uppercase tracking-widest font-bold">
                 Private show price (coins/min)
               </label>
               <Input
-                data-testid="profile-private-price"
-                type="number"
-                min="120" step="10"
-                value={privatePrice}
-                onChange={(e) => setPrivatePrice(e.target.value)}
+                data-testid="profile-private-price" type="number" min="120" step="10"
+                value={privatePrice} onChange={(e) => setPrivatePrice(e.target.value)}
                 className="mt-2 bg-black/40 border-white/10 text-white h-11"
               />
               <p className="text-white/40 text-[11px] mt-1">
-                You earn 50% of every coin billed. Standard call rate is 120 coins/min (fixed).
+                You earn 50% of every coin billed. Standard call rate is 120 coins/min.
               </p>
             </div>
-
             <div className="flex items-center justify-between p-3 bg-black/40 rounded-xl">
               <div>
                 <p className="text-white font-semibold text-sm">Online status</p>
@@ -246,14 +263,25 @@ export default function ModelDashboard() {
                 }}
               />
             </div>
-
             <Button
               data-testid="profile-save"
               onClick={saveProfile}
               className="w-full h-12 rounded-full brand-gradient text-white font-bold shadow-lg"
-            >
-              Save Changes
-            </Button>
+            >Save Changes</Button>
+          </div>
+        )}
+
+        {tab === "payouts" && (
+          <div className="mt-4 space-y-4">
+            <PayoutSection
+              earnings={earnings}
+              method={payoutMethod}
+              onSaveMethod={savePayoutMethod}
+              payoutCoins={payoutCoins}
+              setPayoutCoins={setPayoutCoins}
+              onRequest={requestPayout}
+            />
+            <PayoutHistory payouts={payouts} />
           </div>
         )}
 
@@ -277,7 +305,6 @@ export default function ModelDashboard() {
                 </div>
               ))}
             </div>
-
             <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4">
               <h3 className="font-display font-bold flex items-center gap-2 mb-3">
                 <Gift size={18} weight="duotone" className="text-[#FF2A9D]" /> Recent Gifts
@@ -299,6 +326,8 @@ export default function ModelDashboard() {
           </div>
         )}
       </div>
+
+      <IncomingCallModal call={incoming} onAccept={acceptCall} onDecline={declineCall} />
     </div>
   );
 }
@@ -309,6 +338,137 @@ function StatCard({ icon: Icon, label, value, tid }) {
       <Icon size={18} weight="duotone" className="text-[#FF2A9D] mx-auto" />
       <p className="font-mono font-black text-2xl mt-1">{value}</p>
       <p className="text-white/50 text-[10px] uppercase tracking-widest">{label}</p>
+    </div>
+  );
+}
+
+function PayoutSection({ earnings, method, onSaveMethod, payoutCoins, setPayoutCoins, onRequest }) {
+  const [kind, setKind] = useState(method?.kind || "bank");
+  const [bank, setBank] = useState({
+    bank_name: method?.bank_name || "",
+    account_holder: method?.account_holder || "",
+    account_number: method?.account_number || "",
+    routing_or_iban: method?.routing_or_iban || "",
+  });
+  const [crypto, setCrypto] = useState({
+    crypto_network: method?.crypto_network || "USDT-TRC20",
+    crypto_address: method?.crypto_address || "",
+  });
+  const usd = (payoutCoins / 200).toFixed(2);
+
+  return (
+    <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-5 space-y-4">
+      <div>
+        <h3 className="font-display font-bold text-lg text-white">Payout method</h3>
+        <p className="text-white/50 text-xs mt-0.5">200 coins = $1 USD · Min payout ${(2000/200).toFixed(2)}</p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          data-testid="payout-kind-bank"
+          onClick={() => setKind("bank")}
+          className={`h-11 rounded-full font-bold text-sm flex items-center justify-center gap-2 ${
+            kind === "bank" ? "bg-white text-black" : "bg-white/5 border border-white/10 text-white/70"
+          }`}
+        >
+          <Bank size={16} weight="fill" /> Bank
+        </button>
+        <button
+          data-testid="payout-kind-crypto"
+          onClick={() => setKind("crypto")}
+          className={`h-11 rounded-full font-bold text-sm flex items-center justify-center gap-2 ${
+            kind === "crypto" ? "bg-white text-black" : "bg-white/5 border border-white/10 text-white/70"
+          }`}
+        >
+          <CurrencyBtc size={16} weight="fill" /> Crypto
+        </button>
+      </div>
+
+      {kind === "bank" ? (
+        <div className="space-y-2">
+          <Input data-testid="bank-name" placeholder="Bank name" value={bank.bank_name} onChange={(e) => setBank({...bank, bank_name: e.target.value})} className="h-11 bg-black/40 border-white/10 text-white" />
+          <Input data-testid="account-holder" placeholder="Account holder name" value={bank.account_holder} onChange={(e) => setBank({...bank, account_holder: e.target.value})} className="h-11 bg-black/40 border-white/10 text-white" />
+          <Input data-testid="account-number" placeholder="Account number" value={bank.account_number} onChange={(e) => setBank({...bank, account_number: e.target.value})} className="h-11 bg-black/40 border-white/10 text-white" />
+          <Input data-testid="routing" placeholder="Routing / IBAN / SWIFT" value={bank.routing_or_iban} onChange={(e) => setBank({...bank, routing_or_iban: e.target.value})} className="h-11 bg-black/40 border-white/10 text-white" />
+          <Button
+            data-testid="save-bank"
+            onClick={() => onSaveMethod("bank", bank)}
+            className="w-full h-11 rounded-full brand-gradient text-white font-bold"
+          >Save bank details</Button>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <select
+            data-testid="crypto-network"
+            value={crypto.crypto_network}
+            onChange={(e) => setCrypto({...crypto, crypto_network: e.target.value})}
+            className="w-full h-11 rounded-md bg-black/40 border border-white/10 text-white px-3"
+          >
+            <option value="USDT-TRC20">USDT (TRC20 – Tron)</option>
+            <option value="USDT-ERC20">USDT (ERC20 – Ethereum)</option>
+            <option value="USDC-Polygon">USDC (Polygon)</option>
+            <option value="BTC">Bitcoin (BTC)</option>
+            <option value="ETH">Ethereum (ETH)</option>
+          </select>
+          <Input data-testid="crypto-address" placeholder="Wallet address" value={crypto.crypto_address} onChange={(e) => setCrypto({...crypto, crypto_address: e.target.value})} className="h-11 bg-black/40 border-white/10 text-white font-mono" />
+          <p className="text-white/40 text-[11px]">Double-check the network — sending to the wrong network can lose funds.</p>
+          <Button
+            data-testid="save-crypto"
+            onClick={() => onSaveMethod("crypto", crypto)}
+            className="w-full h-11 rounded-full brand-gradient text-white font-bold"
+          >Save wallet</Button>
+        </div>
+      )}
+
+      <div className="border-t border-white/10 pt-4">
+        <h4 className="font-display font-bold text-white">Request payout</h4>
+        <div className="flex items-center gap-2 mt-2">
+          <Input
+            data-testid="payout-coins"
+            type="number" min="2000" step="100"
+            value={payoutCoins}
+            onChange={(e) => setPayoutCoins(e.target.value)}
+            className="flex-1 h-11 bg-black/40 border-white/10 text-white font-mono"
+          />
+          <div className="glass px-3 h-11 rounded-md flex items-center text-sm font-mono font-bold text-[#F59E0B]">
+            ≈ ${usd}
+          </div>
+        </div>
+        <Button
+          data-testid="request-payout"
+          onClick={onRequest}
+          disabled={!method}
+          className="w-full h-11 mt-3 rounded-full bg-[#00E676] text-black font-black shadow-lg disabled:opacity-40"
+        >
+          {method ? "Request payout" : "Save a payout method first"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function PayoutHistory({ payouts }) {
+  if (!payouts?.length) return null;
+  return (
+    <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4">
+      <h3 className="font-display font-bold text-white mb-3">Payout history</h3>
+      {payouts.map((p) => (
+        <div key={p.id} data-testid={`payout-${p.id}`} className="flex items-center justify-between py-2 border-b border-white/[0.04] last:border-0">
+          <div>
+            <p className="text-white font-semibold text-sm">${p.usd_amount} · {p.coins} coins</p>
+            <p className="text-white/40 text-xs">{new Date(p.created_at).toLocaleString()}</p>
+          </div>
+          <span
+            className={`text-[11px] font-bold px-2 py-1 rounded-full ${
+              p.status === "paid" ? "bg-[#00E676]/20 text-[#00E676]"
+              : p.status === "rejected" ? "bg-red-500/20 text-red-400"
+              : "bg-[#F59E0B]/20 text-[#F59E0B]"
+            }`}
+          >
+            {p.status}
+          </span>
+        </div>
+      ))}
     </div>
   );
 }

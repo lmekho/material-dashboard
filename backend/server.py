@@ -1,11 +1,11 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, Header, Request
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Header, Request, WebSocket, WebSocketDisconnect, UploadFile, File, Query, Response
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
-import os, time, uuid, logging, asyncio
+import os, time, uuid, logging, asyncio, json, requests
 from pathlib import Path
 from pydantic import BaseModel, Field, EmailStr
-from typing import List, Optional, Literal
+from typing import List, Optional, Literal, Dict
 from datetime import datetime, timezone
 import bcrypt, jwt
 
@@ -20,13 +20,94 @@ ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@gomeet.local")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "Admin@123")
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 STRIPE_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
+EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
 
 CALL_RATE_PER_MIN = 120
 SIGNUP_BONUS = 150
 MODEL_SHARE = 0.5  # 50/50 split
+COINS_PER_USD = 200  # 200 coins = $1 for payouts
+MIN_PAYOUT_COINS = 2000  # $10 minimum
+APP_NAME = "gomeet"
 
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]
+
+# ---------- Object Storage ----------
+STORAGE_URL = "https://integrations.emergentagent.com/objstore/api/v1/storage"
+_storage_key: Optional[str] = None
+
+def init_storage() -> Optional[str]:
+    global _storage_key
+    if _storage_key:
+        return _storage_key
+    if not EMERGENT_LLM_KEY:
+        return None
+    try:
+        r = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_LLM_KEY}, timeout=30)
+        r.raise_for_status()
+        _storage_key = r.json()["storage_key"]
+        return _storage_key
+    except Exception as e:
+        logging.error(f"Storage init failed: {e}")
+        return None
+
+def put_object(path: str, data: bytes, content_type: str) -> dict:
+    key = init_storage()
+    if not key:
+        raise HTTPException(500, "Object storage not initialized")
+    r = requests.put(
+        f"{STORAGE_URL}/objects/{path}",
+        headers={"X-Storage-Key": key, "Content-Type": content_type},
+        data=data, timeout=120,
+    )
+    r.raise_for_status()
+    return r.json()
+
+def get_object(path: str) -> tuple:
+    key = init_storage()
+    if not key:
+        raise HTTPException(500, "Object storage not initialized")
+    r = requests.get(
+        f"{STORAGE_URL}/objects/{path}",
+        headers={"X-Storage-Key": key}, timeout=60,
+    )
+    r.raise_for_status()
+    return r.content, r.headers.get("Content-Type", "application/octet-stream")
+
+# ---------- WebSocket Manager ----------
+class ConnectionManager:
+    def __init__(self):
+        self.model_conns: Dict[str, List[WebSocket]] = {}
+        self.user_conns: Dict[str, List[WebSocket]] = {}
+
+    async def connect(self, ws: WebSocket, kind: str, ident: str):
+        await ws.accept()
+        bucket = self.model_conns if kind == "model" else self.user_conns
+        bucket.setdefault(ident, []).append(ws)
+
+    def disconnect(self, ws: WebSocket, kind: str, ident: str):
+        bucket = self.model_conns if kind == "model" else self.user_conns
+        conns = bucket.get(ident, [])
+        if ws in conns:
+            conns.remove(ws)
+        if not conns and ident in bucket:
+            del bucket[ident]
+
+    async def send_to_model(self, model_id: str, event: dict):
+        for ws in list(self.model_conns.get(model_id, [])):
+            try:
+                await ws.send_json(event)
+            except Exception:
+                pass
+
+    async def send_to_user(self, user_id: str, event: dict):
+        for ws in list(self.user_conns.get(user_id, [])):
+            try:
+                await ws.send_json(event)
+            except Exception:
+                pass
+
+manager = ConnectionManager()
 
 app = FastAPI()
 api = APIRouter(prefix="/api")
@@ -147,6 +228,29 @@ class LikeIn(BaseModel):
     target_model_id: str
     liked: bool
 
+class KYCIn(BaseModel):
+    legal_name: str
+    dob: str  # ISO date
+    country: str
+    address: str
+    id_doc_url: str  # storage path
+    selfie_url: str  # storage path
+    additional_photos: List[str] = []
+
+class PayoutMethodIn(BaseModel):
+    kind: Literal["bank", "crypto"]
+    # bank
+    bank_name: Optional[str] = None
+    account_holder: Optional[str] = None
+    account_number: Optional[str] = None
+    routing_or_iban: Optional[str] = None
+    # crypto
+    crypto_network: Optional[str] = None  # e.g. "USDT-TRC20"
+    crypto_address: Optional[str] = None
+
+class PayoutRequestIn(BaseModel):
+    coins: int
+
 # ---------- Static data ----------
 GIFTS = [
     {"id": "rose", "name": "Rose", "cost": 10, "emoji": "🌹"},
@@ -183,6 +287,11 @@ async def startup():
     await db.users.create_index("email", unique=True)
     await db.users.create_index("id", unique=True)
     await db.models.create_index("id", unique=True)
+    try:
+        init_storage()
+        logger.info("Object storage initialized")
+    except Exception as e:
+        logger.warning(f"Object storage init skipped: {e}")
 
     # Seed admin
     admin = await db.users.find_one({"email": ADMIN_EMAIL})
@@ -231,6 +340,7 @@ async def startup():
                 "rate_per_min": CALL_RATE_PER_MIN,
                 "total_earnings_coins": 0,
                 "rating": 4.7,
+                "kyc_status": "approved",  # seed models are pre-verified
                 "created_at": now_iso(),
             }
             # First 3 models get login credentials for demo purposes
@@ -240,16 +350,22 @@ async def startup():
             await db.models.insert_one(doc)
         logger.info(f"Seeded {len(SEED_MODELS)} models (first 3 have login credentials)")
 
-    # Ensure existing seeded models have credentials (for previous DBs)
+    # Ensure existing seeded models have credentials + kyc_approved (for previous DBs)
     for i, seed in enumerate(SEED_MODELS[:3]):
         email = f"{seed['slug']}@gomeet.com"
         existing = await db.models.find_one({"name": seed["name"]})
-        if existing and not existing.get("password_hash"):
-            await db.models.update_one(
-                {"id": existing["id"]},
-                {"$set": {"login_email": email, "password_hash": hash_pw("Model@123")}},
-            )
-            logger.info(f"Attached credentials to model {seed['name']} → {email}")
+        if existing:
+            updates = {}
+            if not existing.get("password_hash"):
+                updates["login_email"] = email
+                updates["password_hash"] = hash_pw("Model@123")
+            if not existing.get("kyc_status"):
+                updates["kyc_status"] = "approved"
+            if updates:
+                await db.models.update_one({"id": existing["id"]}, {"$set": updates})
+                logger.info(f"Backfilled model {seed['name']} with {list(updates.keys())}")
+    # All models with no kyc_status get 'approved' (seed set) for smooth demo
+    await db.models.update_many({"kyc_status": {"$exists": False}}, {"$set": {"kyc_status": "approved"}})
 
 # ---------- Auth ----------
 @api.post("/auth/register")
@@ -470,6 +586,8 @@ async def model_update_me(body: ModelUpdateIn, m=Depends(current_model)):
 
 @api.post("/model/live/toggle")
 async def model_toggle_live(m=Depends(current_model)):
+    if m.get("kyc_status") != "approved":
+        raise HTTPException(403, "Complete KYC verification before going live")
     new_status = not m.get("is_live", False)
     await db.models.update_one({"id": m["id"]}, {"$set": {"is_live": new_status, "is_online": True}})
     return {"is_live": new_status}
@@ -655,6 +773,19 @@ async def start_call(body: CallStartIn, user=Depends(current_user)):
         "uid": uid,
         "channel": call["channel"],
     }
+    # Notify the model over WebSocket (ringtone / accept modal)
+    await manager.send_to_model(body.model_id, {
+        "type": "incoming_call",
+        "call_id": call["id"],
+        "channel": call["channel"],
+        "kind": body.kind,
+        "rate_per_min": rate,
+        "caller": {
+            "id": user["id"],
+            "display_name": user.get("display_name"),
+            "avatar_url": user.get("avatar_url"),
+        },
+    })
     return call
 
 @api.post("/calls/{call_id}/tick")
@@ -841,6 +972,213 @@ async def match_decide(body: LikeIn, user=Depends(current_user)):
     })
     # Mutual match: always true if user liked (mocked)
     return {"match": body.liked}
+
+# ---------- Uploads (photos, KYC docs) ----------
+ALLOWED_MIME = {"image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"}
+
+async def _current_uploader(authorization: Optional[str] = Header(None)) -> dict:
+    """Resolve either a user or a model from the bearer token."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(401, "Missing token")
+    data = decode_token(authorization.split(" ", 1)[1])
+    role = data.get("role", "user")
+    uid = data["sub"]
+    if role == "model":
+        doc = await db.models.find_one({"id": uid})
+        if not doc:
+            raise HTTPException(401, "Model not found")
+        return {"id": uid, "role": "model"}
+    doc = await db.users.find_one({"id": uid})
+    if not doc:
+        raise HTTPException(401, "User not found")
+    return {"id": uid, "role": role}
+
+@api.post("/upload/image")
+async def upload_image(
+    file: UploadFile = File(...),
+    uploader=Depends(_current_uploader),
+):
+    ct = file.content_type or "application/octet-stream"
+    if ct not in ALLOWED_MIME:
+        raise HTTPException(400, f"Unsupported file type: {ct}")
+    data = await file.read()
+    if len(data) > 10 * 1024 * 1024:
+        raise HTTPException(400, "File too large (max 10MB)")
+    ext = file.filename.split(".")[-1].lower() if file.filename and "." in file.filename else "bin"
+    path = f"{APP_NAME}/uploads/{uploader['id']}/{uuid.uuid4().hex}.{ext}"
+    result = put_object(path, data, ct)
+    await db.files.insert_one({
+        "id": str(uuid.uuid4()),
+        "storage_path": result["path"],
+        "uploader_id": uploader["id"],
+        "uploader_role": uploader["role"],
+        "content_type": ct,
+        "size": result.get("size", len(data)),
+        "is_deleted": False,
+        "created_at": now_iso(),
+    })
+    return {"path": result["path"], "size": result.get("size", len(data)), "content_type": ct}
+
+@api.get("/files/{path:path}")
+async def download_file(path: str):
+    """Public download (photos are viewable by anyone with the storage path)."""
+    record = await db.files.find_one({"storage_path": path, "is_deleted": False})
+    if not record:
+        raise HTTPException(404, "File not found")
+    data, ct = get_object(path)
+    return Response(content=data, media_type=record.get("content_type") or ct)
+
+# ---------- Model onboarding / KYC ----------
+@api.get("/model/onboarding/status")
+async def model_onboarding_status(m=Depends(current_model)):
+    return {
+        "kyc_status": m.get("kyc_status", "not_started"),
+        "kyc_rejection_reason": m.get("kyc_rejection_reason"),
+        "has_photo": bool(m.get("photo_url")),
+    }
+
+@api.post("/model/kyc/submit")
+async def model_submit_kyc(body: KYCIn, m=Depends(current_model)):
+    await db.models.update_one(
+        {"id": m["id"]},
+        {"$set": {
+            "kyc_status": "pending",
+            "kyc_data": body.model_dump(),
+            "kyc_submitted_at": now_iso(),
+            "kyc_rejection_reason": None,
+        }},
+    )
+    return {"submitted": True, "status": "pending"}
+
+@api.patch("/model/photos")
+async def model_update_photos(body: dict, m=Depends(current_model)):
+    """Update model's profile photo URL (from /files/... path) and gallery."""
+    updates = {}
+    if "photo_url" in body: updates["photo_url"] = body["photo_url"]
+    if "gallery" in body and isinstance(body["gallery"], list):
+        updates["gallery"] = body["gallery"]
+    if updates:
+        await db.models.update_one({"id": m["id"]}, {"$set": updates})
+    doc = await db.models.find_one({"id": m["id"]}, {"_id": 0, "password_hash": 0})
+    return doc
+
+# ---------- Admin KYC review ----------
+@api.get("/admin/kyc/queue")
+async def admin_kyc_queue(_=Depends(require_admin)):
+    docs = await db.models.find(
+        {"kyc_status": "pending"},
+        {"_id": 0, "password_hash": 0},
+    ).sort("kyc_submitted_at", -1).to_list(200)
+    return docs
+
+@api.post("/admin/kyc/{model_id}/approve")
+async def admin_kyc_approve(model_id: str, _=Depends(require_admin)):
+    await db.models.update_one({"id": model_id}, {"$set": {"kyc_status": "approved", "kyc_rejection_reason": None}})
+    await manager.send_to_model(model_id, {"type": "kyc_approved"})
+    return {"approved": True}
+
+@api.post("/admin/kyc/{model_id}/reject")
+async def admin_kyc_reject(model_id: str, body: dict, _=Depends(require_admin)):
+    reason = body.get("reason", "Rejected — please resubmit with clearer photos.")
+    await db.models.update_one({"id": model_id}, {"$set": {"kyc_status": "rejected", "kyc_rejection_reason": reason}})
+    await manager.send_to_model(model_id, {"type": "kyc_rejected", "reason": reason})
+    return {"rejected": True}
+
+# ---------- Payouts ----------
+@api.patch("/model/payout/method")
+async def set_payout_method(body: PayoutMethodIn, m=Depends(current_model)):
+    method = body.model_dump()
+    await db.models.update_one({"id": m["id"]}, {"$set": {"payout_method": method}})
+    return {"saved": True, "method": method}
+
+@api.get("/model/payout/method")
+async def get_payout_method(m=Depends(current_model)):
+    return m.get("payout_method")
+
+@api.post("/model/payout/request")
+async def request_payout(body: PayoutRequestIn, m=Depends(current_model)):
+    if not m.get("payout_method"):
+        raise HTTPException(400, "Add a payout method first")
+    coins = body.coins
+    if coins < MIN_PAYOUT_COINS:
+        raise HTTPException(400, f"Minimum payout is {MIN_PAYOUT_COINS} coins (${MIN_PAYOUT_COINS/COINS_PER_USD:.2f})")
+    avail = m.get("total_earnings_coins", 0)
+    if coins > avail:
+        raise HTTPException(400, "Not enough earnings")
+    usd = round(coins / COINS_PER_USD, 2)
+    payout = {
+        "id": str(uuid.uuid4()),
+        "model_id": m["id"],
+        "model_name": m["name"],
+        "coins": coins,
+        "usd_amount": usd,
+        "method": m["payout_method"],
+        "status": "pending",  # pending | processing | paid | rejected
+        "created_at": now_iso(),
+    }
+    # Escrow the coins immediately so the model can't double-request
+    await db.models.update_one({"id": m["id"]}, {"$inc": {"total_earnings_coins": -coins}})
+    await db.payouts.insert_one(payout); payout.pop("_id", None)
+    return payout
+
+@api.get("/model/payouts")
+async def model_payouts(m=Depends(current_model)):
+    docs = await db.payouts.find({"model_id": m["id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return docs
+
+@api.get("/admin/payouts")
+async def admin_payouts(_=Depends(require_admin), status: Optional[str] = None):
+    q = {"status": status} if status else {}
+    docs = await db.payouts.find(q, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return docs
+
+@api.post("/admin/payouts/{payout_id}/mark_paid")
+async def admin_mark_paid(payout_id: str, body: dict = None, _=Depends(require_admin)):
+    tx_ref = (body or {}).get("tx_ref", "")
+    await db.payouts.update_one(
+        {"id": payout_id},
+        {"$set": {"status": "paid", "paid_at": now_iso(), "tx_ref": tx_ref}},
+    )
+    p = await db.payouts.find_one({"id": payout_id}, {"_id": 0})
+    if p:
+        await manager.send_to_model(p["model_id"], {"type": "payout_paid", "payout_id": payout_id, "usd_amount": p["usd_amount"]})
+    return {"paid": True}
+
+@api.post("/admin/payouts/{payout_id}/reject")
+async def admin_reject_payout(payout_id: str, body: dict = None, _=Depends(require_admin)):
+    reason = (body or {}).get("reason", "Rejected")
+    p = await db.payouts.find_one({"id": payout_id})
+    if not p:
+        raise HTTPException(404, "Not found")
+    # Refund coins back to model
+    await db.models.update_one({"id": p["model_id"]}, {"$inc": {"total_earnings_coins": p["coins"]}})
+    await db.payouts.update_one({"id": payout_id}, {"$set": {"status": "rejected", "rejection_reason": reason}})
+    return {"rejected": True}
+
+# ---------- Real-time WebSocket ----------
+@app.websocket("/api/ws")
+async def websocket_endpoint(ws: WebSocket, token: str = Query(...)):
+    """Connect with ?token=<jwt>. Model role gets model_conns bucket."""
+    try:
+        data = decode_token(token)
+    except Exception:
+        await ws.close(code=1008); return
+    role = data.get("role", "user")
+    ident = data["sub"]
+    kind = "model" if role == "model" else "user"
+    await manager.connect(ws, kind, ident)
+    try:
+        # Send a hello
+        await ws.send_json({"type": "hello", "role": role})
+        while True:
+            msg = await ws.receive_text()
+            # Optional: keepalive pong
+            if msg == "ping":
+                await ws.send_text("pong")
+    except WebSocketDisconnect:
+        manager.disconnect(ws, kind, ident)
+    except Exception:
+        manager.disconnect(ws, kind, ident)
 
 # ---------- Agora token (real) ----------
 def build_agora_token(channel: str, uid: int, ttl: int = 3600) -> str:

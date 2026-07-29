@@ -23,7 +23,11 @@ export default function ModelLogin() {
       const modelUser = { ...data.model, role: "model" };
       setSession(data.token, modelUser);
       toast.success(`Welcome back, ${data.model.name}!`);
-      nav("/model/dashboard");
+      if (data.model.kyc_status !== "approved") {
+        nav("/model/onboarding");
+      } else {
+        nav("/model/dashboard");
+      }
     } catch (err) {
       toast.error(err.response?.data?.detail || "Login failed");
     } finally { setLoading(false); }
