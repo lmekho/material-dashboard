@@ -7,8 +7,9 @@ import { toast } from "sonner";
 import {
   Broadcast, Coins, VideoCamera, Gift, ChatCircleDots,
   SignOut, Star, Lock, Phone, Sparkle, Bank, CurrencyBtc, ArrowRight,
-  ShieldCheck, Warning,
+  ShieldCheck, Warning, Camera, Trash, ImageSquare, CreditCard, UploadSimple,
 } from "@phosphor-icons/react";
+import { API } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -65,9 +66,18 @@ export default function ModelDashboard() {
   useAppWebSocket((event) => {
     if (event.type === "incoming_call") {
       setIncoming(event);
-      // start ringing
       ringStopRef.current?.();
       ringStopRef.current = playRingtone();
+      // Also show browser notification if tab is hidden
+      if (document.hidden && "Notification" in window && Notification.permission === "granted") {
+        try {
+          const n = new Notification("📞 Incoming call", {
+            body: `${event.caller?.display_name || "Someone"} · ${event.rate_per_min} coins/min`,
+            tag: "incoming-call",
+          });
+          n.onclick = () => { window.focus(); n.close(); };
+        } catch {}
+      }
     } else if (event.type === "kyc_approved") {
       toast.success("You're verified! You can now go live 🎉");
       load();
@@ -76,6 +86,13 @@ export default function ModelDashboard() {
       load();
     }
   });
+
+  // Request Web Notifications permission once on mount
+  useEffect(() => {
+    if ("Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission();
+    }
+  }, []);
 
   const stopRing = () => { ringStopRef.current?.(); ringStopRef.current = null; };
 
@@ -226,7 +243,9 @@ export default function ModelDashboard() {
         )}
 
         {tab === "profile" && (
-          <div className="mt-4 rounded-2xl bg-[#121217] border border-white/[0.06] p-5 space-y-4">
+          <div className="mt-4 space-y-4">
+            <PhotoGallery me={me} onChange={(m) => setMe(m)} />
+            <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-5 space-y-4">
             <div>
               <label className="text-white/50 text-xs uppercase tracking-widest font-bold">Bio</label>
               <Textarea
@@ -269,10 +288,12 @@ export default function ModelDashboard() {
               className="w-full h-12 rounded-full brand-gradient text-white font-bold shadow-lg"
             >Save Changes</Button>
           </div>
+          </div>
         )}
 
         {tab === "payouts" && (
           <div className="mt-4 space-y-4">
+            <StripeConnectBanner />
             <PayoutSection
               earnings={earnings}
               method={payoutMethod}
@@ -338,6 +359,158 @@ function StatCard({ icon: Icon, label, value, tid }) {
       <Icon size={18} weight="duotone" className="text-[#FF2A9D] mx-auto" />
       <p className="font-mono font-black text-2xl mt-1">{value}</p>
       <p className="text-white/50 text-[10px] uppercase tracking-widest">{label}</p>
+    </div>
+  );
+}
+
+function PhotoGallery({ me, onChange }) {
+  const [uploading, setUploading] = useState(false);
+  const gallery = me.gallery || [];
+
+  const upload = async (file) => {
+    setUploading(true);
+    const token = localStorage.getItem("gm_token");
+    const form = new FormData(); form.append("file", file);
+    try {
+      const res = await fetch(`${API}/upload/image`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+      });
+      if (!res.ok) throw new Error("Upload failed");
+      const { path } = await res.json();
+      const { data: updated } = await import("@/lib/api").then((m) => m.api.post("/model/photos/add", { path }));
+      onChange(updated);
+      toast.success("Photo added to gallery");
+    } catch (e) {
+      toast.error("Upload failed");
+    } finally { setUploading(false); }
+  };
+
+  const setPrimary = async (url) => {
+    const { data: updated } = await import("@/lib/api").then((m) => m.api.post("/model/photos/set_primary", { url }));
+    onChange(updated);
+    toast.success("Primary photo updated");
+  };
+
+  const remove = async (url) => {
+    if (!window.confirm("Remove this photo?")) return;
+    const { data: updated } = await import("@/lib/api").then((m) => m.api.delete("/model/photos", { data: { url } }));
+    onChange(updated);
+    toast.success("Removed");
+  };
+
+  return (
+    <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-5">
+      <div className="flex items-center justify-between mb-3">
+        <h3 className="font-display font-bold text-lg text-white flex items-center gap-2">
+          <ImageSquare size={20} weight="duotone" className="text-[#FF2A9D]" />
+          Photo gallery
+        </h3>
+        <label
+          data-testid="add-photo"
+          className={`h-9 px-4 rounded-full font-bold text-sm inline-flex items-center gap-1 cursor-pointer ${
+            uploading ? "bg-white/10 text-white/40" : "brand-gradient text-white"
+          }`}
+        >
+          {uploading ? "Uploading…" : <><Camera size={14} weight="fill" /> Add photo</>}
+          <input
+            type="file" accept="image/*" className="hidden"
+            onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
+          />
+        </label>
+      </div>
+      <p className="text-white/50 text-xs mb-3">
+        Upload from device · Tap a photo to set it as your profile pic
+      </p>
+      {gallery.length === 0 ? (
+        <div className="border-2 border-dashed border-white/10 rounded-2xl p-8 text-center">
+          <UploadSimple size={36} weight="duotone" className="text-white/30 mx-auto" />
+          <p className="text-white/50 text-sm mt-2">Add your first photo</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-3 gap-2">
+          {gallery.map((url, i) => {
+            const isPrimary = url === me.photo_url;
+            return (
+              <div key={url + i} className="relative aspect-square rounded-xl overflow-hidden group">
+                <img src={url.startsWith("http") ? url : `${API.replace('/api','')}${url}`} alt="" className="w-full h-full object-cover" />
+                {isPrimary && (
+                  <div className="absolute top-1 left-1 px-2 py-0.5 rounded-full bg-[#FF2A9D] text-[9px] font-black text-white uppercase">
+                    Main
+                  </div>
+                )}
+                <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1">
+                  {!isPrimary && (
+                    <button
+                      data-testid={`set-primary-${i}`}
+                      onClick={() => setPrimary(url)}
+                      className="text-[10px] font-bold px-2 py-1 rounded-full bg-white text-black"
+                    >Set main</button>
+                  )}
+                  <button
+                    data-testid={`remove-photo-${i}`}
+                    onClick={() => remove(url)}
+                    className="text-[10px] font-bold px-2 py-1 rounded-full bg-red-600 text-white flex items-center gap-1"
+                  ><Trash size={10} weight="bold" /> Remove</button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StripeConnectBanner() {
+  const [status, setStatus] = useState(null);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    import("@/lib/api").then((m) => m.api.get("/model/stripe/status").then(({ data }) => setStatus(data)));
+  }, []);
+
+  const startOnboarding = async () => {
+    setLoading(true);
+    try {
+      const { data } = await import("@/lib/api").then((m) => m.api.post("/model/stripe/connect_link"));
+      window.open(data.onboarding_url, "_blank");
+    } catch (e) {
+      toast.error("Stripe Connect isn't enabled on the sandbox yet. Ask the platform to enable it, or use manual bank details below.");
+    } finally { setLoading(false); }
+  };
+
+  if (status?.connected && status?.payouts_enabled) {
+    return (
+      <div className="rounded-2xl bg-[#00E676]/10 border border-[#00E676]/30 p-4 flex items-center gap-3">
+        <ShieldCheck size={24} weight="fill" className="text-[#00E676]" />
+        <div className="flex-1">
+          <p className="font-display font-bold text-white">Stripe Connect linked</p>
+          <p className="text-white/60 text-xs">You'll be paid automatically to your bank when admin approves your payout.</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-2xl bg-gradient-to-r from-[#635BFF]/20 to-[#7C3AED]/20 border border-[#635BFF]/40 p-4">
+      <div className="flex items-start gap-3">
+        <CreditCard size={26} weight="duotone" className="text-[#B794F4] shrink-0" />
+        <div className="flex-1">
+          <p className="font-display font-bold text-white">Get paid automatically with Stripe</p>
+          <p className="text-white/60 text-xs mt-1">
+            Link your Stripe Connect account and admin-approved payouts go straight to your bank — no manual processing.
+          </p>
+          <button
+            data-testid="stripe-connect-btn"
+            disabled={loading}
+            onClick={startOnboarding}
+            className="mt-3 h-9 px-4 rounded-full bg-white text-black font-bold text-sm inline-flex items-center gap-1"
+          >
+            {loading ? "Opening…" : <>Connect with Stripe →</>}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

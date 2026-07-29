@@ -1,7 +1,7 @@
 import React from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useNavigate } from "react-router-dom";
-import { SignOut, Wallet, Gear, Heart, Coin } from "@phosphor-icons/react";
+import { SignOut, Wallet, Gear, Heart, Coin, Ticket } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 
 export default function Profile() {
@@ -19,6 +19,13 @@ export default function Profile() {
         />
         <h2 className="font-display text-2xl font-black text-white mt-3">{user.display_name}</h2>
         <p className="text-white/50 text-sm">{user.email}</p>
+
+        {user.country_code && (
+          <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10">
+            <img src={`https://flagcdn.com/w20/${user.country_code}.png`} alt="" className="w-4 h-3" />
+            <span className="text-white/70 text-xs">{user.country}{user.city ? ` · ${user.city}` : ""}</span>
+          </div>
+        )}
 
         <div className="mt-5 flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-black/30 border border-white/10 w-fit mx-auto">
           <Coin size={18} weight="fill" className="text-[#F59E0B]" />
@@ -38,11 +45,21 @@ export default function Profile() {
           <span className="text-white/40">›</span>
         </button>
         <button
+          data-testid="profile-support"
+          onClick={() => nav("/app/support")}
+          className="flex items-center gap-3 p-4 rounded-2xl bg-[#121217] border border-white/[0.06] hover:border-white/20"
+        >
+          <Ticket size={22} weight="duotone" className="text-[#FF2A9D]" />
+          <span className="text-white font-semibold flex-1 text-left">Support & tickets</span>
+          <span className="text-white/40">›</span>
+        </button>
+        <button
           data-testid="profile-favorites"
+          onClick={() => nav("/app/messages")}
           className="flex items-center gap-3 p-4 rounded-2xl bg-[#121217] border border-white/[0.06]"
         >
           <Heart size={22} weight="duotone" className="text-[#FF2A9D]" />
-          <span className="text-white font-semibold flex-1 text-left">Favorites</span>
+          <span className="text-white font-semibold flex-1 text-left">Friends & Favorites</span>
           <span className="text-white/40">›</span>
         </button>
         <button

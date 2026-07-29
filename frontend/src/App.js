@@ -14,6 +14,7 @@ import ModelProfile from "@/pages/ModelProfile";
 import CallRoom from "@/pages/CallRoom";
 import Wallet from "@/pages/Wallet";
 import Profile from "@/pages/Profile";
+import Support from "@/pages/Support";
 import AdminPanel from "@/pages/AdminPanel";
 import ModelLogin from "@/pages/ModelLogin";
 import ModelDashboard from "@/pages/ModelDashboard";
@@ -80,6 +81,7 @@ function App() {
             <Route path="/app/messages" element={<Messages />} />
             <Route path="/app/wallet" element={<Wallet />} />
             <Route path="/app/profile" element={<Profile />} />
+            <Route path="/app/support" element={<Support />} />
             <Route path="/app/model/:modelId" element={<ModelProfile />} />
           </Route>
 

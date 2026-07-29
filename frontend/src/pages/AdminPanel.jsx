@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import {
   Trash, Plus, Users, VideoCamera, Coins, SignOut, ShieldCheck, ShieldWarning,
-  Bank, CurrencyBtc, Check, X,
+  Bank, CurrencyBtc, Check, X, Ticket, PaperPlaneRight, PencilSimple,
 } from "@phosphor-icons/react";
 
 export default function AdminPanel() {
@@ -19,6 +19,8 @@ export default function AdminPanel() {
   const [users, setUsers] = useState([]);
   const [kycQueue, setKycQueue] = useState([]);
   const [payouts, setPayouts] = useState([]);
+  const [tickets, setTickets] = useState([]);
+  const [activeTicket, setActiveTicket] = useState(null);
   const [tab, setTab] = useState("models");
   const [form, setForm] = useState({
     name: "", country: "", country_code: "us", bio: "", photo_url: "",
@@ -27,18 +29,24 @@ export default function AdminPanel() {
   });
 
   const loadAll = async () => {
-    const [s, m, u, k, p] = await Promise.all([
+    const [s, m, u, k, p, t] = await Promise.all([
       api.get("/admin/stats"),
       api.get("/models"),
       api.get("/admin/users"),
       api.get("/admin/kyc/queue"),
       api.get("/admin/payouts"),
+      api.get("/admin/tickets"),
     ]);
     setStats(s.data);
     setModels(m.data);
     setUsers(u.data);
     setKycQueue(k.data);
     setPayouts(p.data);
+    setTickets(t.data);
+    if (activeTicket) {
+      const fresh = t.data.find((x) => x.id === activeTicket.id);
+      if (fresh) setActiveTicket(fresh);
+    }
   };
 
   useEffect(() => {
@@ -100,6 +108,35 @@ export default function AdminPanel() {
     loadAll();
   };
 
+  const adjustCoins = async (u) => {
+    const raw = window.prompt(`Adjust coins for ${u.email}. Enter positive to add, negative to subtract:`, "500");
+    if (!raw) return;
+    const delta = parseInt(raw);
+    if (Number.isNaN(delta)) { toast.error("Not a number"); return; }
+    const reason = window.prompt("Reason?", "Manual adjustment") || "";
+    await api.post(`/admin/users/${u.id}/adjust_coins`, { delta, reason });
+    toast.success(`Adjusted ${delta > 0 ? "+" : ""}${delta} coins`);
+    loadAll();
+  };
+
+  const deleteUser = async (u) => {
+    if (!window.confirm(`Delete user ${u.email}? This is permanent.`)) return;
+    await api.delete(`/admin/users/${u.id}`);
+    toast.success("User deleted");
+    loadAll();
+  };
+
+  const replyTicket = async (ticketId, message) => {
+    await api.post(`/tickets/${ticketId}/reply`, { message });
+    loadAll();
+  };
+
+  const closeTicket = async (ticketId) => {
+    await api.patch(`/admin/tickets/${ticketId}/status`, { status: "resolved" });
+    toast.success("Ticket resolved");
+    loadAll();
+  };
+
   return (
     <div className="min-h-screen bg-[#050507] text-white">
       <header className="glass px-6 py-4 flex items-center justify-between sticky top-0 z-10">
@@ -129,6 +166,7 @@ export default function AdminPanel() {
             ["models", "Models"],
             ["kyc", `KYC${kycQueue.length ? ` (${kycQueue.length})` : ""}`],
             ["payouts", `Payouts${payouts.filter((p) => p.status === "pending").length ? ` (${payouts.filter((p) => p.status === "pending").length})` : ""}`],
+            ["tickets", `Tickets${tickets.filter((t) => t.status !== "resolved" && t.status !== "closed").length ? ` (${tickets.filter((t) => t.status !== "resolved" && t.status !== "closed").length})` : ""}`],
             ["users", "Users"],
           ].map(([t, label]) => (
             <button
@@ -285,30 +323,156 @@ export default function AdminPanel() {
         )}
 
         {tab === "users" && (
-          <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4">
+          <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4 overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-white/50 text-xs uppercase tracking-widest border-b border-white/10">
-                  <th className="text-left py-2">Email</th>
-                  <th className="text-left">Role</th>
+                  <th className="text-left py-2">User</th>
+                  <th className="text-left">Country</th>
                   <th className="text-right">Coins</th>
                   <th className="text-left">Provider</th>
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {users.map((u) => (
-                  <tr key={u.id} className="border-b border-white/[0.03]">
-                    <td className="py-2">{u.email}</td>
-                    <td>{u.role}</td>
+                  <tr key={u.id} data-testid={`user-row-${u.id}`} className="border-b border-white/[0.03]">
+                    <td className="py-2">
+                      <div>
+                        <p className="font-semibold">{u.display_name || u.email}</p>
+                        <p className="text-white/40 text-xs">{u.email} · {u.role}</p>
+                      </div>
+                    </td>
+                    <td>
+                      {u.country_code ? (
+                        <div className="flex items-center gap-1">
+                          <img src={`https://flagcdn.com/w20/${u.country_code}.png`} alt="" className="w-4 h-3" />
+                          <span className="text-white/80 text-xs">{u.country || u.country_code.toUpperCase()}</span>
+                        </div>
+                      ) : <span className="text-white/30 text-xs">—</span>}
+                    </td>
                     <td className="text-right font-mono font-bold text-[#F59E0B]">{u.coins ?? 0}</td>
-                    <td>{u.provider || "email"}</td>
+                    <td className="text-white/60 text-xs">{u.provider || "email"}</td>
+                    <td className="text-right">
+                      {u.role !== "admin" && (
+                        <div className="inline-flex gap-1">
+                          <button
+                            data-testid={`adjust-coins-${u.id}`}
+                            onClick={() => adjustCoins(u)}
+                            className="h-8 px-3 rounded-full bg-[#F59E0B]/20 text-[#F59E0B] font-bold text-xs inline-flex items-center gap-1"
+                            title="Adjust coins"
+                          ><Coins size={12} weight="fill" /> ± coins</button>
+                          <button
+                            data-testid={`delete-user-${u.id}`}
+                            onClick={() => deleteUser(u)}
+                            className="h-8 w-8 grid place-items-center rounded-full bg-red-600/20 text-red-400 border border-red-500/30"
+                            title="Delete user"
+                          ><Trash size={12} weight="bold" /></button>
+                        </div>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
+
+        {tab === "tickets" && (
+          <TicketsPanel
+            tickets={tickets}
+            active={activeTicket}
+            setActive={setActiveTicket}
+            onReply={replyTicket}
+            onClose={closeTicket}
+          />
+        )}
       </div>
+    </div>
+  );
+}
+
+function TicketsPanel({ tickets, active, setActive, onReply, onClose }) {
+  const [reply, setReply] = useState("");
+  if (active) {
+    return (
+      <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-5">
+        <div className="flex items-center gap-3 mb-4">
+          <button data-testid="admin-ticket-back" onClick={() => setActive(null)} className="text-white/60 hover:text-white text-xs">← Back to list</button>
+          <div className="flex-1 text-right">
+            <button
+              data-testid="admin-ticket-resolve"
+              onClick={() => { onClose(active.id); setActive(null); }}
+              className="h-8 px-3 rounded-full bg-[#00E676] text-black font-bold text-xs"
+            >Mark resolved</button>
+          </div>
+        </div>
+        <div className="border-b border-white/10 pb-3 mb-3">
+          <p className="font-display font-bold text-white text-lg">{active.subject}</p>
+          <p className="text-white/50 text-xs">{active.user_email} · {active.category} · {active.status}</p>
+        </div>
+        <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+          {active.messages.map((m) => (
+            <div key={m.id} className={`flex ${m.sender === "admin" ? "justify-end" : "justify-start"}`}>
+              <div className={`max-w-[75%] px-4 py-2 rounded-2xl ${
+                m.sender === "admin"
+                  ? "bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] text-white"
+                  : "bg-black/40 border border-white/10 text-white"
+              }`}>
+                <p className="text-[10px] font-bold uppercase mb-1 opacity-70">{m.sender === "admin" ? "Support" : m.sender_name}</p>
+                <p className="text-sm whitespace-pre-wrap">{m.text}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-4 flex gap-2">
+          <input
+            data-testid="admin-ticket-reply"
+            value={reply} onChange={(e) => setReply(e.target.value)}
+            placeholder="Reply to user…"
+            className="flex-1 h-11 bg-black/40 border border-white/10 rounded-full px-4 text-white outline-none focus:border-[#FF2A9D]"
+          />
+          <button
+            data-testid="admin-ticket-send"
+            onClick={() => { if (reply.trim()) { onReply(active.id, reply); setReply(""); } }}
+            className="w-11 h-11 rounded-full brand-gradient grid place-items-center"
+          ><PaperPlaneRight size={18} weight="fill" className="text-white" /></button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      {tickets.length === 0 && (
+        <div className="text-center py-14 text-white/50">
+          <Ticket size={48} weight="duotone" className="mx-auto text-white/20" />
+          <p className="mt-3">No support tickets.</p>
+        </div>
+      )}
+      {tickets.map((t) => (
+        <button
+          key={t.id}
+          data-testid={`admin-ticket-${t.id}`}
+          onClick={() => setActive(t)}
+          className="w-full text-left rounded-2xl bg-[#121217] border border-white/[0.06] p-4 hover:border-white/20"
+        >
+          <div className="flex items-start justify-between">
+            <div>
+              <p className="font-bold text-white">{t.subject}</p>
+              <p className="text-white/50 text-xs">{t.user_email} · {t.category}</p>
+            </div>
+            <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${
+              t.status === "open" ? "bg-[#F59E0B]/20 text-[#F59E0B]"
+              : t.status === "pending_user" ? "bg-[#7C3AED]/20 text-[#B794F4]"
+              : t.status === "resolved" ? "bg-[#00E676]/20 text-[#00E676]"
+              : "bg-white/10 text-white/50"
+            }`}>{t.status}</span>
+          </div>
+          <p className="text-white/60 text-xs mt-2 line-clamp-1">
+            {t.messages[t.messages.length - 1]?.text}
+          </p>
+        </button>
+      ))}
     </div>
   );
 }

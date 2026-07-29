@@ -163,6 +163,48 @@ async def current_model(authorization: Optional[str] = Header(None)) -> dict:
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
+# ---------- IP Geolocation ----------
+def geolocate_ip(ip: str) -> dict:
+    """Best-effort IP → country lookup. Returns {country, country_code, city, ip}."""
+    if not ip or ip.startswith("127.") or ip.startswith("10.") or ip.startswith("192.168.") or ip == "::1":
+        return {"ip": ip, "country": None, "country_code": None, "city": None}
+    try:
+        r = requests.get(f"http://ip-api.com/json/{ip}?fields=status,country,countryCode,city", timeout=3)
+        d = r.json()
+        if d.get("status") == "success":
+            return {
+                "ip": ip,
+                "country": d.get("country"),
+                "country_code": (d.get("countryCode") or "").lower(),
+                "city": d.get("city"),
+            }
+    except Exception as e:
+        logging.warning(f"Geolocate {ip} failed: {e}")
+    return {"ip": ip, "country": None, "country_code": None, "city": None}
+
+def client_ip(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else ""
+
+# ---------- Push notifications ----------
+def send_web_push(user_id: str, payload: dict):
+    """Stub for real FCM/APNs. Currently only saves to DB so the frontend
+    can display the alert via Web Notifications API on next WS delivery."""
+    try:
+        # Fire-and-forget: real FCM SDK integration would live here once
+        # FIREBASE_SERVICE_ACCOUNT is provided. For now we just log.
+        logger.info(f"[push stub] to={user_id} payload={payload}")
+    except Exception as e:
+        logger.error(f"Push send failed: {e}")
+
+# ---------- Stripe Connect ----------
+def stripe_client():
+    import stripe
+    stripe.api_key = STRIPE_KEY
+    return stripe
+
 # ---------- Schemas ----------
 class RegisterIn(BaseModel):
     email: EmailStr
@@ -227,6 +269,22 @@ class TopupIn(BaseModel):
 class LikeIn(BaseModel):
     target_model_id: str
     liked: bool
+
+class AdjustCoinsIn(BaseModel):
+    delta: int
+    reason: Optional[str] = None
+
+class TicketIn(BaseModel):
+    subject: str
+    body: str
+    category: Optional[str] = "general"  # general | billing | technical | model_report | abuse
+
+class TicketReplyIn(BaseModel):
+    message: str
+
+class FCMTokenIn(BaseModel):
+    token: str
+    platform: Literal["web", "ios", "android"] = "web"
 
 class KYCIn(BaseModel):
     legal_name: str
@@ -369,9 +427,10 @@ async def startup():
 
 # ---------- Auth ----------
 @api.post("/auth/register")
-async def register(body: RegisterIn):
+async def register(body: RegisterIn, request: Request):
     if await db.users.find_one({"email": body.email}):
         raise HTTPException(400, "Email already registered")
+    geo = geolocate_ip(client_ip(request))
     user = {
         "id": str(uuid.uuid4()),
         "email": body.email,
@@ -381,6 +440,10 @@ async def register(body: RegisterIn):
         "avatar_url": f"https://api.dicebear.com/7.x/avataaars/svg?seed={body.email}",
         "coins": SIGNUP_BONUS,
         "provider": "email",
+        "signup_ip": geo["ip"],
+        "country": geo["country"],
+        "country_code": geo["country_code"],
+        "city": geo["city"],
         "created_at": now_iso(),
     }
     await db.users.insert_one(user)
@@ -389,14 +452,20 @@ async def register(body: RegisterIn):
     return {"token": token, "user": user}
 
 @api.post("/auth/login")
-async def login(body: LoginIn):
+async def login(body: LoginIn, request: Request):
     user = await db.users.find_one({"email": body.email})
     if not user or not verify_pw(body.password, user.get("password_hash", "")):
         raise HTTPException(401, "Invalid credentials")
     if user.get("role") == "admin":
         raise HTTPException(403, "Use admin login")
+    geo = geolocate_ip(client_ip(request))
+    updates = {"last_ip": geo["ip"], "last_seen_at": now_iso()}
+    if geo["country_code"] and not user.get("country_code"):
+        updates.update({"country": geo["country"], "country_code": geo["country_code"], "city": geo["city"]})
+    await db.users.update_one({"id": user["id"]}, {"$set": updates})
     token = sign_token({"sub": user["id"], "role": user.get("role", "user")})
     user.pop("password_hash", None); user.pop("_id", None)
+    user.update(updates)
     return {"token": token, "user": user}
 
 @api.post("/auth/google")
@@ -563,12 +632,19 @@ async def friend_status(model_id: str, user=Depends(current_user)):
 
 # ---------- Model Auth & Dashboard ----------
 @api.post("/model/auth/login")
-async def model_login(body: ModelLoginIn):
+async def model_login(body: ModelLoginIn, request: Request):
     m = await db.models.find_one({"login_email": body.email})
     if not m or not verify_pw(body.password, m.get("password_hash", "")):
         raise HTTPException(401, "Invalid model credentials")
+    geo = geolocate_ip(client_ip(request))
+    updates = {"last_ip": geo["ip"], "last_seen_at": now_iso()}
+    if geo["country_code"]:
+        updates["detected_country_code"] = geo["country_code"]
+        updates["detected_country"] = geo["country"]
+    await db.models.update_one({"id": m["id"]}, {"$set": updates})
     token = sign_token({"sub": m["id"], "role": "model"})
     m.pop("_id", None); m.pop("password_hash", None)
+    m.update(updates)
     return {"token": token, "model": m}
 
 @api.get("/model/me")
@@ -786,6 +862,14 @@ async def start_call(body: CallStartIn, user=Depends(current_user)):
             "avatar_url": user.get("avatar_url"),
         },
     })
+    # If model has no live WebSocket, attempt push (FCM stub for now)
+    if not manager.model_conns.get(body.model_id):
+        send_web_push(body.model_id, {
+            "type": "incoming_call",
+            "title": f"Incoming call from {user.get('display_name') or 'a viewer'}",
+            "body": f"{rate} coins/min · Tap to accept",
+            "call_id": call["id"],
+        })
     return call
 
 @api.post("/calls/{call_id}/tick")
@@ -1154,6 +1238,265 @@ async def admin_reject_payout(payout_id: str, body: dict = None, _=Depends(requi
     await db.models.update_one({"id": p["model_id"]}, {"$inc": {"total_earnings_coins": p["coins"]}})
     await db.payouts.update_one({"id": payout_id}, {"$set": {"status": "rejected", "rejection_reason": reason}})
     return {"rejected": True}
+
+# ---------- Model photos (device uploads) ----------
+def _abs_file_url(path: str) -> str:
+    if not path: return path
+    if path.startswith("http"): return path
+    # Return a relative /api/files/... path; frontend prepends REACT_APP_BACKEND_URL
+    return f"/api/files/{path}"
+
+@api.post("/model/photos/add")
+async def model_add_photo(body: dict, m=Depends(current_model)):
+    """Append a newly-uploaded photo to the gallery (and optionally set as main)."""
+    path = body.get("path")
+    make_primary = body.get("make_primary", False)
+    if not path:
+        raise HTTPException(400, "path required")
+    url = _abs_file_url(path)
+    updates = {"$push": {"gallery": url}}
+    if make_primary:
+        updates["$set"] = {"photo_url": url}
+    await db.models.update_one({"id": m["id"]}, updates)
+    doc = await db.models.find_one({"id": m["id"]}, {"_id": 0, "password_hash": 0})
+    return doc
+
+@api.post("/model/photos/set_primary")
+async def model_set_primary(body: dict, m=Depends(current_model)):
+    url = body.get("url")
+    if not url:
+        raise HTTPException(400, "url required")
+    await db.models.update_one({"id": m["id"]}, {"$set": {"photo_url": url}})
+    doc = await db.models.find_one({"id": m["id"]}, {"_id": 0, "password_hash": 0})
+    return doc
+
+@api.delete("/model/photos")
+async def model_delete_photo(body: dict, m=Depends(current_model)):
+    url = body.get("url")
+    if not url:
+        raise HTTPException(400, "url required")
+    await db.models.update_one({"id": m["id"]}, {"$pull": {"gallery": url}})
+    # If we deleted the primary, replace with next available
+    fresh = await db.models.find_one({"id": m["id"]})
+    if fresh.get("photo_url") == url:
+        new_primary = (fresh.get("gallery") or [None])[0]
+        if new_primary:
+            await db.models.update_one({"id": m["id"]}, {"$set": {"photo_url": new_primary}})
+    doc = await db.models.find_one({"id": m["id"]}, {"_id": 0, "password_hash": 0})
+    return doc
+
+# ---------- Admin: user management ----------
+@api.post("/admin/users/{user_id}/adjust_coins")
+async def admin_adjust_coins(user_id: str, body: AdjustCoinsIn, _=Depends(require_admin)):
+    u = await db.users.find_one({"id": user_id})
+    if not u:
+        raise HTTPException(404, "User not found")
+    new_balance = max(0, (u.get("coins", 0)) + body.delta)
+    delta = new_balance - u.get("coins", 0)
+    await db.users.update_one({"id": user_id}, {"$set": {"coins": new_balance}})
+    await db.transactions.insert_one({
+        "id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "type": "admin_adjust",
+        "coins": delta,
+        "reason": body.reason or "Admin adjustment",
+        "created_at": now_iso(),
+    })
+    # Notify user in real-time if connected
+    await manager.send_to_user(user_id, {
+        "type": "coins_adjusted", "delta": delta, "balance": new_balance,
+        "reason": body.reason or "Admin adjustment",
+    })
+    return {"balance": new_balance, "delta": delta}
+
+@api.delete("/admin/users/{user_id}")
+async def admin_delete_user(user_id: str, _=Depends(require_admin)):
+    u = await db.users.find_one({"id": user_id})
+    if not u:
+        raise HTTPException(404, "User not found")
+    if u.get("role") == "admin":
+        raise HTTPException(400, "Cannot delete admin")
+    await db.users.delete_one({"id": user_id})
+    # Cascade: remove friends, messages, tickets for cleanliness
+    await db.friends.delete_many({"user_id": user_id})
+    await db.messages.delete_many({"user_id": user_id})
+    return {"deleted": True}
+
+# ---------- Support Tickets ----------
+@api.post("/tickets")
+async def create_ticket(body: TicketIn, user=Depends(current_user)):
+    ticket = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        "user_email": user["email"],
+        "user_name": user.get("display_name"),
+        "subject": body.subject,
+        "category": body.category,
+        "status": "open",  # open | pending_user | resolved | closed
+        "created_at": now_iso(),
+        "updated_at": now_iso(),
+        "messages": [{
+            "id": str(uuid.uuid4()),
+            "sender": "user",
+            "sender_id": user["id"],
+            "sender_name": user.get("display_name") or user["email"],
+            "text": body.body,
+            "created_at": now_iso(),
+        }],
+    }
+    await db.tickets.insert_one(ticket)
+    ticket.pop("_id", None)
+    return ticket
+
+@api.get("/tickets")
+async def list_my_tickets(user=Depends(current_user)):
+    docs = await db.tickets.find({"user_id": user["id"]}, {"_id": 0}).sort("updated_at", -1).to_list(100)
+    return docs
+
+@api.get("/tickets/{ticket_id}")
+async def get_ticket(ticket_id: str, user=Depends(current_user)):
+    t = await db.tickets.find_one({"id": ticket_id}, {"_id": 0})
+    if not t:
+        raise HTTPException(404, "Not found")
+    if user.get("role") != "admin" and t["user_id"] != user["id"]:
+        raise HTTPException(403, "Not your ticket")
+    return t
+
+@api.post("/tickets/{ticket_id}/reply")
+async def reply_ticket(ticket_id: str, body: TicketReplyIn, user=Depends(current_user)):
+    t = await db.tickets.find_one({"id": ticket_id})
+    if not t:
+        raise HTTPException(404, "Not found")
+    if user.get("role") != "admin" and t["user_id"] != user["id"]:
+        raise HTTPException(403, "Not your ticket")
+    is_admin = user.get("role") == "admin"
+    msg = {
+        "id": str(uuid.uuid4()),
+        "sender": "admin" if is_admin else "user",
+        "sender_id": user["id"],
+        "sender_name": user.get("display_name") or user["email"],
+        "text": body.message,
+        "created_at": now_iso(),
+    }
+    new_status = "pending_user" if is_admin else "open"
+    await db.tickets.update_one({"id": ticket_id}, {
+        "$push": {"messages": msg},
+        "$set": {"updated_at": now_iso(), "status": new_status},
+    })
+    # Notify the counterparty
+    if is_admin:
+        await manager.send_to_user(t["user_id"], {"type": "ticket_reply", "ticket_id": ticket_id, "message": body.message})
+    return {"sent": True}
+
+@api.get("/admin/tickets")
+async def admin_list_tickets(status: Optional[str] = None, _=Depends(require_admin)):
+    q = {}
+    if status: q["status"] = status
+    docs = await db.tickets.find(q, {"_id": 0}).sort("updated_at", -1).to_list(500)
+    return docs
+
+@api.patch("/admin/tickets/{ticket_id}/status")
+async def admin_ticket_status(ticket_id: str, body: dict, _=Depends(require_admin)):
+    status = body.get("status")
+    if status not in ("open", "pending_user", "resolved", "closed"):
+        raise HTTPException(400, "Bad status")
+    await db.tickets.update_one({"id": ticket_id}, {"$set": {"status": status, "updated_at": now_iso()}})
+    return {"updated": True}
+
+# ---------- Stripe Connect Express ----------
+@api.post("/model/stripe/connect_link")
+async def stripe_connect_link(m=Depends(current_model)):
+    if not STRIPE_KEY:
+        raise HTTPException(500, "Stripe not configured")
+    stripe = stripe_client()
+    frontend_url = os.environ.get("FRONTEND_URL", "https://live-model-connect.preview.emergentagent.com")
+    account_id = m.get("stripe_account_id")
+    try:
+        if not account_id:
+            account = stripe.Account.create(
+                type="express",
+                capabilities={"transfers": {"requested": True}},
+                metadata={"model_id": m["id"], "model_name": m.get("name", "")},
+                email=m.get("login_email"),
+            )
+            account_id = account.id
+            await db.models.update_one({"id": m["id"]}, {"$set": {"stripe_account_id": account_id}})
+        link = stripe.AccountLink.create(
+            account=account_id,
+            refresh_url=f"{frontend_url}/model/dashboard?stripe=refresh",
+            return_url=f"{frontend_url}/model/dashboard?stripe=return",
+            type="account_onboarding",
+        )
+        return {"onboarding_url": link.url, "account_id": account_id}
+    except Exception as e:
+        raise HTTPException(500, f"Stripe error: {e}")
+
+@api.get("/model/stripe/status")
+async def stripe_connect_status(m=Depends(current_model)):
+    if not m.get("stripe_account_id"):
+        return {"connected": False}
+    try:
+        stripe = stripe_client()
+        acct = stripe.Account.retrieve(m["stripe_account_id"])
+        return {
+            "connected": True,
+            "account_id": acct.id,
+            "charges_enabled": bool(acct.charges_enabled),
+            "payouts_enabled": bool(acct.payouts_enabled),
+            "details_submitted": bool(acct.details_submitted),
+        }
+    except Exception as e:
+        logger.error(f"Stripe status fail: {e}")
+        return {"connected": True, "error": str(e)}
+
+# Override admin mark_paid to auto-transfer via Stripe Connect when possible
+@api.post("/admin/payouts/{payout_id}/mark_paid_auto")
+async def admin_mark_paid_auto(payout_id: str, _=Depends(require_admin)):
+    p = await db.payouts.find_one({"id": payout_id})
+    if not p:
+        raise HTTPException(404, "Not found")
+    if p["status"] != "pending":
+        raise HTTPException(400, "Not pending")
+    if p["method"]["kind"] != "bank":
+        raise HTTPException(400, "Only Stripe Connect bank payouts can be auto-paid")
+    model = await db.models.find_one({"id": p["model_id"]})
+    if not model or not model.get("stripe_account_id"):
+        raise HTTPException(400, "Model has no Stripe Connect account")
+    try:
+        stripe = stripe_client()
+        transfer = stripe.Transfer.create(
+            amount=int(p["usd_amount"] * 100),
+            currency="usd",
+            destination=model["stripe_account_id"],
+            metadata={"payout_id": payout_id, "model_id": p["model_id"]},
+        )
+        await db.payouts.update_one({"id": payout_id}, {"$set": {
+            "status": "paid", "paid_at": now_iso(),
+            "tx_ref": transfer.id, "auto_paid": True,
+        }})
+        await manager.send_to_model(p["model_id"], {"type": "payout_paid", "payout_id": payout_id, "usd_amount": p["usd_amount"]})
+        return {"paid": True, "transfer_id": transfer.id}
+    except Exception as e:
+        raise HTTPException(500, f"Stripe transfer failed: {e}")
+
+# ---------- Push notifications (FCM stub) ----------
+@api.post("/notifications/register_token")
+async def register_fcm_token(body: FCMTokenIn, user=Depends(current_user)):
+    await db.push_tokens.update_one(
+        {"user_id": user["id"], "token": body.token},
+        {"$set": {"user_id": user["id"], "token": body.token, "platform": body.platform, "updated_at": now_iso()}},
+        upsert=True,
+    )
+    return {"registered": True}
+
+@api.post("/model/notifications/register_token")
+async def register_fcm_token_model(body: FCMTokenIn, m=Depends(current_model)):
+    await db.push_tokens.update_one(
+        {"model_id": m["id"], "token": body.token},
+        {"$set": {"model_id": m["id"], "token": body.token, "platform": body.platform, "updated_at": now_iso()}},
+        upsert=True,
+    )
+    return {"registered": True}
 
 # ---------- Real-time WebSocket ----------
 @app.websocket("/api/ws")
