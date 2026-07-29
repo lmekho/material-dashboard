@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
-import { ArrowLeft, VideoCamera, ChatCircleDots, Gift, Lock, Star, Broadcast } from "@phosphor-icons/react";
+import {
+  ArrowLeft, VideoCamera, ChatCircleDots, Lock,
+  Star, Broadcast, UserPlus, UserMinus,
+} from "@phosphor-icons/react";
 import { motion } from "framer-motion";
 import GiftDrawer from "@/components/GiftDrawer";
 import { toast } from "sonner";
@@ -12,11 +15,25 @@ export default function ModelProfile() {
   const [model, setModel] = useState(null);
   const [gifts, setGifts] = useState([]);
   const [showGift, setShowGift] = useState(false);
+  const [isFriend, setIsFriend] = useState(false);
 
   useEffect(() => {
     api.get(`/models/${modelId}`).then((r) => setModel(r.data));
     api.get("/gifts").then((r) => setGifts(r.data));
+    api.get(`/friends/${modelId}/status`).then((r) => setIsFriend(r.data.is_friend));
   }, [modelId]);
+
+  const toggleFriend = async () => {
+    if (isFriend) {
+      await api.delete(`/friends/${modelId}`);
+      setIsFriend(false);
+      toast.success(`Removed ${model.name} from friends`);
+    } else {
+      await api.post(`/friends/${modelId}`);
+      setIsFriend(true);
+      toast.success(`Added ${model.name} to friends`);
+    }
+  };
 
   if (!model) return <div className="p-6 text-white/60">Loading…</div>;
 
@@ -29,8 +46,22 @@ export default function ModelProfile() {
         <button data-testid="profile-back" onClick={() => nav(-1)} className="absolute top-4 left-4 w-10 h-10 rounded-full glass grid place-items-center">
           <ArrowLeft size={20} className="text-white" />
         </button>
+
+        {/* Friend toggle */}
+        <button
+          data-testid="profile-friend-toggle"
+          onClick={toggleFriend}
+          className={`absolute top-4 right-4 h-10 px-4 rounded-full flex items-center gap-2 font-bold text-sm ${
+            isFriend
+              ? "bg-white/10 border border-white/30 text-white"
+              : "brand-gradient text-white"
+          }`}
+        >
+          {isFriend ? <><UserMinus size={16} weight="bold" /> Friends</> : <><UserPlus size={16} weight="bold" /> Add friend</>}
+        </button>
+
         {model.is_live && (
-          <div className="absolute top-4 right-4 px-3 py-1.5 rounded-full bg-[#FF2A9D] flex items-center gap-1.5">
+          <div className="absolute top-16 right-4 px-3 py-1.5 rounded-full bg-[#FF2A9D] flex items-center gap-1.5">
             <Broadcast size={14} weight="fill" className="text-white" />
             <span className="text-xs font-black text-white uppercase">Live</span>
           </div>
@@ -59,7 +90,6 @@ export default function ModelProfile() {
           ))}
         </div>
 
-        {/* Pricing bento */}
         <div className="mt-5 grid grid-cols-2 gap-3">
           <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4">
             <div className="flex items-center gap-2 text-white/50 text-xs uppercase font-bold tracking-widest">
@@ -75,7 +105,6 @@ export default function ModelProfile() {
           </div>
         </div>
 
-        {/* Gifts row */}
         <p className="text-xs uppercase tracking-widest font-bold text-[#FF2A9D] mt-6">Send a Gift</p>
         <div className="flex gap-2 mt-2 overflow-x-auto pb-2">
           {gifts.slice(0, 6).map((g) => (
@@ -98,7 +127,7 @@ export default function ModelProfile() {
       </div>
 
       {/* Sticky action bar */}
-      <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[480px] glass p-3 flex gap-2 z-30">
+      <div className="fixed bottom-16 left-1/2 -translate-x-1/2 w-full max-w-[480px] glass p-3 flex gap-2 z-30">
         <button
           data-testid="profile-chat"
           onClick={() => nav(`/app/chat/${modelId}`)}

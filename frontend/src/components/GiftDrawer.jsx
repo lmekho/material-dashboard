@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { X } from "@phosphor-icons/react";
 import { useAuth } from "@/context/AuthContext";
 
-export default function GiftDrawer({ open, onClose, modelId, inCall = false, callId = null }) {
+export default function GiftDrawer({ open, onClose, modelId, inCall = false, callId = null, onSent }) {
   const [gifts, setGifts] = useState([]);
   const { user, refreshWallet } = useAuth();
 
@@ -19,13 +19,11 @@ export default function GiftDrawer({ open, onClose, modelId, inCall = false, cal
       return;
     }
     try {
-      if (inCall && callId) {
-        await api.post(`/gifts/send/${modelId}`, { gift_id: g.id });
-      } else {
-        await api.post(`/gifts/send/${modelId}`, { gift_id: g.id });
-      }
+      await api.post(`/gifts/send/${modelId}`, { gift_id: g.id });
       toast.success(`Sent ${g.emoji} ${g.name}!`);
       await refreshWallet();
+      if (onSent) onSent(g.emoji);
+      onClose?.();
     } catch (e) {
       toast.error(e.response?.data?.detail || "Failed to send gift");
     }
