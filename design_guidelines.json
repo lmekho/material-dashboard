@@ -1,0 +1,153 @@
+{
+  "theme": "dark",
+  "design_philosophy": "Premium VIP Noir. A luxurious, dark-first social marketplace that feels exclusive, immersive, and high-energy. Rejects generic 'SaaS flat purple' in favor of deep cinematic blacks, optical crystal glassmorphism, and sharp, saturated neon accents. The app should feel less like a standard dating app and more like a high-end digital nightclub.",
+  "typography": {
+    "fonts": {
+      "headings": "Cabinet Grotesk",
+      "body": "Manrope",
+      "monospace": "JetBrains Mono"
+    },
+    "pairing_strategy": "The 'Editorial Future' (Web3/Fashion). Cabinet Grotesk for dramatic, bold, wide headers that command attention. Manrope for all functional UI and chat to ensure crisp legibility on dark backgrounds.",
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl font-black tracking-tighter leading-none text-white",
+      "h2": "text-2xl sm:text-3xl font-bold tracking-tight text-white",
+      "h3": "text-xl sm:text-2xl font-semibold text-white/90",
+      "body": "text-base font-medium text-white/70 leading-relaxed",
+      "labels_overlines": "text-xs font-bold uppercase tracking-[0.2em] text-pink-500"
+    }
+  },
+  "colors": {
+    "palette": {
+      "background": "#050507",
+      "surface": "#121217",
+      "surface_elevated": "#1A1A22",
+      "primary": "#FF2A9D",
+      "primary_hover": "#E61985",
+      "secondary": "#7C3AED",
+      "accent": "#F59E0B",
+      "success_online": "#00E676",
+      "text_main": "#FFFFFF",
+      "text_muted": "#A1A1AA",
+      "border": "rgba(255,255,255,0.08)"
+    },
+    "rules": {
+      "backgrounds": "Never use pure #000000. Use the tinted True Void (#050507) for the main canvas.",
+      "gradients": "Do not use full-screen purple gradients. Use subtle radial glows (blur-3xl opacity-20) behind hero elements to create atmospheric light bleed.",
+      "ctas": "Primary buttons (Call, Top-up, Go Live) must use Electric Orchid (#FF2A9D). Secondary actions use glassmorphism."
+    }
+  },
+  "surfaces_and_materials": {
+    "crystal_glass": {
+      "classes": "bg-white/5 backdrop-blur-2xl backdrop-saturate-150 border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.5)]",
+      "usage": "Sticky Navbars, Bottom Sheets, Chat Overlays on Video, Gift Drawers."
+    },
+    "cards": {
+      "classes": "bg-[#121217] rounded-2xl border border-white/[0.05] shadow-lg",
+      "usage": "Model discovery grid items, Settings panels, Admin dashboard widgets."
+    },
+    "overlays": {
+      "classes": "bg-black/60 backdrop-blur-sm",
+      "usage": "Modals, Dialogs, full-screen loaders."
+    }
+  },
+  "layouts_and_grids": {
+    "model_discovery_wall": {
+      "structure": "2-column grid on mobile (grid-cols-2), 4 to 5 on desktop (md:grid-cols-4 lg:grid-cols-5). Tight gaps (gap-3 or gap-4).",
+      "card_aspect_ratio": "aspect-[3/4] or aspect-[4/5] to prioritize portrait photos."
+    },
+    "video_call_screen": {
+      "structure": "Full bleed (h-screen w-screen). Absolute positioning for UI elements. Safe-area padding is mandatory. Chat floats over the video in a glass pane.",
+      "hierarchy": "Top: Coin counter/Timer (glass pill). Middle: Empty/Taps. Bottom: Action bar (End, Mute, Gift, Chat)."
+    },
+    "first_impressions": {
+      "structure": "Tinder-style full height cards (h-[85vh]). Snap scrolling or Framer Motion drag gestures."
+    },
+    "admin_panel": {
+      "structure": "High density bento grid (gap-4). Side navigation (w-64) with main content area. Data-heavy, precise, minimal padding."
+    },
+    "general_spacing": "Generous Spacing (p-6 to p-8) for landing and profile pages. Tight spacing (p-3 to p-4) for grids and chat."
+  },
+  "component_guidelines": {
+    "badges": "Online badge should be a pulsing neon green dot with 'Online' text in a glassmorphism pill. Country flags as round 16px icons.",
+    "buttons": "Pill-shaped (rounded-full). Primary buttons should have a subtle inner top shadow (border-t border-white/30) to feel 3D and premium.",
+    "inputs": "Shadcn inputs customized to bg-[#121217] border-white/10 focus:border-[#FF2A9D] focus:ring-1 focus:ring-[#FF2A9D].",
+    "tabs": "Pill-shaped segmented controls for switching between For You / New / English, etc. Active state is solid white with black text, inactive is text-white/50.",
+    "chat_bubbles": "Sent: bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] rounded-2xl rounded-tr-sm. Received: bg-[#1A1A22] rounded-2xl rounded-tl-sm border border-white/5."
+  },
+  "motion_and_interactions": {
+    "hover": "Cards lift slightly (-translate-y-1) with a brightened border (hover:border-white/20).",
+    "tap": "Buttons scale down (active:scale-95) for tactile feedback.",
+    "page_transitions": "Fade in and slide up (translate-y-4 to 0, opacity 0 to 1) for a smooth, app-like feel.",
+    "video_call_entrance": "Dramatic blur-to-clear reveal for the model's video feed when connecting.",
+    "gifts": "Lottie animations or Framer Motion 3D floating icons when a gift is purchased during a call."
+  },
+  "media_and_icons": {
+    "icon_library": "@phosphor-icons/react",
+    "icon_style": "Duotone for active tabs/states (adds a rich, multi-layered look). Regular for standard actions.",
+    "avatars": "Perfectly round, surrounded by a 2px ring. Pink ring = Live/Premium, Green ring = Online."
+  },
+  "image_urls": {
+    "models": [
+      {
+        "url": "https://images.pexels.com/photos/6835861/pexels-photo-6835861.jpeg",
+        "description": "Woman in neon lighting, great for premium featured model",
+        "category": "featured_model"
+      },
+      {
+        "url": "https://images.pexels.com/photos/19727017/pexels-photo-19727017.jpeg",
+        "description": "Artistic portrait with dramatic neon lighting",
+        "category": "live_model"
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1616639943825-e0fbad20a3d3?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2Njd8MHwxfHNlYXJjaHw0fHxiZWF1dGlmdWwlMjBmYXNoaW9uJTIwbW9kZWwlMjBwb3J0cmFpdHxlbnwwfHx8fDE3ODI0NDU2MDh8MA&ixlib=rb-4.1.0&q=85",
+        "description": "Elegant fashion model, good for standard grid",
+        "category": "grid_model"
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1603775020644-eb8decd79994?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2Njd8MHwxfHNlYXJjaHwxfHxiZWF1dGlmdWwlMjBmYXNoaW9uJTIwbW9kZWwlMjBwb3J0cmFpdHxlbnwwfHx8fDE3ODI0NDU2MDh8MA&ixlib=rb-4.1.0&q=85",
+        "description": "Model in black and white polka dot",
+        "category": "grid_model"
+      }
+    ],
+    "assets": [
+      {
+        "url": "https://images.pexels.com/photos/8442342/pexels-photo-8442342.jpeg",
+        "description": "Gold coins on dark background, use for coin top-up page hero or packages",
+        "category": "coin_store"
+      }
+    ],
+    "flags": [
+      "https://flagcdn.com/w40/us.png",
+      "https://flagcdn.com/w40/gb.png",
+      "https://flagcdn.com/w40/tr.png",
+      "https://flagcdn.com/w40/ae.png"
+    ]
+  },
+  "instructions_to_main_agent": [
+    "Install highly recommended libraries: `framer-motion`, `@phosphor-icons/react`, `lucide-react`, `sonner`, `react-router-dom`.",
+    "Implement routing for two distinct flows: `/login` (with user/admin tabs), `/app` (user discovery, chat, calls, profile), and `/admin` (admin dashboard).",
+    "Ensure mobile-first layout. Wrap the main app view in a max-w-md mx-auto container for desktop to simulate a mobile app experience, or create a responsive sidebar layout for desktop users.",
+    "Build a persistent Bottom Navigation Bar for users (Discover, Live, Chat, Profile).",
+    "Video Call Screen (Mocked): Use a full-screen image of a model with CSS filters or a looping subtle animation. Add a 'Coin Drain' ticker (120/min) that decrements a state variable every few seconds.",
+    "Admin Panel: Create a separate dense, bento-grid layout to manage Models, Users, and Settings. Add a form to 'Create New Model' with mock image upload.",
+    "For the 'First Impressions' feature, use `framer-motion` to create swipeable cards.",
+    "CRITICAL: Do NOT use fully transparent backgrounds on any overlay, header, or bottom sheet. Always apply the 'crystal_glass' styling (bg-white/5 backdrop-blur-xl).",
+    "Use mock data comprehensively for online models, chat history, and gift menus."
+  ],
+  "UNIVERSAL_GUIDELINES_FOR_MAIN_AGENT": [
+    "You tend to converge toward generic, 'on distribution' outputs. Avoid this: make creative, distinctive frontends that surprise and delight.",
+    "Dark colors look good when used independently without gradients. DO NOT use dark colors as gradients.",
+    "Don't make generic centered layouts, simplistic gradients, and uniform styling.",
+    "Create depth through layered design elements with z-index hierarchy.",
+    "Use glass-morphism effects with backdrop filters (12-24px blur).",
+    "You MUST NOT apply universal transition (e.g., transition: all). This breaks transforms. Always add transitions for specific interactive elements.",
+    "You MUST NOT center align the app container. Do not add .App { text-align: center; } in the css file.",
+    "Always use modern button styles like pill-shaped, or sharp button with interaction animations & color relevant to the app style.",
+    "NEVER use AI assistant Emoji characters like 🤖🧠💭💡🔮🎯 etc for icons.",
+    "Every interaction needs micro-animations - hover states, transitions, parallax effects, and entrance animations. Static = dead.",
+    "Use 2-3x more spacing than feels comfortable. Cramped designs look cheap.",
+    "Subtle grain textures, noise overlays, custom cursors, selection states, and loading animations separate good from extraordinary.",
+    "All interactive and key informational elements MUST include a data-testid attribute.",
+    "Use `sonner` for toasts. Sonner component is located in /app/src/components/ui/sonner.tsx."
+  ]
+}
