@@ -1,0 +1,190 @@
+import React, { useEffect, useState, useRef } from "react";
+import { motion } from "framer-motion";
+import { api } from "@/lib/api";
+import { toast } from "sonner";
+import {
+  PaperPlaneRight, VideoCamera, ArrowLeft, ChatCircleDots,
+} from "@phosphor-icons/react";
+import { useNavigate } from "react-router-dom";
+
+/**
+ * Model's conversations view: list of users + active thread + free video-call button.
+ * Consumed inside ModelDashboard when the "messages" tab is selected.
+ */
+export default function ModelMessagesTab({ wsEvent }) {
+  const nav = useNavigate();
+  const [conversations, setConversations] = useState([]);
+  const [active, setActive] = useState(null);
+  const [thread, setThread] = useState({ user: null, messages: [] });
+  const [text, setText] = useState("");
+  const scrollRef = useRef(null);
+
+  const loadConversations = async () => {
+    const { data } = await api.get("/model/messages");
+    setConversations(data);
+  };
+
+  const loadThread = async (userId) => {
+    const { data } = await api.get(`/model/messages/${userId}`);
+    setThread(data);
+    setTimeout(() => scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight), 60);
+  };
+
+  useEffect(() => { loadConversations(); }, []);
+
+  // React to incoming user→model messages from WebSocket
+  useEffect(() => {
+    if (!wsEvent) return;
+    if (wsEvent.type === "new_message") {
+      loadConversations();
+      if (active && active.user_id === wsEvent.from_user_id) {
+        loadThread(active.user_id);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wsEvent]);
+
+  const openThread = async (conv) => {
+    setActive(conv);
+    await loadThread(conv.user_id);
+  };
+
+  const send = async () => {
+    if (!text.trim() || !active) return;
+    const message = text; setText("");
+    try {
+      await api.post(`/model/messages/${active.user_id}`, { text: message });
+      await loadThread(active.user_id);
+      await loadConversations();
+    } catch (e) { toast.error("Send failed"); }
+  };
+
+  const startFreeCall = async () => {
+    if (!active) return;
+    try {
+      const { data } = await api.post("/model/calls/start_free", { user_id: active.user_id });
+      sessionStorage.setItem(`gm_agora_${data.id}`, JSON.stringify(data.agora));
+      nav(`/model/call/${data.id}`);
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Could not start free call");
+    }
+  };
+
+  // Detail view
+  if (active) {
+    return (
+      <div className="mt-4 rounded-2xl bg-[#121217] border border-white/[0.06] overflow-hidden flex flex-col" style={{ height: "70vh" }}>
+        <header className="flex items-center gap-3 px-4 py-3 border-b border-white/10">
+          <button data-testid="model-thread-back" onClick={() => setActive(null)} className="w-9 h-9 grid place-items-center rounded-full hover:bg-white/10">
+            <ArrowLeft size={18} className="text-white" />
+          </button>
+          {thread.user && (
+            <>
+              <img
+                src={thread.user.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${thread.user.email}`}
+                alt="" className="w-10 h-10 rounded-full object-cover"
+              />
+              <div className="flex-1 min-w-0">
+                <p className="font-display font-bold text-white truncate">{thread.user.display_name || thread.user.email}</p>
+                <p className="text-[10px] text-white/60 flex items-center gap-1">
+                  {thread.user.country_code && (
+                    <img src={`https://flagcdn.com/w20/${thread.user.country_code}.png`} alt="" className="w-3 h-2" />
+                  )}
+                  <span>{thread.user.country || "—"}</span>
+                  <span className="text-white/30">·</span>
+                  <span className="text-[#F59E0B] font-mono">{thread.user.coins ?? 0} 🪙</span>
+                </p>
+              </div>
+            </>
+          )}
+          <button
+            data-testid="model-free-call"
+            onClick={startFreeCall}
+            className="h-10 px-4 rounded-full bg-[#00E676] text-black font-black text-xs inline-flex items-center gap-1 shadow-lg"
+          >
+            <VideoCamera size={14} weight="fill" /> Call FREE
+          </button>
+        </header>
+
+        <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-2">
+          {thread.messages.map((m) => (
+            <motion.div
+              key={m.id}
+              initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}
+              className={`flex ${m.sender === "model" ? "justify-end" : "justify-start"}`}
+            >
+              <div className={`max-w-[75%] px-4 py-2.5 rounded-2xl ${
+                m.sender === "model"
+                  ? "bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] text-white rounded-tr-sm"
+                  : "bg-black/40 border border-white/10 text-white rounded-tl-sm"
+              }`}>
+                {m.gift_emoji && <span className="text-xl mr-1">{m.gift_emoji}</span>}
+                <span className="text-sm">{m.text || m.gift_name}</span>
+              </div>
+            </motion.div>
+          ))}
+          {thread.messages.length === 0 && <p className="text-center text-white/40 py-8">Say hi 💬</p>}
+        </div>
+
+        <div className="px-3 py-3 border-t border-white/10 flex items-center gap-2">
+          <input
+            data-testid="model-msg-input"
+            value={text} onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && send()}
+            placeholder="Reply to fan…"
+            className="flex-1 h-11 bg-black/40 border border-white/10 rounded-full px-4 text-white outline-none focus:border-[#FF2A9D]"
+          />
+          <button data-testid="model-msg-send" onClick={send} className="w-11 h-11 rounded-full brand-gradient grid place-items-center">
+            <PaperPlaneRight size={18} weight="fill" className="text-white" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // List view
+  return (
+    <div className="mt-4 rounded-2xl bg-[#121217] border border-white/[0.06] overflow-hidden">
+      <div className="p-5 border-b border-white/10">
+        <h3 className="font-display font-bold text-lg text-white flex items-center gap-2">
+          <ChatCircleDots size={20} weight="duotone" className="text-[#FF2A9D]" />
+          Your fans
+        </h3>
+        <p className="text-white/50 text-xs mt-0.5">
+          Chat with viewers. Tap <span className="text-[#00E676] font-bold">Call FREE</span> inside a thread to video-call a fan on the house.
+        </p>
+      </div>
+      {conversations.length === 0 && (
+        <p className="text-center py-14 text-white/50">
+          No messages yet. Fans that message you will appear here.
+        </p>
+      )}
+      {conversations.map((c) => (
+        <button
+          key={c.user_id}
+          data-testid={`model-conv-${c.user_id}`}
+          onClick={() => openThread(c)}
+          className="w-full flex items-center gap-3 px-4 py-3 hover:bg-white/[0.03] border-b border-white/[0.03] last:border-0"
+        >
+          <img
+            src={c.user.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${c.user.email}`}
+            className="w-12 h-12 rounded-full object-cover"
+            alt=""
+          />
+          <div className="flex-1 min-w-0 text-left">
+            <div className="flex justify-between">
+              <p className="font-bold text-white truncate flex items-center gap-1">
+                {c.user.display_name || c.user.email}
+                {c.user.country_code && (
+                  <img src={`https://flagcdn.com/w20/${c.user.country_code}.png`} alt="" className="w-3.5 h-2.5 ml-1" />
+                )}
+              </p>
+              <p className="text-white/40 text-xs">{new Date(c.last_at).toLocaleDateString()}</p>
+            </div>
+            <p className="text-white/60 text-sm truncate">{c.last_message}</p>
+          </div>
+        </button>
+      ))}
+    </div>
+  );
+}

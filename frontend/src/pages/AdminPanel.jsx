@@ -22,6 +22,7 @@ export default function AdminPanel() {
   const [tickets, setTickets] = useState([]);
   const [activeTicket, setActiveTicket] = useState(null);
   const [tab, setTab] = useState("models");
+  const [modelSearch, setModelSearch] = useState("");
   const [form, setForm] = useState({
     name: "", country: "", country_code: "us", bio: "", photo_url: "",
     private_price_per_min: 240, languages: "English",
@@ -197,8 +198,26 @@ export default function AdminPanel() {
               </form>
             </div>
 
+            <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4 mb-4 flex items-center gap-3">
+              <div className="flex-1 relative">
+                <Input
+                  data-testid="model-search"
+                  placeholder="Search models by name…"
+                  value={modelSearch}
+                  onChange={(e) => setModelSearch(e.target.value)}
+                  className="h-11 bg-black/40 border-white/10 text-white pl-10"
+                />
+                <PencilSimple size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
+              </div>
+              <span className="text-white/50 text-xs font-mono">
+                {models.filter((m) => !modelSearch.trim() || m.name.toLowerCase().includes(modelSearch.toLowerCase())).length} / {models.length}
+              </span>
+            </div>
+
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {models.map((m) => (
+              {models
+                .filter((m) => !modelSearch.trim() || m.name.toLowerCase().includes(modelSearch.toLowerCase()))
+                .map((m) => (
                 <div key={m.id} className="rounded-2xl overflow-hidden bg-[#121217] border border-white/[0.06]">
                   <img src={m.photo_url} className="w-full aspect-square object-cover" alt="" />
                   <div className="p-3">

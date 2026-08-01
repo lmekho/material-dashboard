@@ -17,6 +17,7 @@ import { Switch } from "@/components/ui/switch";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import { playRingtone } from "@/lib/ringtone";
 import IncomingCallModal from "@/components/IncomingCallModal";
+import ModelMessagesTab from "@/components/ModelMessagesTab";
 
 export default function ModelDashboard() {
   const { user, setUser, logout } = useAuth();
@@ -30,6 +31,7 @@ export default function ModelDashboard() {
   const [payouts, setPayouts] = useState([]);
   const [payoutCoins, setPayoutCoins] = useState(2000);
   const [incoming, setIncoming] = useState(null);
+  const [wsEvent, setWsEvent] = useState(null);
   const ringStopRef = useRef(null);
 
   const load = async () => {
@@ -64,6 +66,7 @@ export default function ModelDashboard() {
 
   // WebSocket → ring on incoming_call
   useAppWebSocket((event) => {
+    setWsEvent({ ...event, _ts: Date.now() });
     if (event.type === "incoming_call") {
       setIncoming(event);
       ringStopRef.current?.();
@@ -84,6 +87,8 @@ export default function ModelDashboard() {
     } else if (event.type === "payout_paid") {
       toast.success(`Payout of $${event.usd_amount} marked paid ✅`);
       load();
+    } else if (event.type === "new_message") {
+      toast.info(`💬 ${event.from_user_name || "A viewer"} sent you a message`);
     }
   });
 
@@ -199,7 +204,7 @@ export default function ModelDashboard() {
 
       <div className="max-w-2xl mx-auto px-5">
         <div className="mt-6 flex gap-2 overflow-x-auto no-scrollbar">
-          {["overview", "profile", "payouts", "history"].map((t) => (
+          {["overview", "profile", "messages", "payouts", "history"].map((t) => (
             <button
               key={t}
               data-testid={`dash-tab-${t}`}
@@ -259,12 +264,12 @@ export default function ModelDashboard() {
                 Private show price (coins/min)
               </label>
               <Input
-                data-testid="profile-private-price" type="number" min="120" step="10"
-                value={privatePrice} onChange={(e) => setPrivatePrice(e.target.value)}
+                data-testid="profile-private-price" type="number" min="120" step="10" max="240"
+                value={privatePrice} onChange={(e) => setPrivatePrice(Math.min(parseInt(e.target.value) || 240, 240))}
                 className="mt-2 bg-black/40 border-white/10 text-white h-11"
               />
               <p className="text-white/40 text-[11px] mt-1">
-                You earn 50% of every coin billed. Standard call rate is 120 coins/min.
+                You earn 50% of every coin billed. Standard rate: 120 coins/min. <span className="text-[#F59E0B]">Max private price: 240 coins/min.</span>
               </p>
             </div>
             <div className="flex items-center justify-between p-3 bg-black/40 rounded-xl">
@@ -290,6 +295,8 @@ export default function ModelDashboard() {
           </div>
           </div>
         )}
+
+        {tab === "messages" && <ModelMessagesTab wsEvent={wsEvent} />}
 
         {tab === "payouts" && (
           <div className="mt-4 space-y-4">

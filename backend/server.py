@@ -574,6 +574,8 @@ async def admin_delete_model(model_id: str, _=Depends(require_admin)):
 @api.patch("/admin/models/{model_id}")
 async def admin_update_model(model_id: str, body: dict, _=Depends(require_admin)):
     body.pop("id", None); body.pop("_id", None)
+    if "private_price_per_min" in body:
+        body["private_price_per_min"] = min(int(body["private_price_per_min"]), 240)
     await db.models.update_one({"id": model_id}, {"$set": body})
     m = await db.models.find_one({"id": model_id}, {"_id": 0})
     return m
@@ -655,6 +657,9 @@ async def model_me(m=Depends(current_model)):
 @api.patch("/model/me")
 async def model_update_me(body: ModelUpdateIn, m=Depends(current_model)):
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    # Enforce max private price
+    if "private_price_per_min" in updates:
+        updates["private_price_per_min"] = min(int(updates["private_price_per_min"]), 240)
     if updates:
         await db.models.update_one({"id": m["id"]}, {"$set": updates})
     doc = await db.models.find_one({"id": m["id"]}, {"_id": 0, "password_hash": 0})
@@ -720,6 +725,81 @@ async def model_messages(m=Depends(current_model)):
             out.append({**c, "user": u})
     out.sort(key=lambda x: x["last_at"], reverse=True)
     return out
+
+@api.get("/model/messages/{user_id}")
+async def model_get_thread(user_id: str, m=Depends(current_model)):
+    docs = await db.messages.find({"user_id": user_id, "model_id": m["id"]}, {"_id": 0}).sort("created_at", 1).to_list(500)
+    user = await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
+    return {"user": user, "messages": docs}
+
+@api.post("/model/messages/{user_id}")
+async def model_send_message(user_id: str, body: dict, m=Depends(current_model)):
+    text = body.get("text")
+    if not text:
+        raise HTTPException(400, "Empty message")
+    user = await db.users.find_one({"id": user_id})
+    if not user:
+        raise HTTPException(404, "User not found")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "model_id": m["id"],
+        "sender": "model",
+        "text": text,
+        "created_at": now_iso(),
+    }
+    await db.messages.insert_one(doc); doc.pop("_id", None)
+    await manager.send_to_user(user_id, {
+        "type": "new_message",
+        "from_model_id": m["id"],
+        "from_model_name": m.get("name"),
+        "text": text,
+    })
+    return doc
+
+@api.post("/model/calls/start_free")
+async def model_start_free_call(body: dict, m=Depends(current_model)):
+    """Model initiates a free video call to a user. No coins deducted."""
+    user_id = body.get("user_id")
+    if not user_id:
+        raise HTTPException(400, "user_id required")
+    user = await db.users.find_one({"id": user_id})
+    if not user:
+        raise HTTPException(404, "User not found")
+    call = {
+        "id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "model_id": m["id"],
+        "kind": "free_model_initiated",
+        "rate_per_min": 0,
+        "status": "live",
+        "coins_billed": 0,
+        "initiated_by": "model",
+        "started_at": now_iso(),
+        "last_billed_at": int(time.time()),
+        "channel": f"free-{uuid.uuid4().hex[:12]}",
+    }
+    await db.calls.insert_one(call); call.pop("_id", None)
+    uid = int(str(uuid.uuid4().int)[:9])
+    call["agora"] = {
+        "app_id": os.environ.get("AGORA_APP_ID", ""),
+        "token": build_agora_token(call["channel"], uid),
+        "uid": uid,
+        "channel": call["channel"],
+    }
+    # Notify the user via WebSocket (they'll see an incoming-call ring)
+    await manager.send_to_user(user_id, {
+        "type": "model_calling",
+        "call_id": call["id"],
+        "channel": call["channel"],
+        "agora": call["agora"],
+        "model": {
+            "id": m["id"],
+            "name": m.get("name"),
+            "photo_url": m.get("photo_url"),
+        },
+    })
+    return call
 
 # ---------- Wallet / Coins ----------
 @api.get("/wallet/me")
@@ -984,17 +1064,27 @@ async def send_message(model_id: str, body: SendMessageIn, user=Depends(current_
     }
     await db.messages.insert_one(doc); doc.pop("_id", None)
 
-    # Auto model reply after slight delay (immediate for demo)
-    import random
-    reply = {
-        "id": str(uuid.uuid4()),
-        "user_id": user["id"],
-        "model_id": model_id,
-        "sender": "model",
-        "text": random.choice(AUTO_REPLIES),
-        "created_at": now_iso(),
-    }
-    await db.messages.insert_one(reply); reply.pop("_id", None)
+    # Notify the model in real time
+    await manager.send_to_model(model_id, {
+        "type": "new_message",
+        "from_user_id": user["id"],
+        "from_user_name": user.get("display_name"),
+        "text": body.text,
+    })
+
+    # Auto model reply ONLY when the model is not connected in real time
+    reply = None
+    if not manager.model_conns.get(model_id):
+        import random
+        reply = {
+            "id": str(uuid.uuid4()),
+            "user_id": user["id"],
+            "model_id": model_id,
+            "sender": "model",
+            "text": random.choice(AUTO_REPLIES),
+            "created_at": now_iso(),
+        }
+        await db.messages.insert_one(reply); reply.pop("_id", None)
     return {"sent": doc, "reply": reply}
 
 # ---------- Live streams ----------

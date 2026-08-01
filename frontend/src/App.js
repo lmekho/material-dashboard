@@ -1,8 +1,11 @@
-import React from "react";
-import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from "react-router-dom";
-import { Toaster } from "sonner";
+import React, { useState, useEffect, useRef } from "react";
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Toaster, toast } from "sonner";
 import "@/App.css";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
+import { useAppWebSocket } from "@/lib/useAppWebSocket";
+import { playRingtone } from "@/lib/ringtone";
+import IncomingCallModal from "@/components/IncomingCallModal";
 
 import Login from "@/pages/Login";
 import Discover from "@/pages/Discover";
@@ -26,6 +29,37 @@ import TopBar from "@/components/TopBar";
 function ProtectedShell({ hideChrome = false }) {
   const { user, loading } = useAuth();
   const location = useLocation();
+  const nav = useNavigate();
+  const [modelCall, setModelCall] = useState(null);
+  const ringStopRef = useRef(null);
+
+  // Users listen for model-initiated FREE calls + new messages
+  useAppWebSocket((event) => {
+    if (!user || user.role !== "user") return;
+    if (event.type === "model_calling") {
+      setModelCall(event);
+      ringStopRef.current?.();
+      ringStopRef.current = playRingtone();
+    } else if (event.type === "new_message") {
+      toast.info(`💬 ${event.from_model_name || "A model"} sent you a message`, { duration: 4000 });
+    } else if (event.type === "coins_adjusted") {
+      const delta = event.delta;
+      if (delta > 0) toast.success(`+${delta} coins added by support 🎁`);
+      else toast.info(`${delta} coins adjusted (${event.reason || ""})`);
+    } else if (event.type === "ticket_reply") {
+      toast.info(`🎫 Support replied: ${(event.message || "").slice(0, 80)}`, { duration: 6000 });
+    }
+  });
+
+  const acceptModelCall = () => {
+    if (!modelCall) return;
+    ringStopRef.current?.();
+    sessionStorage.setItem(`gm_agora_${modelCall.call_id}`, JSON.stringify(modelCall.agora));
+    setModelCall(null);
+    nav(`/app/call/${modelCall.call_id}`);
+  };
+  const declineModelCall = () => { ringStopRef.current?.(); setModelCall(null); };
+
   if (loading) return <div className="min-h-screen grid place-items-center text-white/60">Loading…</div>;
   if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
   if (user.role === "admin") return <Navigate to="/admin" replace />;
@@ -35,6 +69,20 @@ function ProtectedShell({ hideChrome = false }) {
       {!hideChrome && <TopBar />}
       <Outlet />
       {!hideChrome && <BottomNav />}
+      <IncomingCallModal
+        call={modelCall ? {
+          call_id: modelCall.call_id,
+          kind: "free_model_initiated",
+          rate_per_min: 0,
+          caller: {
+            id: modelCall.model?.id,
+            display_name: modelCall.model?.name,
+            avatar_url: modelCall.model?.photo_url,
+          },
+        } : null}
+        onAccept={acceptModelCall}
+        onDecline={declineModelCall}
+      />
     </div>
   );
 }
