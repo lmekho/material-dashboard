@@ -3,7 +3,7 @@ import { motion } from "framer-motion";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import {
-  PaperPlaneRight, VideoCamera, ArrowLeft, ChatCircleDots,
+  PaperPlaneRight, VideoCamera, ArrowLeft, ChatCircleDots, Prohibit,
 } from "@phosphor-icons/react";
 import { useNavigate } from "react-router-dom";
 
@@ -70,6 +70,19 @@ export default function ModelMessagesTab({ wsEvent }) {
     }
   };
 
+  const blockUser = async () => {
+    if (!active) return;
+    if (!window.confirm(`Block ${thread.user?.display_name || "this user"}? They won't be able to message or call you.`)) return;
+    try {
+      await api.post(`/model/block/${active.user_id}`);
+      toast.success("User blocked");
+      setActive(null);
+      loadConversations();
+    } catch (e) {
+      toast.error("Failed to block");
+    }
+  };
+
   // Detail view
   if (active) {
     return (
@@ -100,9 +113,17 @@ export default function ModelMessagesTab({ wsEvent }) {
           <button
             data-testid="model-free-call"
             onClick={startFreeCall}
-            className="h-10 px-4 rounded-full bg-[#00E676] text-black font-black text-xs inline-flex items-center gap-1 shadow-lg"
+            className="h-10 px-3 rounded-full bg-[#00E676] text-black font-black text-xs inline-flex items-center gap-1 shadow-lg"
           >
-            <VideoCamera size={14} weight="fill" /> Call FREE
+            <VideoCamera size={14} weight="fill" /> FREE
+          </button>
+          <button
+            data-testid="model-block-user"
+            onClick={blockUser}
+            className="w-10 h-10 grid place-items-center rounded-full bg-red-600/20 border border-red-500/30 text-red-400"
+            title="Block user"
+          >
+            <Prohibit size={16} weight="bold" />
           </button>
         </header>
 

@@ -1,0 +1,54 @@
+{
+  "summary": "Verified 8 GoMeet iteration-3 bug fixes (block feature, hang-up WS sync both ways, model decline+refund, gift animation on model side, chat drawer redesign, 120 coins/min pill removal). 7/8 features work end-to-end. CRITICAL MISS: backend never implements POST/DELETE /api/model/block/{user_id} — frontend calls it, it returns 404, block toast shows 'Failed to block'. All other backend/WS/UI paths verified via pytest + Playwright.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/model/block/{user_id}", "issue": "Endpoint does not exist (returns 404). Frontend model-block-user button calls it and fails with toast 'Failed to block'. _is_blocked() helper exists but nothing writes to db.blocks, so /messages/{model_id} and /calls/start block checks can never trigger. Must add: POST inserts {model_id, user_id, created_at} into db.blocks; DELETE removes it; optional GET /api/model/blocks returns list. All require Depends(current_model).", "priority": "CRITICAL"},
+      {"endpoint": "DELETE /api/model/block/{user_id}", "issue": "Endpoint does not exist (returns 404). No way to unblock a user via API.", "priority": "CRITICAL"}
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ModelMessagesTab", "issue": "Block button posts to a non-existent endpoint and always toasts 'Failed to block'. Button UI is correct but action is dead until backend endpoints are added.", "selector": "[data-testid='model-block-user']", "priority": "CRITICAL"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "verified_pass": {
+    "no_coins_per_min_pill": "PASS — grep of CallRoom.jsx has no 'coins/min' string anywhere; only timer pill remains.",
+    "call_chat_drawer_right_transparent": "PASS — data-testid='call-chat-drawer' is right-anchored (right-0 top-32 bottom-28) with bg-black/25 backdrop-blur-md w-[75%] max-w-[300px].",
+    "call_ended_ws_user_side_broadcasts_both": "PASS (pytest) — user POST /api/calls/{id}/end delivers {type:'call_ended', by:'user'} to both user_ws and model_ws within 6s.",
+    "model_end_call_endpoint": "PASS (pytest) — POST /api/model/calls/{id}/end requires model auth, verifies ownership, sets status=ended, broadcasts by:'model' to both channels.",
+    "model_decline_endpoint_refund": "PASS (pytest) — POST /api/model/calls/{id}/decline refunds coins_billed to user, deducts model_earnings share, WS event {type:'call_declined', refund:<n>} delivered to user. Verified refund via GET /api/auth/me before/after.",
+    "gift_sent_ws_to_both": "PASS (pytest) — POST /api/gifts/send/{model_id} emits both new_message (to model) AND gift_sent (to model + user) with emoji/name/cost.",
+    "model_call_room_testids": "PASS — model-call-decline, model-call-chat, model-call-chat-drawer, model-call-chat-input, model-call-chat-send, model-call-end all present in ModelCallRoom.jsx. No 'coins/min' text.",
+    "model_block_button_ui": "PASS (Playwright) — model-block-user rendered next to model-free-call in thread header with red Prohibit icon."
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration3_bugs.py",
+    "/app/backend/tests/test_chat_and_gifts.py",
+    "/app/test_reports/pytest/iteration_3.xml"
+  ],
+  "action_items": [
+    "Add POST /api/model/block/{user_id} that upserts {id, model_id (from current_model), user_id, created_at} into db.blocks. Return {blocked: true} or 201.",
+    "Add DELETE /api/model/block/{user_id} that removes the doc. Return {unblocked: true}.",
+    "(Optional but suggested by review request) GET /api/model/blocks returns list for the model dashboard.",
+    "After adding endpoints, re-run /app/backend/tests/test_iteration3_bugs.py::TestBlock to confirm all 4 tests pass and _is_blocked enforcement kicks in on /messages/{model_id} and /calls/start."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 1795 lines — endpoint sprawl. Split into routers (auth/calls/messages/gifts/models/admin/payouts) for maintainability.",
+    "Frontend calls POST /api/model/block/{user_id} without any client-side guard — no way for QA to catch missing endpoints. Consider a shared api client that surfaces 404s louder in dev.",
+    "test_chat_and_gifts.py had a hardcoded default preview URL. Same anti-pattern kept in iteration3 tests for CI resilience — should be removed in prod pipelines.",
+    "_is_blocked() is O(1) per check but currently unreachable (no writer). Once endpoint exists, consider a unique index on {model_id, user_id} in db.blocks to prevent duplicates."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration3_bugs.py (new — 8 tests covering block, hangup sync, decline+refund, gift_sent WS)"
+  ],
+  "success_rate": {"backend": "50% (4/8 pytest tests — all 4 failures are the missing block endpoints, everything else passes)", "frontend": "88% (7/8 features verified; block button UI present but backend 404)"},
+  "test_credentials": "demo@gomeet.com/Demo@123, mally@gomeet.com/Model@123 (from /app/memory/test_credentials.md)",
+  "seed_data_creation": "None new. Reused demo↔Mally conversation. One live call started+ended per pytest test (cleaned via /calls/{id}/end or model /decline).",
+  "retest_needed": true,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "After main agent adds the two block endpoints, re-run: python -m pytest /app/backend/tests/test_iteration3_bugs.py -v -n0 — expect 8/8 pass. WS endpoint is single /api/ws?token=<jwt> for both roles (role is inferred from token). Call kind literal must be 'standard' or 'private' (NOT 'public'). CallRoom + ModelCallRoom cross-browser hang-up sync was verified at API/WS layer; if you want to reverify in-browser, use two BrowserContexts and grant camera+microphone permissions before /app/call/new/:modelId.",
+  "rca of the issue": "Main agent implemented the _is_blocked() helper and wired it into /messages/{model_id} (line 1181) and /calls/start (line 1016), and the frontend UI (ModelMessagesTab.jsx blockUser() posts to /model/block/{user_id}). However, the CREATE and DELETE routes for /model/block/{user_id} were never added to server.py — grep confirms zero matches. As a result, blocking is a dead feature end-to-end. Reproduction: log in as mally → Messages tab → open Demo User thread → click red Prohibit icon (data-testid=model-block-user) → confirm dialog → Network tab shows 404 on POST /api/model/block/<uid> → toast 'Failed to block'. Mitigation: add ~10 lines to server.py (POST inserts to db.blocks with current_model dependency; DELETE removes)."
+}

@@ -163,6 +163,10 @@ async def current_model(authorization: Optional[str] = Header(None)) -> dict:
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
+async def _is_blocked(model_id: str, user_id: str) -> bool:
+    b = await db.blocks.find_one({"model_id": model_id, "user_id": user_id})
+    return bool(b)
+
 # ---------- IP Geolocation ----------
 def geolocate_ip(ip: str) -> dict:
     """Best-effort IP → country lookup. Returns {country, country_code, city, ip}."""
@@ -976,13 +980,24 @@ async def send_gift(model_id: str, body: GiftIn, user=Depends(current_user)):
     }
     await db.messages.insert_one(msg); msg.pop("_id", None)
 
-    # Notify model in real-time + push
-    await manager.send_to_model(model_id, {
+    # Notify model in real-time + push (both chat + call room)
+    payload_for_model = {
         "type": "new_message",
         "from_user_id": user["id"],
         "from_user_name": user.get("display_name"),
         "text": f"{gift['emoji']} {gift['name']}",
-    })
+    }
+    await manager.send_to_model(model_id, payload_for_model)
+    # Extra broadcast so in-call gift animation fires on the model's side
+    gift_event = {
+        "type": "gift_sent",
+        "from_user_id": user["id"],
+        "emoji": gift["emoji"],
+        "name": gift["name"],
+        "cost": gift["cost"],
+    }
+    await manager.send_to_model(model_id, gift_event)
+    await manager.send_to_user(user["id"], gift_event)
     await send_push_to_user(model_id,
         title=f"🎁 {user.get('display_name') or 'A fan'} sent you {gift['name']}!",
         body=f"+{earn} coins earned",
@@ -998,6 +1013,8 @@ async def start_call(body: CallStartIn, user=Depends(current_user)):
         raise HTTPException(404, "Model not found")
     if not model.get("is_online"):
         raise HTTPException(400, "Model is offline")
+    if await _is_blocked(body.model_id, user["id"]):
+        raise HTTPException(403, "This model is not accepting calls from you")
     rate = model.get("private_price_per_min", 240) if body.kind == "private" else CALL_RATE_PER_MIN
     if user.get("coins", 0) < rate:
         raise HTTPException(402, "Not enough coins to start call")
@@ -1077,7 +1094,34 @@ async def end_call(call_id: str, user=Depends(current_user)):
     if call["user_id"] != user["id"]:
         raise HTTPException(403, "Not your call")
     await db.calls.update_one({"id": call_id}, {"$set": {"status": "ended", "ended_at": now_iso(), "ended_reason": "user"}})
+    # Sync both sides in real time
+    await manager.send_to_model(call["model_id"], {"type": "call_ended", "call_id": call_id, "by": "user"})
+    await manager.send_to_user(call["user_id"], {"type": "call_ended", "call_id": call_id, "by": "user"})
     return {"ended": True}
+
+@api.post("/model/calls/{call_id}/end")
+async def model_end_call(call_id: str, m=Depends(current_model)):
+    call = await db.calls.find_one({"id": call_id})
+    if not call or call["model_id"] != m["id"]:
+        raise HTTPException(404, "Call not found")
+    await db.calls.update_one({"id": call_id}, {"$set": {"status": "ended", "ended_at": now_iso(), "ended_reason": "model"}})
+    await manager.send_to_user(call["user_id"], {"type": "call_ended", "call_id": call_id, "by": "model"})
+    await manager.send_to_model(call["model_id"], {"type": "call_ended", "call_id": call_id, "by": "model"})
+    return {"ended": True}
+
+@api.post("/model/calls/{call_id}/decline")
+async def model_decline_call(call_id: str, m=Depends(current_model)):
+    call = await db.calls.find_one({"id": call_id})
+    if not call or call["model_id"] != m["id"]:
+        raise HTTPException(404, "Call not found")
+    # Refund coins to user
+    refund = call.get("coins_billed", 0)
+    if refund > 0:
+        await db.users.update_one({"id": call["user_id"]}, {"$inc": {"coins": refund}})
+        await db.models.update_one({"id": call["model_id"]}, {"$inc": {"total_earnings_coins": -int(refund * MODEL_SHARE)}})
+    await db.calls.update_one({"id": call_id}, {"$set": {"status": "declined", "ended_at": now_iso(), "ended_reason": "model_declined"}})
+    await manager.send_to_user(call["user_id"], {"type": "call_declined", "call_id": call_id, "refund": refund})
+    return {"declined": True, "refunded": refund}
 
 @api.get("/calls/{call_id}")
 async def get_call(call_id: str, user=Depends(current_user)):
@@ -1134,6 +1178,8 @@ async def send_message(model_id: str, body: SendMessageIn, user=Depends(current_
     model = await db.models.find_one({"id": model_id})
     if not model:
         raise HTTPException(404, "Model not found")
+    if await _is_blocked(model_id, user["id"]):
+        raise HTTPException(403, "This model is not accepting messages from you")
     if not body.text and not body.gift_id:
         raise HTTPException(400, "Empty message")
     gift_meta = None

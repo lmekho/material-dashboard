@@ -167,6 +167,17 @@ export default function CallRoom() {
     if (event?.type === "new_message" && call && event.from_model_id === call.model_id) {
       loadCallChat();
     }
+    if (event?.type === "gift_sent") {
+      flyGift(event.emoji);
+    }
+    if (event?.type === "call_ended" && call && event.call_id === call.id) {
+      toast.info(`Call ended by ${event.by === "model" ? call.model?.name : "you"}`);
+      endCall(true);
+    }
+    if (event?.type === "call_declined" && call && event.call_id === call.id) {
+      toast.info(`${call.model?.name} declined the call. ${event.refund ? `${event.refund} coins refunded.` : ""}`);
+      endCall(true);
+    }
   });
 
   const sendCallMessage = async () => {
@@ -243,9 +254,7 @@ export default function CallRoom() {
         )}
       </div>
 
-      <div className="absolute top-60 left-1/2 -translate-x-1/2 glass px-3 py-1.5 rounded-full">
-        <span className="text-xs font-bold text-white/80">{call.rate_per_min} coins/min</span>
-      </div>
+      <div ref={remoteVideoRef} className="absolute inset-0 w-full h-full bg-black" />
 
       <AnimatePresence>
         {flying && (
@@ -306,42 +315,41 @@ export default function CallRoom() {
 
       {showChat && (
         <motion.div
-          initial={{ y: "100%" }} animate={{ y: 0 }}
-          transition={{ type: "spring", damping: 30 }}
+          initial={{ x: 320, opacity: 0 }} animate={{ x: 0, opacity: 1 }}
+          transition={{ type: "spring", damping: 25 }}
           data-testid="call-chat-drawer"
-          className="absolute left-0 right-0 bottom-0 z-30 flex flex-col bg-black/85 backdrop-blur-xl border-t border-white/10 rounded-t-3xl"
-          style={{ maxHeight: "55vh" }}
+          className="absolute right-0 top-32 bottom-28 z-30 flex flex-col rounded-l-2xl w-[75%] max-w-[300px] bg-black/25 backdrop-blur-md border border-white/10"
         >
-          <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
-            <p className="font-display font-bold text-white">Chat with {call.model?.name}</p>
-            <button data-testid="call-chat-close" onClick={() => setShowChat(false)} className="w-8 h-8 grid place-items-center rounded-full bg-white/10">
-              <X size={16} className="text-white" />
+          <div className="flex items-center justify-between px-3 py-2 border-b border-white/10">
+            <p className="font-display font-bold text-white text-sm">Chat</p>
+            <button data-testid="call-chat-close" onClick={() => setShowChat(false)} className="w-7 h-7 grid place-items-center rounded-full bg-white/10">
+              <X size={14} className="text-white" />
             </button>
           </div>
-          <div className="flex-1 overflow-y-auto px-3 py-2 space-y-1.5" style={{ maxHeight: "35vh" }}>
+          <div className="flex-1 overflow-y-auto px-2 py-2 space-y-1.5">
             {chatMessages.slice(-30).map((m) => (
               <div key={m.id} className={`flex ${m.sender === "user" ? "justify-end" : "justify-start"}`}>
-                <div className={`max-w-[75%] px-3 py-1.5 rounded-2xl text-sm ${
+                <div className={`max-w-[85%] px-3 py-1.5 rounded-2xl text-xs ${
                   m.sender === "user"
-                    ? "bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] text-white"
-                    : "bg-white/10 text-white border border-white/10"
+                    ? "bg-[#FF2A9D]/70 text-white"
+                    : "bg-white/15 text-white"
                 }`}>
-                  {m.gift_emoji ? <><span className="text-xl mr-1">{m.gift_emoji}</span>{m.gift_name}</> : m.text}
+                  {m.gift_emoji ? <><span className="text-base mr-1">{m.gift_emoji}</span>{m.gift_name}</> : m.text}
                 </div>
               </div>
             ))}
-            {chatMessages.length === 0 && <p className="text-white/40 text-center py-4 text-sm">No messages yet</p>}
+            {chatMessages.length === 0 && <p className="text-white/40 text-center py-2 text-xs">Say hi</p>}
           </div>
-          <div className="px-3 py-2 flex items-center gap-2 border-t border-white/10">
+          <div className="px-2 py-2 flex items-center gap-1.5 border-t border-white/10">
             <input
               data-testid="call-chat-input"
               value={chatText} onChange={(e) => setChatText(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && sendCallMessage()}
-              placeholder="Type a message…"
-              className="flex-1 h-10 bg-white/10 border border-white/10 rounded-full px-3 text-white text-sm outline-none focus:border-[#FF2A9D]"
+              placeholder="Message…"
+              className="flex-1 h-9 bg-white/10 border border-white/10 rounded-full px-3 text-white text-xs outline-none focus:border-[#FF2A9D]"
             />
-            <button data-testid="call-chat-send" onClick={sendCallMessage} className="w-10 h-10 rounded-full brand-gradient grid place-items-center">
-              <PaperPlaneRight size={16} weight="fill" className="text-white" />
+            <button data-testid="call-chat-send" onClick={sendCallMessage} className="w-9 h-9 rounded-full brand-gradient grid place-items-center">
+              <PaperPlaneRight size={14} weight="fill" className="text-white" />
             </button>
           </div>
         </motion.div>
