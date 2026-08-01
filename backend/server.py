@@ -189,15 +189,52 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else ""
 
 # ---------- Push notifications ----------
-def send_web_push(user_id: str, payload: dict):
-    """Stub for real FCM/APNs. Currently only saves to DB so the frontend
-    can display the alert via Web Notifications API on next WS delivery."""
+_firebase_app = None
+
+def init_firebase():
+    global _firebase_app
+    if _firebase_app is not None:
+        return _firebase_app
+    creds_path = os.environ.get("FIREBASE_CREDENTIALS_PATH", "")
+    if not creds_path or not Path(creds_path).exists():
+        return None
     try:
-        # Fire-and-forget: real FCM SDK integration would live here once
-        # FIREBASE_SERVICE_ACCOUNT is provided. For now we just log.
-        logger.info(f"[push stub] to={user_id} payload={payload}")
+        import firebase_admin
+        from firebase_admin import credentials as fbcreds
+        cred = fbcreds.Certificate(creds_path)
+        _firebase_app = firebase_admin.initialize_app(cred)
+        logging.info("Firebase Admin initialized")
+        return _firebase_app
     except Exception as e:
-        logger.error(f"Push send failed: {e}")
+        logging.error(f"Firebase init failed: {e}")
+        return None
+
+async def send_push_to_user(user_id: str, title: str, body: str, data: dict = None):
+    """Send FCM push to all registered tokens for a user or model.
+    Falls back to a no-op log line when Firebase isn't configured yet."""
+    tokens = await db.push_tokens.find(
+        {"$or": [{"user_id": user_id}, {"model_id": user_id}]},
+        {"_id": 0, "token": 1},
+    ).to_list(50)
+    tokens = [t["token"] for t in tokens if t.get("token")]
+    if not tokens:
+        return {"sent": 0, "reason": "no_tokens"}
+    app = init_firebase()
+    if not app:
+        logging.info(f"[fcm stub] to={user_id} title={title!r} body={body!r} tokens={len(tokens)}")
+        return {"sent": 0, "reason": "firebase_not_configured"}
+    try:
+        from firebase_admin import messaging
+        msg = messaging.MulticastMessage(
+            tokens=tokens,
+            notification=messaging.Notification(title=title, body=body),
+            data={k: str(v) for k, v in (data or {}).items()},
+        )
+        resp = messaging.send_each_for_multicast(msg)
+        return {"sent": resp.success_count, "failed": resp.failure_count}
+    except Exception as e:
+        logging.error(f"FCM send error: {e}")
+        return {"sent": 0, "error": str(e)}
 
 # ---------- Stripe Connect ----------
 def stripe_client():
@@ -350,6 +387,10 @@ async def startup():
         logger.info("Object storage initialized")
     except Exception as e:
         logger.warning(f"Object storage init skipped: {e}")
+    if init_firebase():
+        logger.info("Firebase Cloud Messaging ready")
+    else:
+        logger.info("Firebase not configured — mobile push disabled (drop serviceAccountKey.json + set FIREBASE_CREDENTIALS_PATH to enable)")
 
     # Seed admin
     admin = await db.users.find_one({"email": ADMIN_EMAIL})
@@ -514,8 +555,11 @@ async def me(user=Depends(current_user)):
 
 # ---------- Models ----------
 @api.get("/models")
-async def list_models(filter: Optional[str] = None, q: Optional[str] = None):
+async def list_models(filter: Optional[str] = None, q: Optional[str] = None, include_offline: bool = False):
     query = {}
+    # Default: hide offline models from public discovery
+    if not include_offline:
+        query["is_online"] = True
     if filter and filter != "for_you":
         if filter == "new":
             query["tags"] = "new"
@@ -670,8 +714,21 @@ async def model_toggle_live(m=Depends(current_model)):
     if m.get("kyc_status") != "approved":
         raise HTTPException(403, "Complete KYC verification before going live")
     new_status = not m.get("is_live", False)
-    await db.models.update_one({"id": m["id"]}, {"$set": {"is_live": new_status, "is_online": True}})
-    return {"is_live": new_status}
+    updates = {"is_live": new_status}
+    if new_status:
+        updates["is_online"] = True  # going live forces online
+    await db.models.update_one({"id": m["id"]}, {"$set": updates})
+    return {"is_live": new_status, "is_online": updates.get("is_online", m.get("is_online", True))}
+
+@api.post("/model/online/toggle")
+async def model_toggle_online(m=Depends(current_model)):
+    new_status = not m.get("is_online", True)
+    updates = {"is_online": new_status}
+    # If going offline, also turn off live and stop showing in discover
+    if not new_status:
+        updates["is_live"] = False
+    await db.models.update_one({"id": m["id"]}, {"$set": updates})
+    return {"is_online": new_status, "is_live": updates.get("is_live", m.get("is_live", False))}
 
 @api.get("/model/earnings")
 async def model_earnings(m=Depends(current_model)):
@@ -755,6 +812,12 @@ async def model_send_message(user_id: str, body: dict, m=Depends(current_model))
         "from_model_name": m.get("name"),
         "text": text,
     })
+    # Off-tab push notification
+    await send_push_to_user(user_id,
+        title=f"💬 {m.get('name')} sent you a message",
+        body=text[:120],
+        data={"type": "new_message", "from_model_id": m["id"]},
+    )
     return doc
 
 @api.post("/model/calls/start_free")
@@ -799,6 +862,13 @@ async def model_start_free_call(body: dict, m=Depends(current_model)):
             "photo_url": m.get("photo_url"),
         },
     })
+    # Off-tab push (works if user isn't watching the app)
+    if not manager.user_conns.get(user_id):
+        await send_push_to_user(user_id,
+            title=f"📹 {m.get('name')} is calling you (FREE)",
+            body="Tap to answer",
+            data={"type": "model_calling", "call_id": call["id"]},
+        )
     return call
 
 # ---------- Wallet / Coins ----------
@@ -944,12 +1014,11 @@ async def start_call(body: CallStartIn, user=Depends(current_user)):
     })
     # If model has no live WebSocket, attempt push (FCM stub for now)
     if not manager.model_conns.get(body.model_id):
-        send_web_push(body.model_id, {
-            "type": "incoming_call",
-            "title": f"Incoming call from {user.get('display_name') or 'a viewer'}",
-            "body": f"{rate} coins/min · Tap to accept",
-            "call_id": call["id"],
-        })
+        await send_push_to_user(body.model_id,
+            title=f"📞 Incoming call from {user.get('display_name') or 'a viewer'}",
+            body=f"{rate} coins/min · Tap to accept",
+            data={"type": "incoming_call", "call_id": call["id"]},
+        )
     return call
 
 @api.post("/calls/{call_id}/tick")
@@ -1071,6 +1140,13 @@ async def send_message(model_id: str, body: SendMessageIn, user=Depends(current_
         "from_user_name": user.get("display_name"),
         "text": body.text,
     })
+    # Off-tab FCM push (works when model app is backgrounded)
+    if body.text:
+        await send_push_to_user(model_id,
+            title=f"💬 {user.get('display_name') or 'A fan'} sent you a message",
+            body=body.text[:120],
+            data={"type": "new_message", "from_user_id": user["id"]},
+        )
 
     # Auto model reply ONLY when the model is not connected in real time
     reply = None

@@ -32,7 +32,7 @@ export default function AdminPanel() {
   const loadAll = async () => {
     const [s, m, u, k, p, t] = await Promise.all([
       api.get("/admin/stats"),
-      api.get("/models"),
+      api.get("/models?include_offline=true"),
       api.get("/admin/users"),
       api.get("/admin/kyc/queue"),
       api.get("/admin/payouts"),
@@ -67,7 +67,7 @@ export default function AdminPanel() {
       if (!payload.login_email) delete payload.login_email;
       if (!payload.login_password) delete payload.login_password;
       await api.post("/admin/models", payload);
-      const { data } = await api.get("/models"); setModels(data);
+      const { data } = await api.get("/models?include_offline=true"); setModels(data);
       toast.success("Model added");
       setForm({ name: "", country: "", country_code: "us", bio: "", photo_url: "", private_price_per_min: 240, languages: "English", login_email: "", login_password: "" });
     } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }

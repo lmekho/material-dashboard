@@ -33,6 +33,13 @@ function ProtectedShell({ hideChrome = false }) {
   const [modelCall, setModelCall] = useState(null);
   const ringStopRef = useRef(null);
 
+  // Request browser notification permission once per user
+  useEffect(() => {
+    if (user?.role === "user" && "Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission();
+    }
+  }, [user?.role]);
+
   // Users listen for model-initiated FREE calls + new messages
   useAppWebSocket((event) => {
     if (!user || user.role !== "user") return;
@@ -40,14 +47,22 @@ function ProtectedShell({ hideChrome = false }) {
       setModelCall(event);
       ringStopRef.current?.();
       ringStopRef.current = playRingtone();
+      showOsNotification(`📹 ${event.model?.name} is calling you`, "Free video call · Tap to answer");
     } else if (event.type === "new_message") {
       toast.info(`💬 ${event.from_model_name || "A model"} sent you a message`, { duration: 4000 });
+      // Off-tab OS-level notification
+      if (document.hidden) {
+        showOsNotification(`💬 New message from ${event.from_model_name}`, event.text || "Tap to open chat");
+      }
     } else if (event.type === "coins_adjusted") {
       const delta = event.delta;
       if (delta > 0) toast.success(`+${delta} coins added by support 🎁`);
       else toast.info(`${delta} coins adjusted (${event.reason || ""})`);
     } else if (event.type === "ticket_reply") {
       toast.info(`🎫 Support replied: ${(event.message || "").slice(0, 80)}`, { duration: 6000 });
+      if (document.hidden) {
+        showOsNotification("🎫 Support replied", (event.message || "").slice(0, 120));
+      }
     }
   });
 
@@ -85,6 +100,14 @@ function ProtectedShell({ hideChrome = false }) {
       />
     </div>
   );
+}
+
+function showOsNotification(title, body) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  try {
+    const n = new Notification(title, { body, icon: "/favicon.ico", tag: title });
+    n.onclick = () => { window.focus(); n.close(); };
+  } catch {}
 }
 
 function AdminGuard() {

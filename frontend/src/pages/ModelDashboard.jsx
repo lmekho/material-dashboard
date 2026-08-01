@@ -8,6 +8,7 @@ import {
   Broadcast, Coins, VideoCamera, Gift, ChatCircleDots,
   SignOut, Star, Lock, Phone, Sparkle, Bank, CurrencyBtc, ArrowRight,
   ShieldCheck, Warning, Camera, Trash, ImageSquare, CreditCard, UploadSimple,
+  Power,
 } from "@phosphor-icons/react";
 import { API } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -89,6 +90,15 @@ export default function ModelDashboard() {
       load();
     } else if (event.type === "new_message") {
       toast.info(`💬 ${event.from_user_name || "A viewer"} sent you a message`);
+      if (document.hidden && "Notification" in window && Notification.permission === "granted") {
+        try {
+          const n = new Notification(`💬 ${event.from_user_name || "A fan"} sent you a message`, {
+            body: event.text || "Tap to reply",
+            tag: `msg-${event.from_user_id}`,
+          });
+          n.onclick = () => { window.focus(); n.close(); };
+        } catch {}
+      }
     }
   });
 
@@ -122,10 +132,20 @@ export default function ModelDashboard() {
   const toggleLive = async () => {
     try {
       const { data } = await api.post("/model/live/toggle");
-      setMe((m) => ({ ...m, is_live: data.is_live }));
+      setMe((m) => ({ ...m, is_live: data.is_live, is_online: data.is_online ?? m.is_online }));
       toast.success(data.is_live ? "You are LIVE 🎥" : "Went offline");
     } catch (e) {
       toast.error(e.response?.data?.detail || "Failed");
+    }
+  };
+
+  const toggleOnline = async () => {
+    try {
+      const { data } = await api.post("/model/online/toggle");
+      setMe((m) => ({ ...m, is_online: data.is_online, is_live: data.is_live }));
+      toast.success(data.is_online ? "You're back online ✨" : "You're offline — hidden from Discover");
+    } catch (e) {
+      toast.error("Failed to change status");
     }
   };
 
@@ -181,12 +201,26 @@ export default function ModelDashboard() {
         </div>
         <div className="flex items-center gap-2">
           <button
+            data-testid="model-online-toggle"
+            onClick={toggleOnline}
+            className={`h-10 px-3 rounded-full flex items-center gap-1.5 font-bold text-xs transition-all ${
+              me.is_online
+                ? "bg-[#00E676]/20 border border-[#00E676]/40 text-[#00E676]"
+                : "bg-white/5 border border-white/20 text-white/50"
+            }`}
+            title={me.is_online ? "Click to go offline" : "Click to go online"}
+          >
+            <Power size={14} weight={me.is_online ? "fill" : "regular"} />
+            {me.is_online ? "Online" : "Offline"}
+          </button>
+          <button
             data-testid="model-live-toggle"
             onClick={toggleLive}
+            disabled={!me.is_online}
             className={`h-10 px-4 rounded-full flex items-center gap-2 font-bold text-sm transition-all ${
               me.is_live
                 ? "bg-[#FF2A9D] text-white shadow-[0_0_20px_rgba(255,42,157,0.5)]"
-                : "bg-white/10 border border-white/20 text-white"
+                : "bg-white/10 border border-white/20 text-white disabled:opacity-40"
             }`}
           >
             <Broadcast size={16} weight={me.is_live ? "fill" : "regular"} />
