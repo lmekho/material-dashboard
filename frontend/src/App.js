@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import { playRingtone } from "@/lib/ringtone";
 import IncomingCallModal from "@/components/IncomingCallModal";
+import { UnreadProvider, useUnread } from "@/context/UnreadContext";
 
 import Login from "@/pages/Login";
 import Discover from "@/pages/Discover";
@@ -32,6 +33,7 @@ function ProtectedShell({ hideChrome = false }) {
   const nav = useNavigate();
   const [modelCall, setModelCall] = useState(null);
   const ringStopRef = useRef(null);
+  const { bump } = useUnread();
 
   // Request browser notification permission once per user
   useEffect(() => {
@@ -49,6 +51,7 @@ function ProtectedShell({ hideChrome = false }) {
       ringStopRef.current = playRingtone();
       showOsNotification(`📹 ${event.model?.name} is calling you`, "Free video call · Tap to answer");
     } else if (event.type === "new_message") {
+      bump();
       toast.info(`💬 ${event.from_model_name || "A model"} sent you a message`, { duration: 4000 });
       // Off-tab OS-level notification
       if (document.hidden) {
@@ -137,8 +140,9 @@ function LandingRedirect() {
 function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
-        <Toaster theme="dark" position="top-center" richColors />
+      <UnreadProvider>
+        <BrowserRouter>
+          <Toaster theme="dark" position="top-center" richColors />
         <Routes>
           <Route path="/" element={<LandingRedirect />} />
           <Route path="/login" element={<Login />} />
@@ -175,7 +179,8 @@ function App() {
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-      </BrowserRouter>
+        </BrowserRouter>
+      </UnreadProvider>
     </AuthProvider>
   );
 }

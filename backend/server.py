@@ -959,9 +959,36 @@ async def send_gift(model_id: str, body: GiftIn, user=Depends(current_user)):
         "cost": gift["cost"],
         "created_at": now_iso(),
     }
-    await db.gifts.insert_one(doc)
-    doc.pop("_id", None)
-    return {"gift": doc, "coins_left": user["coins"] - gift["cost"]}
+    await db.gifts.insert_one(doc); doc.pop("_id", None)
+
+    # Also insert a chat message so the gift shows up in the conversation
+    msg = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        "model_id": model_id,
+        "sender": "user",
+        "text": None,
+        "gift_id": gift["id"],
+        "gift_name": gift["name"],
+        "gift_emoji": gift["emoji"],
+        "gift_cost": gift["cost"],
+        "created_at": now_iso(),
+    }
+    await db.messages.insert_one(msg); msg.pop("_id", None)
+
+    # Notify model in real-time + push
+    await manager.send_to_model(model_id, {
+        "type": "new_message",
+        "from_user_id": user["id"],
+        "from_user_name": user.get("display_name"),
+        "text": f"{gift['emoji']} {gift['name']}",
+    })
+    await send_push_to_user(model_id,
+        title=f"🎁 {user.get('display_name') or 'A fan'} sent you {gift['name']}!",
+        body=f"+{earn} coins earned",
+        data={"type": "gift", "gift_id": gift["id"]},
+    )
+    return {"gift": doc, "message": msg, "coins_left": user["coins"] - gift["cost"]}
 
 # ---------- Calls ----------
 @api.post("/calls/start")
@@ -1138,30 +1165,17 @@ async def send_message(model_id: str, body: SendMessageIn, user=Depends(current_
         "type": "new_message",
         "from_user_id": user["id"],
         "from_user_name": user.get("display_name"),
-        "text": body.text,
+        "text": body.text or (gift_meta and f"{gift_meta['emoji']} {gift_meta['name']}"),
     })
-    # Off-tab FCM push (works when model app is backgrounded)
-    if body.text:
+    if body.text or gift_meta:
+        preview = body.text or f"{gift_meta['emoji']} sent you a {gift_meta['name']}"
         await send_push_to_user(model_id,
             title=f"💬 {user.get('display_name') or 'A fan'} sent you a message",
-            body=body.text[:120],
+            body=preview[:120],
             data={"type": "new_message", "from_user_id": user["id"]},
         )
 
-    # Auto model reply ONLY when the model is not connected in real time
-    reply = None
-    if not manager.model_conns.get(model_id):
-        import random
-        reply = {
-            "id": str(uuid.uuid4()),
-            "user_id": user["id"],
-            "model_id": model_id,
-            "sender": "model",
-            "text": random.choice(AUTO_REPLIES),
-            "created_at": now_iso(),
-        }
-        await db.messages.insert_one(reply); reply.pop("_id", None)
-    return {"sent": doc, "reply": reply}
+    return {"sent": doc, "reply": None}
 
 # ---------- Live streams ----------
 @api.get("/live/sessions")

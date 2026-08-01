@@ -4,12 +4,14 @@ import { api } from "@/lib/api";
 import {
   PhoneDisconnect, Gift, MicrophoneSlash, Microphone,
   VideoCamera, VideoCameraSlash, Lock,
+  ChatCircleDots, X, PaperPlaneRight,
 } from "@phosphor-icons/react";
 import { motion, AnimatePresence } from "framer-motion";
 import GiftDrawer from "@/components/GiftDrawer";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { joinAgoraChannel } from "@/lib/agora";
+import { useAppWebSocket } from "@/lib/useAppWebSocket";
 
 export default function CallRoom() {
   const { callId, modelId } = useParams();
@@ -21,6 +23,9 @@ export default function CallRoom() {
   const [muted, setMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
   const [showGift, setShowGift] = useState(false);
+  const [showChat, setShowChat] = useState(false);
+  const [chatText, setChatText] = useState("");
+  const [chatMessages, setChatMessages] = useState([]);
   const [flying, setFlying] = useState(null);
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [connectError, setConnectError] = useState(null);
@@ -118,16 +123,17 @@ export default function CallRoom() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [call?.id]);
 
-  const endCall = async (auto = false) => {
+  const endCall = (auto = false) => {
     if (endedRef.current) return;
     endedRef.current = true;
-    if (call && !auto) {
-      try { await api.post(`/calls/${call.id}/end`); } catch {}
-    }
     clearInterval(timerRef.current); clearInterval(tickRef.current);
-    await agoraRef.current?.cleanup?.();
-    await refreshWallet();
-    nav("/app/discover");
+    // Fire-and-forget so nav is never blocked
+    if (call && !auto) {
+      api.post(`/calls/${call.id}/end`).catch(() => {});
+    }
+    try { Promise.resolve(agoraRef.current?.cleanup?.()).catch(() => {}); } catch {}
+    refreshWallet().catch(() => {});
+    nav("/app/discover", { replace: true });
   };
 
   const toggleMute = async () => {
@@ -145,6 +151,31 @@ export default function CallRoom() {
   const flyGift = (emoji) => {
     setFlying({ emoji, id: Date.now() });
     setTimeout(() => setFlying(null), 2000);
+  };
+
+  // In-call chat
+  const loadCallChat = async () => {
+    if (!call) return;
+    try {
+      const { data } = await api.get(`/messages/${call.model_id}`);
+      setChatMessages(data.messages || []);
+    } catch {}
+  };
+  useEffect(() => { if (call && showChat) loadCallChat(); /* eslint-disable-next-line */ }, [call?.id, showChat]);
+
+  useAppWebSocket((event) => {
+    if (event?.type === "new_message" && call && event.from_model_id === call.model_id) {
+      loadCallChat();
+    }
+  });
+
+  const sendCallMessage = async () => {
+    if (!chatText.trim() || !call) return;
+    const t = chatText; setChatText("");
+    try {
+      await api.post(`/messages/${call.model_id}`, { text: t });
+      loadCallChat();
+    } catch (e) { toast.error("Send failed"); }
   };
 
   const min = Math.floor(seconds / 60);
@@ -258,6 +289,13 @@ export default function CallRoom() {
           <PhoneDisconnect size={26} weight="fill" className="text-white" />
         </button>
         <button
+          data-testid="call-chat"
+          onClick={() => setShowChat(true)}
+          className="w-14 h-14 rounded-full bg-white/10 border border-white/20 text-white grid place-items-center"
+        >
+          <ChatCircleDots size={22} weight="fill" />
+        </button>
+        <button
           data-testid="call-gift"
           onClick={() => setShowGift(true)}
           className="w-14 h-14 rounded-full brand-gradient grid place-items-center"
@@ -265,6 +303,49 @@ export default function CallRoom() {
           <Gift size={22} weight="fill" className="text-white" />
         </button>
       </div>
+
+      {showChat && (
+        <motion.div
+          initial={{ y: "100%" }} animate={{ y: 0 }}
+          transition={{ type: "spring", damping: 30 }}
+          data-testid="call-chat-drawer"
+          className="absolute left-0 right-0 bottom-0 z-30 flex flex-col bg-black/85 backdrop-blur-xl border-t border-white/10 rounded-t-3xl"
+          style={{ maxHeight: "55vh" }}
+        >
+          <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
+            <p className="font-display font-bold text-white">Chat with {call.model?.name}</p>
+            <button data-testid="call-chat-close" onClick={() => setShowChat(false)} className="w-8 h-8 grid place-items-center rounded-full bg-white/10">
+              <X size={16} className="text-white" />
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto px-3 py-2 space-y-1.5" style={{ maxHeight: "35vh" }}>
+            {chatMessages.slice(-30).map((m) => (
+              <div key={m.id} className={`flex ${m.sender === "user" ? "justify-end" : "justify-start"}`}>
+                <div className={`max-w-[75%] px-3 py-1.5 rounded-2xl text-sm ${
+                  m.sender === "user"
+                    ? "bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] text-white"
+                    : "bg-white/10 text-white border border-white/10"
+                }`}>
+                  {m.gift_emoji ? <><span className="text-xl mr-1">{m.gift_emoji}</span>{m.gift_name}</> : m.text}
+                </div>
+              </div>
+            ))}
+            {chatMessages.length === 0 && <p className="text-white/40 text-center py-4 text-sm">No messages yet</p>}
+          </div>
+          <div className="px-3 py-2 flex items-center gap-2 border-t border-white/10">
+            <input
+              data-testid="call-chat-input"
+              value={chatText} onChange={(e) => setChatText(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && sendCallMessage()}
+              placeholder="Type a message…"
+              className="flex-1 h-10 bg-white/10 border border-white/10 rounded-full px-3 text-white text-sm outline-none focus:border-[#FF2A9D]"
+            />
+            <button data-testid="call-chat-send" onClick={sendCallMessage} className="w-10 h-10 rounded-full brand-gradient grid place-items-center">
+              <PaperPlaneRight size={16} weight="fill" className="text-white" />
+            </button>
+          </div>
+        </motion.div>
+      )}
 
       <GiftDrawer
         open={showGift}
