@@ -1,0 +1,29 @@
+{
+  "summary": "Targeted retest of iteration-3 block feature. Backend added POST /api/model/block/{user_id}, DELETE /api/model/block/{user_id}, GET /api/model/blocks. All 5 TestBlock pytest cases PASS (including new GET blocks test): block creation, blocked user 403 on /messages/{model_id} with 'not accepting messages', blocked user 403 on /calls/start, GET /model/blocks lists the blocked user, and DELETE restores messaging access.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "verified_pass": {
+    "POST /api/model/block/{user_id}": "PASS — upserts into db.blocks, returns {blocked:true}",
+    "block_enforcement_messages": "PASS — POST /api/messages/{model_id} returns 403 with 'not accepting messages' when blocked",
+    "block_enforcement_calls": "PASS — POST /api/calls/start returns 403 when blocked",
+    "GET /api/model/blocks": "PASS — returns array of {user:{...}, created_at} including the blocked user",
+    "DELETE /api/model/block/{user_id}": "PASS — removes doc; messaging works immediately after unblock"
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration3_bugs.py",
+    "/app/test_reports/pytest/iteration_4.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "GET /api/model/blocks returns [{user, created_at}] shape. Frontend that expects a flat user array may need mapping. Consider documenting the shape or flattening to array of user objects.",
+    "No unique index on db.blocks {model_id, user_id}. Upsert protects logically, but a compound unique index is still recommended.",
+    "current_model dependency correctly gates all 3 endpoints — verified via 401 not being returned for authorized model."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration3_bugs.py (added test_get_blocks_lists_blocked_user)"],
+  "success_rate": {"backend": "100% (5/5 TestBlock)", "frontend": "not tested (backend-only retest per request)"},
+  "test_credentials": "demo@gomeet.com/Demo@123, mally@gomeet.com/Model@123",
+  "seed_data_creation": "None",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Block feature is fully wired end-to-end. If retesting frontend, note ModelMessagesTab.blockUser() may need to unwrap {user, created_at} shape when rendering a blocks list. Full suite (block + WS hangup + decline + gifts) is in /app/backend/tests/test_iteration3_bugs.py — run with `python -m pytest backend/tests/test_iteration3_bugs.py -v`."
+}

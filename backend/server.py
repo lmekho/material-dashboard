@@ -823,6 +823,30 @@ async def model_send_message(user_id: str, body: dict, m=Depends(current_model))
         data={"type": "new_message", "from_model_id": m["id"]},
     )
     return doc
+@api.post("/model/block/{user_id}")
+async def model_block_user(user_id: str, m=Depends(current_model)):
+    await db.blocks.update_one(
+        {"model_id": m["id"], "user_id": user_id},
+        {"$set": {"id": str(uuid.uuid4()), "model_id": m["id"], "user_id": user_id, "created_at": now_iso()}},
+        upsert=True,
+    )
+    return {"blocked": True}
+
+@api.delete("/model/block/{user_id}")
+async def model_unblock_user(user_id: str, m=Depends(current_model)):
+    r = await db.blocks.delete_one({"model_id": m["id"], "user_id": user_id})
+    return {"unblocked": r.deleted_count > 0}
+
+@api.get("/model/blocks")
+async def model_list_blocks(m=Depends(current_model)):
+    docs = await db.blocks.find({"model_id": m["id"]}, {"_id": 0}).to_list(500)
+    users = []
+    for b in docs:
+        u = await db.users.find_one({"id": b["user_id"]}, {"_id": 0, "password_hash": 0})
+        if u:
+            users.append({"user": u, "created_at": b["created_at"]})
+    return users
+
 
 @api.post("/model/calls/start_free")
 async def model_start_free_call(body: dict, m=Depends(current_model)):

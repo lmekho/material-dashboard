@@ -84,6 +84,23 @@ class TestBlock:
                          headers=user_ctx["headers"])
         assert r.status_code == 403, f"expected 403, got {r.status_code}: {r.text}"
 
+    def test_get_blocks_lists_blocked_user(self, model_ctx, user_ctx):
+        uid = user_ctx["user"]["id"]
+        # Ensure blocked
+        requests.post(f"{API}/model/block/{uid}", headers=model_ctx["headers"])
+        r = requests.get(f"{API}/model/blocks", headers=model_ctx["headers"])
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert isinstance(data, list)
+        # Accept either [{user:{id:...}}] or [{id:...}]
+        found = False
+        for item in data:
+            u = item.get("user") if isinstance(item, dict) and "user" in item else item
+            if isinstance(u, dict) and u.get("id") == uid:
+                found = True
+                break
+        assert found, f"blocked user {uid} not present in {data}"
+
     def test_unblock_restores_access(self, model_ctx, user_ctx, model_id):
         uid = user_ctx["user"]["id"]
         r = requests.delete(f"{API}/model/block/{uid}", headers=model_ctx["headers"])
