@@ -14,8 +14,21 @@ api.interceptors.request.use((cfg) => {
 api.interceptors.response.use(
   (r) => r,
   (err) => {
-    if (err.response?.status === 401) {
-      // Do not force redirect from every 401; auth screens handle it
+    const status = err.response?.status;
+    const detail = err.response?.data?.detail || "";
+    // Auto sign-out when the account has been disabled or IP blocked mid-session
+    if (
+      status === 403 &&
+      (/disabled/i.test(detail) || /blocked/i.test(detail))
+    ) {
+      try {
+        localStorage.removeItem("gm_token");
+        localStorage.removeItem("gm_session");
+      } catch {}
+      if (!/(login|admin)/i.test(window.location.pathname)) {
+        // Give the toast a beat to render
+        setTimeout(() => { window.location.href = "/login"; }, 800);
+      }
     }
     return Promise.reject(err);
   }

@@ -124,6 +124,9 @@ export default function ModelDashboard() {
       const sign = event.delta < 0 ? "−" : "+";
       toast.warning(`⚠️ Admin adjustment ${sign}${Math.abs(event.delta)} coins: ${event.reason || ""}`);
       load();
+    } else if (event.type === "account_disabled") {
+      toast.error(`Your account was disabled: ${event.reason || "contact support"}`);
+      setTimeout(() => { logout(); nav("/login", { replace: true }); }, 1400);
     }
   });
 

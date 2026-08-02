@@ -9,6 +9,7 @@ import MessageBubble from "@/components/MessageBubble";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
+import { useUnread } from "@/context/UnreadContext";
 
 export default function Chat() {
   const { modelId } = useParams();
@@ -20,6 +21,7 @@ export default function Chat() {
   const [isFriend, setIsFriend] = useState(false);
   const scrollRef = useRef(null);
   const { refreshWallet } = useAuth();
+  const { refresh: refreshUnread } = useUnread();
 
   const scrollToBottom = () => {
     setTimeout(() => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }), 50);
@@ -29,16 +31,27 @@ export default function Chat() {
     const { data } = await api.get(`/messages/${modelId}`);
     setThread(data);
     scrollToBottom();
-  }, [modelId]);
+    // Backend auto-marks read on GET; refresh the top-level unread badge
+    refreshUnread?.();
+  }, [modelId, refreshUnread]);
 
   useEffect(() => {
     load();
     api.get(`/friends/${modelId}/status`).then((r) => setIsFriend(r.data.is_friend));
   }, [modelId, load]);
 
-  // Real-time: reload thread when this model sends us a new message
+  // Real-time: reload thread when this model sends us a new message OR her presence changes
   useAppWebSocket((event) => {
-    if (event?.type === "new_message" && event.from_model_id === modelId) {
+    if (!event) return;
+    if (event.type === "new_message" && event.from_model_id === modelId) {
+      load();
+    } else if (
+      (event.type === "busy_state" || event.type === "presence" || event.type === "call_ended") &&
+      (event.model_id === modelId || !event.model_id)
+    ) {
+      // Refresh model presence chip in the chat header
+      load();
+    } else if (event.type === "call_declined" && event.from_model_id === modelId) {
       load();
     }
   });

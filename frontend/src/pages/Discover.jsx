@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import ModelCard from "@/components/ModelCard";
+import { Trophy } from "@phosphor-icons/react";
 
 const FILTERS = [
   { id: "for_you", label: "For You" },
@@ -13,6 +15,7 @@ const FILTERS = [
 ];
 
 export default function Discover() {
+  const nav = useNavigate();
   const [filter, setFilter] = useState("for_you");
   const [models, setModels] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -49,6 +52,18 @@ export default function Discover() {
       </div>
 
       <div className="px-3 pt-4 grid grid-cols-2 gap-3">
+        <button
+          data-testid="discover-leaderboard-tile"
+          onClick={() => nav("/app/leaderboard")}
+          className="col-span-2 flex items-center gap-3 rounded-2xl bg-gradient-to-r from-[#F59E0B]/25 via-[#FF2A9D]/20 to-[#7C3AED]/25 border border-[#F59E0B]/40 p-4 active:scale-[0.99] transition-transform"
+        >
+          <Trophy size={28} weight="fill" className="text-[#F59E0B]" />
+          <div className="flex-1 text-left">
+            <p className="font-display font-black text-white">Weekly Leaderboard</p>
+            <p className="text-white/60 text-xs">Top-earning models & top-spending fans</p>
+          </div>
+          <span className="text-white/60">›</span>
+        </button>
         {loading && [...Array(6)].map((_, i) => (
           <div key={i} className="aspect-[3/4] rounded-2xl bg-[#121217] animate-pulse" />
         ))}

@@ -80,7 +80,7 @@ export default function Login() {
             GoMeet<span className="text-brand-gradient">.today</span>
           </h1>
         </div>
-        <p className="text-white/60 text-sm mt-3">Video calls with real people — 150 free coins on signup</p>
+        <p className="text-white/60 text-sm mt-3">Live video calls with real models — top up coins to start</p>
       </motion.div>
 
       <Tabs defaultValue="user" className="w-full">

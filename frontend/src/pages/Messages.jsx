@@ -2,27 +2,51 @@ import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { motion } from "framer-motion";
-import { VideoCamera, ChatCircleDots, UserMinus } from "@phosphor-icons/react";
+import { VideoCamera, ChatCircleDots, UserMinus, Sparkle } from "@phosphor-icons/react";
 import { toast } from "sonner";
+import { useAppWebSocket } from "@/lib/useAppWebSocket";
 
 export default function Messages() {
   const [convs, setConvs] = useState([]);
   const [friends, setFriends] = useState([]);
+  const [stars, setStars] = useState([]);
   const [tab, setTab] = useState("messages");
   const nav = useNavigate();
 
   const loadData = () => {
-    api.get("/messages/conversations").then((r) => setConvs(r.data));
-    api.get("/friends").then((r) => setFriends(r.data));
+    api.get("/messages/conversations").then((r) => setConvs(r.data)).catch(() => {});
+    api.get("/friends").then((r) => setFriends(r.data)).catch(() => {});
+    api.get("/models/super_new_stars?limit=12").then((r) => setStars(r.data)).catch(() => {});
   };
 
   useEffect(() => { loadData(); }, []);
+
+  // Real-time refresh on incoming messages / model presence
+  useAppWebSocket((event) => {
+    if (!event) return;
+    if (
+      event.type === "new_message" ||
+      event.type === "busy_state" ||
+      event.type === "call_ended" ||
+      event.type === "presence"
+    ) {
+      loadData();
+    }
+  });
 
   const removeFriend = async (modelId, name) => {
     await api.delete(`/friends/${modelId}`);
     setFriends((f) => f.filter((x) => x.model.id !== modelId));
     toast.success(`Removed ${name}`);
   };
+
+  const totalUnread = convs.reduce((s, c) => s + (c.unread || 0), 0);
+
+  const statusRing = (m) =>
+    m.is_busy ? "ring-red-500 animate-pulse"
+    : m.is_live ? "ring-[#FF2A9D]"
+    : m.is_online ? "ring-[#00E676]/60"
+    : "ring-white/15";
 
   return (
     <div className="pb-24">
@@ -31,8 +55,15 @@ export default function Messages() {
         <button
           data-testid="msg-tab-messages"
           onClick={() => setTab("messages")}
-          className={`text-xl font-display font-bold pb-1 ${tab === "messages" ? "text-white border-b-2 border-[#FF2A9D]" : "text-white/40"}`}
-        >Messages</button>
+          className={`text-xl font-display font-bold pb-1 flex items-center gap-2 ${tab === "messages" ? "text-white border-b-2 border-[#FF2A9D]" : "text-white/40"}`}
+        >
+          Messages
+          {totalUnread > 0 && (
+            <span data-testid="msg-unread-badge" className="min-w-[20px] h-5 px-1.5 grid place-items-center rounded-full bg-[#FF2A9D] text-white text-[10px] font-black">
+              {totalUnread > 99 ? "99+" : totalUnread}
+            </span>
+          )}
+        </button>
         <button
           data-testid="msg-tab-friends"
           onClick={() => setTab("friends")}
@@ -42,13 +73,42 @@ export default function Messages() {
         </button>
       </div>
 
-      {/* Banner */}
-      <div className="mx-4 mt-4 rounded-2xl overflow-hidden relative h-20 brand-gradient p-4 flex items-center">
-        <div>
-          <p className="font-display text-white font-black text-lg">Super New Stars ⭐</p>
-          <p className="text-white/90 text-xs">Meet the hottest models this week</p>
+      {/* Super New Stars — horizontal-scroll rail */}
+      {stars.length > 0 && (
+        <div className="mt-4">
+          <div className="flex items-center justify-between px-4 mb-2">
+            <p className="font-display text-white font-black text-lg flex items-center gap-1.5">
+              <Sparkle size={18} weight="fill" className="text-[#FF2A9D]" />
+              Super New Stars
+            </p>
+            <p className="text-white/40 text-xs">Fresh joins</p>
+          </div>
+          <div className="flex gap-3 overflow-x-auto no-scrollbar px-4 py-1">
+            {stars.map((m) => (
+              <button
+                key={m.id}
+                data-testid={`super-new-star-${m.id}`}
+                onClick={() => nav(`/app/model/${m.id}`)}
+                className="shrink-0 w-20 flex flex-col items-center gap-1.5 active:scale-95 transition-transform"
+              >
+                <div className="relative">
+                  <img
+                    src={m.photo_url}
+                    alt={m.name}
+                    className={`w-16 h-16 rounded-full object-cover ring-2 ${statusRing(m)}`}
+                  />
+                  {m.is_busy ? (
+                    <span className="absolute bottom-0 right-0 px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[8px] font-black uppercase ring-2 ring-[#050507]">Busy</span>
+                  ) : m.is_live ? (
+                    <span className="absolute bottom-0 right-0 px-1.5 py-0.5 rounded-full bg-[#FF2A9D] text-white text-[8px] font-black uppercase ring-2 ring-[#050507]">Live</span>
+                  ) : null}
+                </div>
+                <p className="text-white text-xs font-semibold truncate w-full text-center">{m.name}</p>
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       {tab === "messages" && (
         <div className="mt-4">
@@ -57,26 +117,50 @@ export default function Messages() {
               No messages yet. Visit a model's profile and say hi 💬
             </p>
           )}
-          {convs.map((c, i) => (
-            <motion.button
-              key={c.model_id}
-              initial={{ opacity: 0, x: -20 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: i * 0.05 }}
-              data-testid={`conv-${c.model_id}`}
-              onClick={() => nav(`/app/chat/${c.model_id}`)}
-              className="w-full flex items-center gap-3 px-4 py-3 hover:bg-white/[0.03] active:bg-white/[0.06]"
-            >
-              <img src={c.model.photo_url} alt={c.model.name} className="w-14 h-14 rounded-full object-cover ring-2 ring-[#00E676]/50" />
-              <div className="flex-1 min-w-0 text-left">
-                <div className="flex justify-between">
-                  <p className="font-bold text-white truncate">{c.model.name}</p>
-                  <p className="text-white/40 text-xs">{new Date(c.last_at).toLocaleDateString()}</p>
+          {convs.map((c, i) => {
+            const unread = c.unread || 0;
+            return (
+              <motion.button
+                key={c.model_id}
+                initial={{ opacity: 0, x: -20 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ delay: i * 0.05 }}
+                data-testid={`conv-${c.model_id}`}
+                onClick={() => nav(`/app/chat/${c.model_id}`)}
+                className={`w-full flex items-center gap-3 px-4 py-3 active:bg-white/[0.06] ${
+                  unread > 0 ? "bg-white/[0.03]" : "hover:bg-white/[0.02]"
+                }`}
+              >
+                <div className="relative shrink-0">
+                  <img
+                    src={c.model.photo_url}
+                    alt={c.model.name}
+                    className={`w-14 h-14 rounded-full object-cover ring-2 ${statusRing(c.model)}`}
+                  />
+                  {c.model.is_busy && (
+                    <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-red-500 ring-2 ring-[#050507] animate-pulse" />
+                  )}
                 </div>
-                <p className="text-white/60 text-sm truncate">{c.last_message}</p>
-              </div>
-            </motion.button>
-          ))}
+                <div className="flex-1 min-w-0 text-left">
+                  <div className="flex justify-between gap-2">
+                    <p data-testid={`conv-name-${c.model_id}`} className={`truncate ${unread > 0 ? "font-black text-white" : "font-bold text-white/80"}`}>
+                      {c.model.name}
+                      {c.model.is_busy && <span className="ml-2 text-[9px] font-black text-red-400 uppercase">Busy</span>}
+                    </p>
+                    <p className="text-white/40 text-xs shrink-0">{new Date(c.last_at).toLocaleDateString()}</p>
+                  </div>
+                  <p data-testid={`conv-last-${c.model_id}`} className={`truncate text-sm ${unread > 0 ? "text-white font-semibold" : "text-white/50"}`}>
+                    {c.last_message}
+                  </p>
+                </div>
+                {unread > 0 && (
+                  <span data-testid={`conv-unread-${c.model_id}`} className="min-w-[22px] h-[22px] px-1.5 grid place-items-center rounded-full bg-[#FF2A9D] text-white text-[10px] font-black shrink-0">
+                    {unread > 99 ? "99+" : unread}
+                  </span>
+                )}
+              </motion.button>
+            );
+          })}
         </div>
       )}
 
@@ -131,9 +215,11 @@ export default function Messages() {
                     </button>
                   </div>
                 </div>
-                {f.model.is_online && (
+                {f.model.is_busy ? (
+                  <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[9px] font-black uppercase ring-2 ring-black/40">Busy</span>
+                ) : f.model.is_online ? (
                   <span className="absolute top-2 right-2 w-2.5 h-2.5 rounded-full bg-[#00E676] pulse-dot ring-2 ring-black/50" />
-                )}
+                ) : null}
               </motion.div>
             ))}
           </div>

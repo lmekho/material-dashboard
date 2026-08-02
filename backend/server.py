@@ -30,7 +30,7 @@ except Exception:
     LLM_AVAILABLE = False
 
 CALL_RATE_PER_MIN = 120
-SIGNUP_BONUS = 150
+SIGNUP_BONUS = 0  # New users start with 0 coins (they must top up to call)
 MODEL_SHARE = 0.5  # 50/50 split
 COINS_PER_USD = 200  # 200 coins = $1 for payouts
 MIN_PAYOUT_COINS = 10000  # $50 minimum
@@ -115,6 +115,15 @@ class ConnectionManager:
             except Exception:
                 pass
 
+    async def broadcast_users(self, event: dict):
+        """Fan-out to every connected user. Used for model presence updates so open chats refresh."""
+        for uid, conns in list(self.user_conns.items()):
+            for ws in list(conns):
+                try:
+                    await ws.send_json(event)
+                except Exception:
+                    pass
+
 manager = ConnectionManager()
 
 app = FastAPI()
@@ -178,7 +187,10 @@ async def _is_blocked(model_id: str, user_id: str) -> bool:
 async def _set_model_busy(model_id: str, busy: bool):
     """Mark a model as in-a-call (or free again). Broadcast so cards refresh."""
     await db.models.update_one({"id": model_id}, {"$set": {"is_busy": busy}})
-    await manager.send_to_model(model_id, {"type": "busy_state", "is_busy": busy})
+    payload = {"type": "busy_state", "model_id": model_id, "is_busy": busy}
+    await manager.send_to_model(model_id, payload)
+    # Fan-out to all users so open chat headers refresh live
+    await manager.broadcast_users(payload)
 
 async def _ensure_user_active(user: dict):
     if user.get("is_disabled"):
@@ -259,29 +271,83 @@ async def translate_text(text: str, source_lang: str, target_lang: str) -> dict:
         return {"translated": text, "source": src, "target": tgt}
 
 # ---------- IP Geolocation ----------
+_geo_cache: Dict[str, dict] = {}
+
 def geolocate_ip(ip: str) -> dict:
-    """Best-effort IP → country lookup. Returns {country, country_code, city, ip}."""
+    """Best-effort IP → country + ASN lookup. Returns {country, country_code, city, asn, isp, proxy, hosting, ip}."""
     if not ip or ip.startswith("127.") or ip.startswith("10.") or ip.startswith("192.168.") or ip == "::1":
-        return {"ip": ip, "country": None, "country_code": None, "city": None}
+        return {"ip": ip, "country": None, "country_code": None, "city": None, "asn": None, "isp": None, "proxy": False, "hosting": False}
+    if ip in _geo_cache:
+        return _geo_cache[ip]
     try:
-        r = requests.get(f"http://ip-api.com/json/{ip}?fields=status,country,countryCode,city", timeout=3)
+        r = requests.get(
+            f"http://ip-api.com/json/{ip}?fields=status,country,countryCode,city,isp,as,proxy,hosting",
+            timeout=3,
+        )
         d = r.json()
         if d.get("status") == "success":
-            return {
+            asn_raw = d.get("as") or ""  # ex: "AS15169 Google LLC"
+            asn = asn_raw.split(" ")[0] if asn_raw.startswith("AS") else None
+            info = {
                 "ip": ip,
                 "country": d.get("country"),
                 "country_code": (d.get("countryCode") or "").lower(),
                 "city": d.get("city"),
+                "asn": asn,
+                "isp": d.get("isp"),
+                "proxy": bool(d.get("proxy")),
+                "hosting": bool(d.get("hosting")),
             }
+            _geo_cache[ip] = info
+            return info
     except Exception as e:
         logging.warning(f"Geolocate {ip} failed: {e}")
-    return {"ip": ip, "country": None, "country_code": None, "city": None}
+    return {"ip": ip, "country": None, "country_code": None, "city": None, "asn": None, "isp": None, "proxy": False, "hosting": False}
 
 def client_ip(request: Request) -> str:
     xff = request.headers.get("x-forwarded-for", "")
     if xff:
         return xff.split(",")[0].strip()
     return request.client.host if request.client else ""
+
+def _ip_to_subnet24(ip: str) -> Optional[str]:
+    """Return the /24 subnet string 'a.b.c.0/24' for an IPv4, else None for IPv6/invalid."""
+    try:
+        parts = ip.split(".")
+        if len(parts) != 4:
+            return None
+        return f"{parts[0]}.{parts[1]}.{parts[2]}.0/24"
+    except Exception:
+        return None
+
+async def is_ip_blocked(ip: str, asn: Optional[str] = None) -> Optional[dict]:
+    """Return the matching block entry (or None) if the IP/subnet/ASN is blacklisted."""
+    if not ip:
+        return None
+    # Direct IP hit
+    b = await db.ip_blocks.find_one({"kind": "ip", "value": ip}, {"_id": 0})
+    if b:
+        return b
+    # /24 subnet hit
+    subnet = _ip_to_subnet24(ip)
+    if subnet:
+        b = await db.ip_blocks.find_one({"kind": "subnet", "value": subnet}, {"_id": 0})
+        if b:
+            return b
+    # ASN hit
+    if asn:
+        b = await db.ip_blocks.find_one({"kind": "asn", "value": asn}, {"_id": 0})
+        if b:
+            return b
+    return None
+
+async def guard_ip(request: Request):
+    """FastAPI dependency: rejects requests from blacklisted IPs / subnets / ASNs."""
+    ip = client_ip(request)
+    geo = geolocate_ip(ip)
+    block = await is_ip_blocked(ip, geo.get("asn"))
+    if block:
+        raise HTTPException(403, f"Access denied · IP blocked ({block.get('reason') or 'security policy'})")
 
 # ---------- Push notifications ----------
 _firebase_app = None
@@ -614,6 +680,12 @@ async def register(body: RegisterIn, request: Request):
 
 @api.post("/auth/login")
 async def login(body: LoginIn, request: Request):
+    # IP blacklist gate
+    ip = client_ip(request)
+    geo = geolocate_ip(ip)
+    block = await is_ip_blocked(ip, geo.get("asn"))
+    if block:
+        raise HTTPException(403, f"Access denied · IP blocked ({block.get('reason') or 'security policy'})")
     user = await db.users.find_one({"email": body.email})
     if not user or not verify_pw(body.password, user.get("password_hash", "")):
         raise HTTPException(401, "Invalid credentials")
@@ -621,7 +693,7 @@ async def login(body: LoginIn, request: Request):
         raise HTTPException(403, "Use admin login")
     if user.get("is_disabled"):
         raise HTTPException(403, user.get("disabled_reason") or "Your account has been disabled. Please contact support.")
-    geo = geolocate_ip(client_ip(request))
+    # Reuse the geo we already fetched at the top
     updates = {"last_ip": geo["ip"], "last_seen_at": now_iso()}
     if geo["country_code"] and not user.get("country_code"):
         updates.update({"country": geo["country"], "country_code": geo["country_code"], "city": geo["city"]})
@@ -708,6 +780,15 @@ async def update_model_primary_language(body: LanguageIn, m=Depends(current_mode
     return {"language": code, "language_name": LANG_NAMES.get(code, code)}
 
 # ---------- Models ----------
+@api.get("/models/super_new_stars")
+async def super_new_stars(limit: int = 12):
+    """Newest onboarded models — powers the 'Super New Stars' rail on Messages."""
+    docs = await db.models.find(
+        {"kyc_status": {"$in": ["approved", "pending", None]}},
+        {"_id": 0, "password_hash": 0},
+    ).sort("created_at", -1).to_list(max(limit, 1))
+    return docs
+
 @api.get("/models")
 async def list_models(filter: Optional[str] = None, q: Optional[str] = None, include_offline: bool = False):
     query = {}
@@ -884,6 +965,128 @@ async def admin_model_history(
         "adjustments": adjustments,
     }
 
+@api.get("/admin/models/{model_id}/warnings")
+async def admin_model_warnings(model_id: str, _=Depends(require_admin)):
+    warnings = await db.warnings.find({"model_id": model_id}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    notices = await db.admin_messages.find({"model_id": model_id, "warning": True}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return {"warnings": warnings, "notices": notices}
+
+@api.get("/admin/users/{user_id}/warnings")
+async def admin_user_warnings(user_id: str, _=Depends(require_admin)):
+    warnings = await db.warnings.find({"user_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return {"warnings": warnings}
+
+# ---------- IP Blacklist ----------
+@api.get("/admin/ip_blocks")
+async def list_ip_blocks(_=Depends(require_admin)):
+    docs = await db.ip_blocks.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return docs
+
+@api.post("/admin/ip_blocks")
+async def create_ip_block(body: dict, _=Depends(require_admin)):
+    kind = (body.get("kind") or "").lower()
+    value = (body.get("value") or "").strip()
+    if kind not in ("ip", "subnet", "asn"):
+        raise HTTPException(400, "kind must be ip | subnet | asn")
+    if not value:
+        raise HTTPException(400, "value required")
+    # Light validation
+    if kind == "asn":
+        if not value.upper().startswith("AS") or not value[2:].isdigit():
+            raise HTTPException(400, "ASN must look like AS15169")
+        value = value.upper()
+    elif kind == "subnet":
+        if not value.endswith("/24") or len(value.split(".")) != 4:
+            raise HTTPException(400, "subnet must be 'a.b.c.0/24'")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "kind": kind,
+        "value": value,
+        "reason": (body.get("reason") or "").strip() or "manual",
+        "created_at": now_iso(),
+    }
+    await db.ip_blocks.insert_one(doc); doc.pop("_id", None)
+    return doc
+
+@api.delete("/admin/ip_blocks/{block_id}")
+async def delete_ip_block(block_id: str, _=Depends(require_admin)):
+    r = await db.ip_blocks.delete_one({"id": block_id})
+    if r.deleted_count == 0:
+        raise HTTPException(404, "Block not found")
+    return {"deleted": True}
+
+@api.get("/admin/ip_lookup")
+async def admin_ip_lookup(ip: str, _=Depends(require_admin)):
+    """Return geo + ASN + hosting flags for a given IP. Used by admin to inspect abuse."""
+    geo = geolocate_ip(ip)
+    is_blocked = await is_ip_blocked(ip, geo.get("asn"))
+    return {**geo, "is_blocked": bool(is_blocked), "block": is_blocked}
+
+# ---------- Leaderboard ----------
+def _period_range(period: str):
+    now = datetime.now(timezone.utc)
+    p = (period or "weekly").lower()
+    if p == "daily":
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    elif p == "monthly":
+        start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    elif p == "all":
+        start = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    else:  # weekly (Monday-start)
+        start = now - timedelta(days=now.weekday())
+        start = start.replace(hour=0, minute=0, second=0, microsecond=0)
+    return start.isoformat(), now.isoformat()
+
+@api.get("/leaderboard/models")
+async def leaderboard_models(period: str = "weekly"):
+    """Top-earning models. Sums call coin billings + gift coins in the period."""
+    frm, to = _period_range(period)
+    # Aggregate from gifts + calls into a per-model coin total
+    totals: Dict[str, int] = {}
+    async for g in db.gifts.find({"created_at": {"$gte": frm, "$lte": to}}, {"model_id": 1, "coins": 1}):
+        totals[g["model_id"]] = totals.get(g["model_id"], 0) + int(g.get("coins", 0))
+    async for c in db.calls.find({"started_at": {"$gte": frm, "$lte": to}}, {"model_id": 1, "coins_billed": 1}):
+        totals[c["model_id"]] = totals.get(c["model_id"], 0) + int(c.get("coins_billed", 0))
+    ranked = sorted(totals.items(), key=lambda x: -x[1])[:20]
+    out = []
+    for mid, coins in ranked:
+        m = await db.models.find_one({"id": mid}, {"_id": 0, "password_hash": 0})
+        if m:
+            out.append({
+                "id": mid,
+                "name": m.get("name"),
+                "photo_url": m.get("photo_url"),
+                "country": m.get("country"),
+                "country_code": m.get("country_code"),
+                "coins": coins,
+                "coins_earned": int(coins * MODEL_SHARE),
+            })
+    return {"period": period, "from": frm, "to": to, "leaders": out}
+
+@api.get("/leaderboard/users")
+async def leaderboard_users(period: str = "weekly"):
+    """Top-spending fans in the period. Sums call spend + gift spend."""
+    frm, to = _period_range(period)
+    totals: Dict[str, int] = {}
+    async for g in db.gifts.find({"created_at": {"$gte": frm, "$lte": to}}, {"user_id": 1, "coins": 1}):
+        totals[g["user_id"]] = totals.get(g["user_id"], 0) + int(g.get("coins", 0))
+    async for c in db.calls.find({"started_at": {"$gte": frm, "$lte": to}}, {"user_id": 1, "coins_billed": 1}):
+        totals[c["user_id"]] = totals.get(c["user_id"], 0) + int(c.get("coins_billed", 0))
+    ranked = sorted(totals.items(), key=lambda x: -x[1])[:20]
+    out = []
+    for uid, coins in ranked:
+        u = await db.users.find_one({"id": uid}, {"_id": 0, "password_hash": 0})
+        if u:
+            out.append({
+                "id": uid,
+                "display_name": u.get("display_name"),
+                "avatar_url": u.get("avatar_url"),
+                "country": u.get("country"),
+                "country_code": u.get("country_code"),
+                "coins_spent": coins,
+            })
+    return {"period": period, "from": frm, "to": to, "leaders": out}
+
 @api.post("/admin/models/{model_id}/adjust")
 async def admin_adjust_model_earnings(model_id: str, body: dict, _=Depends(require_admin)):
     """Adjust a model's earnings (e.g. chargeback subtraction). Logged for audit."""
@@ -938,8 +1141,21 @@ async def model_gifts_breakdown(m=Depends(current_model)):
     return {"total_coins": total_coins, "total_count": total_count, "gifts": out}
 
 @api.get("/admin/users")
-async def admin_list_users(_=Depends(require_admin)):
-    docs = await db.users.find({}, {"_id": 0, "password_hash": 0}).to_list(500)
+async def admin_list_users(q: Optional[str] = None, _=Depends(require_admin)):
+    """List all users. Optional ?q= substring match on email or display_name (case-insensitive)."""
+    query = {}
+    if q and q.strip():
+        rx = {"$regex": q.strip(), "$options": "i"}
+        query = {"$or": [{"email": rx}, {"display_name": rx}, {"country": rx}]}
+    docs = await db.users.find(query, {"_id": 0, "password_hash": 0}).to_list(500)
+    # Enrich with ASN if last_ip present
+    for u in docs:
+        if u.get("last_ip"):
+            geo = geolocate_ip(u["last_ip"])
+            u["asn"] = geo.get("asn")
+            u["isp"] = geo.get("isp")
+            u["is_hosting"] = geo.get("hosting", False)
+            u["is_proxy"] = geo.get("proxy", False)
     return docs
 
 # ---------- Friends ----------
@@ -1709,6 +1925,14 @@ async def list_conversations(user=Depends(current_user)):
         mid = m["model_id"]
         if mid not in conv:
             conv[mid] = {"model_id": mid, "last_message": m.get("text") or (m.get("gift_name", "Gift") + " 🎁"), "last_at": m["created_at"], "unread": 0}
+    # Count unread model→user messages per conversation
+    unread_pipeline = [
+        {"$match": {"user_id": user["id"], "sender": "model", "read_by_user": {"$ne": True}}},
+        {"$group": {"_id": "$model_id", "n": {"$sum": 1}}},
+    ]
+    async for row in db.messages.aggregate(unread_pipeline):
+        if row["_id"] in conv:
+            conv[row["_id"]]["unread"] = int(row["n"])
     # attach model info
     out = []
     for mid, c in conv.items():
@@ -1718,9 +1942,32 @@ async def list_conversations(user=Depends(current_user)):
     out.sort(key=lambda x: x["last_at"], reverse=True)
     return out
 
+@api.get("/messages/unread_count")
+async def unread_count(user=Depends(current_user)):
+    """Total unread model→user messages for the top-level messages badge."""
+    n = await db.messages.count_documents({
+        "user_id": user["id"],
+        "sender": "model",
+        "read_by_user": {"$ne": True},
+    })
+    return {"count": n}
+
+@api.post("/messages/{model_id}/read")
+async def mark_thread_read(model_id: str, user=Depends(current_user)):
+    r = await db.messages.update_many(
+        {"user_id": user["id"], "model_id": model_id, "sender": "model", "read_by_user": {"$ne": True}},
+        {"$set": {"read_by_user": True}},
+    )
+    return {"marked": r.modified_count}
+
 @api.get("/messages/{model_id}")
 async def get_thread(model_id: str, user=Depends(current_user)):
     docs = await db.messages.find({"user_id": user["id"], "model_id": model_id}, {"_id": 0}).sort("created_at", 1).to_list(500)
+    # Auto-mark read on fetch (user opened the thread)
+    await db.messages.update_many(
+        {"user_id": user["id"], "model_id": model_id, "sender": "model", "read_by_user": {"$ne": True}},
+        {"$set": {"read_by_user": True}},
+    )
     model = await db.models.find_one({"id": model_id}, {"_id": 0})
     return {"model": model, "messages": docs}
 
@@ -2224,6 +2471,10 @@ async def admin_user_action(user_id: str, body: AdminUserActionIn, _=Depends(req
         raise HTTPException(400, "Cannot act on admin")
     if body.action == "disable":
         await db.users.update_one({"id": user_id}, {"$set": {"is_disabled": True, "disabled_reason": body.message or "Account disabled by admin", "disabled_at": now_iso()}})
+        await manager.send_to_user(user_id, {
+            "type": "account_disabled",
+            "reason": body.message or "Account disabled by admin",
+        })
     elif body.action == "enable":
         await db.users.update_one({"id": user_id}, {"$set": {"is_disabled": False, "disabled_reason": None}})
     elif body.action == "delete":
@@ -2232,10 +2483,18 @@ async def admin_user_action(user_id: str, body: AdminUserActionIn, _=Depends(req
         await db.messages.delete_many({"user_id": user_id})
         return {"deleted": True}
     elif body.action == "warn":
-        # store warning + push notify
-        warn = {"id": str(uuid.uuid4()), "user_id": user_id, "text": body.message or "Please respect community guidelines.", "created_at": now_iso()}
-        await db.warnings.insert_one(warn)
-        await manager.send_to_user(user_id, {"type": "admin_warning", "text": warn["text"]})
+        # Store warning + push notify. Warnings are surfaced in the model's
+        # Notices tab AND collected in warnings_history for admin review.
+        text = body.message or "Please respect community guidelines."
+        warn = {
+            "id": str(uuid.uuid4()),
+            "user_id": user_id,
+            "kind": "warning",
+            "text": text,
+            "created_at": now_iso(),
+        }
+        await db.warnings.insert_one(warn); warn.pop("_id", None)
+        await manager.send_to_user(user_id, {"type": "admin_warning", "text": text})
     return {"ok": True, "action": body.action}
 
 @api.post("/admin/models/{model_id}/action")
@@ -2245,15 +2504,51 @@ async def admin_model_action(model_id: str, body: AdminUserActionIn, _=Depends(r
         raise HTTPException(404, "Model not found")
     if body.action == "disable":
         await db.models.update_one({"id": model_id}, {"$set": {"is_disabled": True, "is_online": False, "is_live": False, "disabled_reason": body.message or "Account disabled by admin", "disabled_at": now_iso()}})
+        # End any active broadcast + calls so she can't stay in-session
+        await db.calls.update_many({"model_id": model_id, "status": {"$in": ["live", "ringing"]}},
+                                     {"$set": {"status": "ended", "ended_reason": "disabled", "ended_at": now_iso()}})
+        await db.live_sessions.update_many({"model_id": model_id, "status": "live"},
+                                             {"$set": {"status": "ended", "ended_at": now_iso()}})
+        # Kick the model out in real-time — frontend WS handler logs her out
+        await manager.send_to_model(model_id, {
+            "type": "account_disabled",
+            "reason": body.message or "Account disabled by admin",
+        })
     elif body.action == "enable":
         await db.models.update_one({"id": model_id}, {"$set": {"is_disabled": False, "disabled_reason": None}})
     elif body.action == "delete":
         await db.models.delete_one({"id": model_id})
         return {"deleted": True}
     elif body.action == "warn":
-        warn = {"id": str(uuid.uuid4()), "model_id": model_id, "text": body.message or "Please respect community guidelines.", "created_at": now_iso()}
-        await db.warnings.insert_one(warn)
-        await manager.send_to_model(model_id, {"type": "admin_warning", "text": warn["text"]})
+        text = body.message or "Please respect community guidelines."
+        # Insert into both `warnings` (audit trail) AND `admin_messages` (Notices tab)
+        warn = {
+            "id": str(uuid.uuid4()),
+            "model_id": model_id,
+            "kind": "warning",
+            "text": text,
+            "created_at": now_iso(),
+        }
+        await db.warnings.insert_one(warn); warn.pop("_id", None)
+        notice = {
+            "id": str(uuid.uuid4()),
+            "model_id": model_id,
+            "text": text,
+            "warning": True,
+            "sender": "admin",
+            "read": False,
+            "created_at": now_iso(),
+        }
+        await db.admin_messages.insert_one(notice); notice.pop("_id", None)
+        await manager.send_to_model(model_id, {
+            "type": "admin_notice",
+            "text": text, "warning": True, "id": notice["id"],
+        })
+        await send_push_to_user(model_id,
+            title="⚠️ Warning from Admin",
+            body=text[:120],
+            data={"type": "admin_notice"},
+        )
     return {"ok": True, "action": body.action}
 
 # ---------- Admin → Model messaging ----------

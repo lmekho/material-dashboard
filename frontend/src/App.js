@@ -13,6 +13,7 @@ import Discover from "@/pages/Discover";
 import Live from "@/pages/Live";
 import LiveRoom from "@/pages/LiveRoom";
 import BroadcastRoom from "@/pages/BroadcastRoom";
+import Leaderboard from "@/pages/Leaderboard";
 import FirstImpressions from "@/pages/FirstImpressions";
 import Messages from "@/pages/Messages";
 import Chat from "@/pages/Chat";
@@ -156,6 +157,7 @@ function App() {
             <Route path="/app/live" element={<Live />} />
             <Route path="/app/match" element={<FirstImpressions />} />
             <Route path="/app/messages" element={<Messages />} />
+            <Route path="/app/leaderboard" element={<Leaderboard />} />
             <Route path="/app/wallet" element={<Wallet />} />
             <Route path="/app/profile" element={<Profile />} />
             <Route path="/app/support" element={<Support />} />

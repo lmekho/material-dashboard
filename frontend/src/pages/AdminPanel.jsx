@@ -28,7 +28,45 @@ export default function AdminPanel() {
   const [reports, setReports] = useState([]);
   const [messagingModel, setMessagingModel] = useState(null);
   const [historyModel, setHistoryModel] = useState(null);
+  const [userSearch, setUserSearch] = useState("");
   const [tab, setTab] = useState("models");
+
+  // Filter users client-side for instant feedback (server search is on refresh)
+  const filteredUsers = React.useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return users;
+    return users.filter((u) =>
+      (u.email || "").toLowerCase().includes(q) ||
+      (u.display_name || "").toLowerCase().includes(q) ||
+      (u.country || "").toLowerCase().includes(q) ||
+      (u.last_ip || "").includes(q)
+    );
+  }, [users, userSearch]);
+
+  const blockUserIP = async (u) => {
+    const kind = window.prompt(
+      `Block scope for ${u.email}:\n\nType 'ip' — block just their address\nType 'subnet' — block their /24 network\nType 'asn' — block their entire ASN (VPN/hosting bans)`,
+      "ip"
+    );
+    if (!kind || !["ip", "subnet", "asn"].includes(kind.trim())) return;
+    let value = u.last_ip;
+    if (kind === "subnet") {
+      const parts = (u.last_ip || "").split(".");
+      if (parts.length !== 4) { toast.error("No IPv4 to derive a /24 from"); return; }
+      value = `${parts[0]}.${parts[1]}.${parts[2]}.0/24`;
+    } else if (kind === "asn") {
+      value = u.asn || window.prompt("ASN (e.g. AS15169):", "");
+      if (!value) return;
+    }
+    const reason = window.prompt("Reason (audit note):", "abuse");
+    if (reason === null) return;
+    try {
+      await api.post("/admin/ip_blocks", { kind, value, reason });
+      toast.success(`Blocked ${kind}: ${value}`);
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Failed to block");
+    }
+  };
   const [modelSearch, setModelSearch] = useState("");
   const [form, setForm] = useState({
     name: "", country: "", country_code: "us", bio: "", photo_url: "",
@@ -295,6 +333,7 @@ export default function AdminPanel() {
             ["reports", `Reports${reports.filter((r) => r.status === "open").length ? ` (${reports.filter((r) => r.status === "open").length})` : ""}`],
             ["tickets", `Tickets${tickets.filter((t) => t.status !== "resolved" && t.status !== "closed").length ? ` (${tickets.filter((t) => t.status !== "resolved" && t.status !== "closed").length})` : ""}`],
             ["users", "Users"],
+            ["ipblocks", "IP Blocks"],
           ].map(([t, label]) => (
             <button
               key={t} data-testid={`admin-tab-${t}`}
@@ -506,25 +545,38 @@ export default function AdminPanel() {
         )}
 
         {tab === "users" && (
+          <div>
+            <div className="mb-3 flex items-center gap-2">
+              <input
+                data-testid="admin-user-search"
+                type="text"
+                placeholder="Search users by email, name, or country…"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                className="flex-1 h-10 rounded-full bg-black/40 border border-white/10 text-white px-4 text-sm outline-none focus:border-[#FF2A9D]"
+              />
+              <span className="text-white/40 text-xs">{filteredUsers.length} / {users.length}</span>
+            </div>
           <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4 overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-white/50 text-xs uppercase tracking-widest border-b border-white/10">
                   <th className="text-left py-2">User</th>
-                  <th className="text-left">Country</th>
+                  <th className="text-left">Country · IP</th>
                   <th className="text-right">Coins</th>
                   <th className="text-left">Provider</th>
                   <th className="text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {users.map((u) => (
+                {filteredUsers.map((u) => (
                   <tr key={u.id} data-testid={`user-row-${u.id}`} className={`border-b border-white/[0.03] ${u.is_disabled ? "opacity-60" : ""}`}>
                     <td className="py-2">
                       <div>
                         <p className="font-semibold flex items-center gap-1">
                           {u.display_name || u.email}
                           {u.is_disabled && <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-red-600 text-white">DISABLED</span>}
+                          {(u.is_proxy || u.is_hosting) && <span title="Datacenter / VPN" className="text-[9px] font-black px-1.5 py-0.5 rounded bg-[#F59E0B] text-black">VPN</span>}
                         </p>
                         <p className="text-white/40 text-xs">{u.email} · {u.role}</p>
                       </div>
@@ -533,7 +585,15 @@ export default function AdminPanel() {
                       {u.country_code ? (
                         <div className="flex items-center gap-1">
                           <img src={`https://flagcdn.com/w20/${u.country_code}.png`} alt="" className="w-4 h-3" />
-                          <span className="text-white/80 text-xs">{u.country || u.country_code.toUpperCase()}</span>
+                          <div className="text-white/80 text-xs">
+                            <p>{u.country || u.country_code.toUpperCase()}</p>
+                            {u.last_ip && (
+                              <p className="text-white/40 font-mono text-[10px]">
+                                {u.last_ip}
+                                {u.asn && <span className="ml-1 text-[#B794F4]">{u.asn}</span>}
+                              </p>
+                            )}
+                          </div>
                         </div>
                       ) : <span className="text-white/30 text-xs">—</span>}
                     </td>
@@ -542,6 +602,14 @@ export default function AdminPanel() {
                     <td className="text-right">
                       {u.role !== "admin" && (
                         <div className="inline-flex gap-1 flex-wrap justify-end">
+                          {u.last_ip && (
+                            <button
+                              data-testid={`block-ip-${u.id}`}
+                              onClick={() => blockUserIP(u)}
+                              className="h-8 px-2 rounded-full bg-white/5 border border-white/10 text-white/70 font-bold text-xs inline-flex items-center gap-1"
+                              title="Block this user's IP"
+                            >🚫 IP</button>
+                          )}
                           <button
                             data-testid={`adjust-coins-${u.id}`}
                             onClick={() => adjustCoins(u)}
@@ -583,6 +651,11 @@ export default function AdminPanel() {
               </tbody>
             </table>
           </div>
+          </div>
+        )}
+
+        {tab === "ipblocks" && (
+          <IPBlocksPanel />
         )}
 
         {tab === "reports" && (
@@ -671,10 +744,12 @@ function AdminMessageModal({ model, onClose, onSend }) {
 
 function ModelHistoryModal({ model, onClose, onAdjust }) {
   const [data, setData] = useState(null);
+  const [warnings, setWarnings] = useState({ warnings: [], notices: [] });
   useEffect(() => {
     if (model) {
       setData(null);
       api.get(`/admin/models/${model.id}/history`).then((r) => setData(r.data)).catch(() => setData({ calls: [], gifts: [], adjustments: [], totals: {} }));
+      api.get(`/admin/models/${model.id}/warnings`).then((r) => setWarnings(r.data)).catch(() => {});
     }
   }, [model?.id]);
   if (!model) return null;
@@ -735,8 +810,25 @@ function ModelHistoryModal({ model, onClose, onAdjust }) {
                 </div>
               </div>
             )}
+            {(warnings.warnings.length > 0 || warnings.notices.length > 0) && (
+              <div>
+                <p className="text-white/50 uppercase text-[10px] tracking-widest font-bold mb-2">
+                  Warnings ({warnings.warnings.length + warnings.notices.length})
+                </p>
+                <div className="rounded-2xl bg-red-500/5 border border-red-500/20 p-2 space-y-1 max-h-40 overflow-y-auto">
+                  {[...warnings.notices, ...warnings.warnings].sort((a,b) => (b.created_at || "").localeCompare(a.created_at || "")).map((w, i) => (
+                    <div key={w.id || i} data-testid={`warn-history-${w.id || i}`} className="text-xs bg-black/40 rounded-xl px-3 py-2">
+                      <p className="text-red-300 flex items-start gap-1">
+                        <Warning size={12} weight="fill" className="text-red-400 mt-0.5 shrink-0" />
+                        <span className="flex-1">{w.text}</span>
+                      </p>
+                      <p className="text-white/40 text-[10px] mt-1">{new Date(w.created_at).toLocaleString()}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             <div>
-              <p className="text-white/50 uppercase text-[10px] tracking-widest font-bold mb-2">Recent calls ({data.calls?.length ?? 0})</p>
               <div className="rounded-2xl bg-black/30 border border-white/5 divide-y divide-white/5 max-h-64 overflow-y-auto">
                 {data.calls?.length === 0 && <p className="text-white/40 text-xs text-center py-4">No calls yet</p>}
                 {data.calls?.map((c) => (
@@ -973,6 +1065,142 @@ function TicketsPanel({ tickets, active, setActive, onReply, onClose }) {
           </p>
         </button>
       ))}
+    </div>
+  );
+}
+
+
+function IPBlocksPanel() {
+  const [blocks, setBlocks] = useState([]);
+  const [kind, setKind] = useState("ip");
+  const [value, setValue] = useState("");
+  const [reason, setReason] = useState("");
+  const [lookupIP, setLookupIP] = useState("");
+  const [lookupData, setLookupData] = useState(null);
+
+  const load = () => api.get("/admin/ip_blocks").then((r) => setBlocks(r.data)).catch(() => {});
+  useEffect(() => { load(); }, []);
+
+  const add = async () => {
+    if (!value.trim()) return;
+    try {
+      await api.post("/admin/ip_blocks", { kind, value, reason });
+      toast.success(`Blocked ${kind}: ${value}`);
+      setValue(""); setReason("");
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Failed");
+    }
+  };
+
+  const remove = async (id) => {
+    if (!window.confirm("Remove this block?")) return;
+    await api.delete(`/admin/ip_blocks/${id}`);
+    load();
+  };
+
+  const lookup = async () => {
+    if (!lookupIP.trim()) return;
+    try {
+      const { data } = await api.get(`/admin/ip_lookup?ip=${encodeURIComponent(lookupIP.trim())}`);
+      setLookupData(data);
+    } catch (e) {
+      toast.error("Lookup failed");
+    }
+  };
+
+  const placeholder = kind === "ip" ? "1.2.3.4" : kind === "subnet" ? "1.2.3.0/24" : "AS15169";
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4">
+        <p className="font-display font-bold text-white mb-2 flex items-center gap-2">🛡️ Blacklist a new IP / subnet / ASN</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            data-testid="ipblock-kind"
+            value={kind} onChange={(e) => setKind(e.target.value)}
+            className="h-10 rounded-full bg-black/40 border border-white/10 text-white text-sm px-3"
+          >
+            <option value="ip">IP</option>
+            <option value="subnet">Subnet /24</option>
+            <option value="asn">ASN (VPN/hosting)</option>
+          </select>
+          <input
+            data-testid="ipblock-value"
+            value={value} onChange={(e) => setValue(e.target.value)}
+            placeholder={placeholder}
+            className="flex-1 min-w-[180px] h-10 rounded-full bg-black/40 border border-white/10 text-white text-sm px-3 outline-none focus:border-[#FF2A9D]"
+          />
+          <input
+            data-testid="ipblock-reason"
+            value={reason} onChange={(e) => setReason(e.target.value)}
+            placeholder="Reason (audit)"
+            className="flex-1 min-w-[180px] h-10 rounded-full bg-black/40 border border-white/10 text-white text-sm px-3"
+          />
+          <button
+            data-testid="ipblock-add"
+            onClick={add}
+            className="h-10 px-4 rounded-full bg-red-600 text-white font-bold text-sm"
+          >Block</button>
+        </div>
+        <p className="text-white/40 text-[11px] mt-2">
+          IP blocks return HTTP 403 on future logins from that IP / subnet / ASN.
+        </p>
+      </div>
+
+      <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4">
+        <p className="font-display font-bold text-white mb-2">🔍 IP Lookup</p>
+        <div className="flex items-center gap-2">
+          <input
+            data-testid="iplookup-input"
+            value={lookupIP} onChange={(e) => setLookupIP(e.target.value)}
+            placeholder="8.8.8.8"
+            onKeyDown={(e) => e.key === "Enter" && lookup()}
+            className="flex-1 h-10 rounded-full bg-black/40 border border-white/10 text-white text-sm px-3"
+          />
+          <button data-testid="iplookup-btn" onClick={lookup} className="h-10 px-4 rounded-full bg-white text-black font-bold text-sm">Lookup</button>
+        </div>
+        {lookupData && (
+          <div className="mt-3 rounded-xl bg-black/40 border border-white/5 p-3 text-xs text-white/80 space-y-1">
+            <p><span className="text-white/40">IP:</span> <span className="font-mono">{lookupData.ip}</span></p>
+            <p><span className="text-white/40">Country:</span> {lookupData.country || "—"} · {lookupData.city || "—"}</p>
+            <p><span className="text-white/40">ASN:</span> <span className="font-mono text-[#B794F4]">{lookupData.asn || "—"}</span> · {lookupData.isp || "—"}</p>
+            <p>
+              {lookupData.hosting && <span className="text-[#F59E0B] font-bold mr-2">🏭 HOSTING</span>}
+              {lookupData.proxy && <span className="text-red-400 font-bold mr-2">🕵️ PROXY/VPN</span>}
+              {lookupData.is_blocked && <span className="text-red-500 font-bold">🚫 BLOCKED</span>}
+            </p>
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4">
+        <p className="font-display font-bold text-white mb-2">Active blacklist ({blocks.length})</p>
+        {blocks.length === 0 ? (
+          <p className="text-white/40 text-center py-6 text-sm">No entries yet.</p>
+        ) : (
+          <div className="space-y-1">
+            {blocks.map((b) => (
+              <div key={b.id} data-testid={`ipblock-${b.id}`} className="flex items-center gap-3 bg-black/40 border border-white/5 rounded-xl px-3 py-2 text-sm">
+                <span className={`w-14 shrink-0 text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded text-center ${
+                  b.kind === "ip" ? "bg-red-500/25 text-red-300"
+                  : b.kind === "subnet" ? "bg-[#F59E0B]/25 text-[#F59E0B]"
+                  : "bg-[#7C3AED]/25 text-[#B794F4]"
+                }`}>{b.kind}</span>
+                <span className="font-mono text-white flex-1 min-w-0 truncate">{b.value}</span>
+                <span className="text-white/50 text-xs truncate max-w-[140px]">{b.reason}</span>
+                <button
+                  data-testid={`ipblock-remove-${b.id}`}
+                  onClick={() => remove(b.id)}
+                  className="w-7 h-7 grid place-items-center rounded-full bg-white/10 hover:bg-white/20"
+                >
+                  <Trash size={12} className="text-white/70" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

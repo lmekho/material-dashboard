@@ -32,7 +32,7 @@ export default function FilterPicker({ open, active, onClose, onPick }) {
             data-testid="filter-picker"
             initial={{ y: "100%" }} animate={{ y: 0 }} exit={{ y: "100%" }}
             transition={{ type: "spring", damping: 30, stiffness: 300 }}
-            className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[480px] z-[100] glass rounded-t-3xl p-5 shadow-2xl"
+            className="fixed bottom-0 left-0 right-0 mx-auto w-full max-w-[480px] z-[100] glass rounded-t-3xl p-5 shadow-2xl"
             style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}
           >
             <div className="flex items-center justify-between mb-4">
