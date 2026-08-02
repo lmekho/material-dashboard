@@ -16,34 +16,31 @@ Build an app where men can video call women. Pay for coins but are charged 120 c
 - **Admin**: manages models via /admin panel; views stats and users.
 
 ## Implemented (Feb 2026)
-- Auth: /api/auth/register, /login, /google, /admin/login; JWT + role guard; disabled-account block on login
-- **User avatar upload (Feb '26)**: PATCH /api/auth/me for avatar_url + display_name; Profile page has camera-icon upload with client-side 512×512 crop (JPEG @ 90%), routed through Emergent Object Storage → /api/files/{path}.
-- Coin wallet: SIGNUP_BONUS=150; 4 top-up packages; instant + Stripe Checkout endpoints
-- Models: 10 seed models; filter by tag/language; admin CRUD
-- Video calls: /api/calls/start (deducts 120 immediately), /tick (60s billing), /end. **Ends now insert a "Video call · MM:SS" chip into both timelines (Feb '26)**. Declined calls insert a red "Video call declined" chip with duration=0.
-- Busy tracking + sweeper that auto-clears stuck busy after 120s inactivity.
-- Chat translation via Gemini 3 Flash (Emergent Universal Key)
-- Presence in chat (real is_online on both sides)
-- Live broadcasting rooms with one-time entry fee (model-configurable, default 100 coins), Agora publish + audience join, chat/heart/gift in room, viewer count
-- Face filter picker (8 CSS presets) + front↔back camera flip + add-friend button in the video call. **Country-flag chip next to model name in the call header (Feb '26)**.
-- WS `call_ended` handler in ModelDashboard **dismisses stuck incoming-ring modal when caller hangs up first (Feb '26)**.
-- **Admin panel Reports & Trust-Safety**: reports list w/ filters, admin actions Disable / Enable / Warn / Delete / Dismiss; disabled accounts blocked at login with reason
-- **Admin → Model messaging** + Notices tab in Model Dashboard
-- **Admin stats with date filter (Feb '26)**: presets today/7d/30d/90d/YTD/all + custom date_from → date_to; new stats now include new_users, call_minutes, gift_coins_total.
-- **Admin model audit trail (Feb '26)**: /api/admin/models/{id}/history returns full calls, gifts, adjustments; ModelHistoryModal in admin UI.
-- **Admin chargeback adjustments (Feb '26)**: /api/admin/models/{id}/adjust logs to earnings_adjustments and mutates total_earnings_coins; UI Chargeback button + audit list.
-- **Model dashboard "Gifts" tab (Feb '26)**: /api/model/gifts/breakdown with per-type counts, coins, emoji.
-- **Payout page shows "Currently saved" bank/crypto details in full (Feb '26)** with break-all + select-all styling; empty-state hint when no method saved.
-- Blocked users list, 10,000 coin minimum payout, gift panel z-index/safe-area fixes.
+- **Signup**: New users start at **0 coins** (was 150); must top up to place calls
+- **Auth IP guard**: /auth/login, /model/auth/login, /auth/admin/login all reject blacklisted IPs / /24 subnets / ASNs.
+- **IP blacklist system (Feb '26)**: Admin CRUD at /api/admin/ip_blocks; ip_lookup uses ip-api.com (returns country + ASN + isp + hosting/proxy flags). Admin panel has an "IP Blocks" tab (add/lookup/list/delete) plus a per-user 🚫 IP block quick action.
+- **Weekly Leaderboard (Feb '26)**: /api/leaderboard/models + /users with `period` (daily/weekly/monthly/all). Frontend page at `/app/leaderboard` (top-3 gradient medals) + tile on Discover.
+- **Super New Stars rail (Feb '26)**: /api/models/super_new_stars powers a horizontal rail on Messages showing newest models.
+- **Unread messages UX (Feb '26)**: /messages/unread_count + auto-mark-read on GET /messages/{id}. Messages tab shows total unread badge; unread convs are bold with a pink pill count; read convs revert to normal weight.
+- **Admin disable → auto-logout (Feb '26)**: `account_disabled` WS event + axios interceptor logs out on 403/'disabled'/'blocked' errors. Model / user is kicked to `/login` in real-time.
+- **Warn button hits Notices tab (Feb '26)**: /admin/models/{id}/action `warn` now inserts into both `warnings` (audit) and `admin_messages` (Notices) so models see the warning immediately.
+- **Warnings history (Feb '26)**: /api/admin/models/{id}/warnings + /api/admin/users/{id}/warnings; Admin model-history modal shows warnings section.
+- **Real-time busy in chat (Feb '26)**: `_set_model_busy` now fans out `busy_state` to ALL connected users so chat headers refresh live (no page reload needed).
+- **Gift panel centered (Feb '26)**: left-0 right-0 mx-auto max-w-[480px] — verified centered at both 420px and 900px viewports.
+- **Admin user search (Feb '26)**: /api/admin/users?q= (backend) + client-side instant filter; rows now show last_ip + ASN + VPN/hosting flags.
+- Country flag next to model name in the call header
+- Call chip in chat timeline ("Video call · 3:24" or "Video call declined")
+- User avatar upload w/ 512×512 client-side crop
+- Model gifts breakdown tab, chargeback adjustments, admin stats with date filters, payout details fully visible, disabled login block, translations, live rooms, filters/flip/friend in call.
 
 ## Prioritized Backlog (P1 next)
 - Publish filtered/flipped feed to remote (canvas.captureStream + Agora custom track)
 - MediaPipe AR sticker filters (dog ears / sunglasses)
-- Google Identity Services web widget (currently MOCK)
-- Stripe webhook + real FCM/APNs push + automated Stripe Connect payouts
-- Refactor server.py (~2600 lines) into routers/messages.py, routers/calls.py, routers/live.py, routers/admin.py
-- Replace window.prompt() chargeback flow with shadcn Dialog
-- Stream size guard on /upload/image (currently reads full body then checks 10MB limit)
+- Refactor server.py (~2900 lines) into `routers/` — auth, calls, live, messages, admin, ipblocks, leaderboard
+- Cache is_ip_blocked with short TTL to save Mongo hits at scale
+- Replace window.prompt() chargeback/IP-block flows with shadcn Dialog forms
+- Cascade delete: model delete should sweep her warnings / admin_messages / gifts / calls
+- User-side "warning notices" tab so warnings survive tab-close (currently only WS toast)
 
 ## Credentials
 - Admin: `admin@gomeet.com` / `Admin@123`

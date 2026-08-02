@@ -734,7 +734,12 @@ async def google_login(body: GoogleIn):
     return {"token": token, "user": user}
 
 @api.post("/auth/admin/login")
-async def admin_login(body: AdminLoginIn):
+async def admin_login(body: AdminLoginIn, request: Request):
+    ip = client_ip(request)
+    geo = geolocate_ip(ip)
+    block = await is_ip_blocked(ip, geo.get("asn"))
+    if block:
+        raise HTTPException(403, f"Access denied · IP blocked ({block.get('reason') or 'security policy'})")
     user = await db.users.find_one({"email": body.email, "role": "admin"})
     if not user or not verify_pw(body.password, user.get("password_hash", "")):
         raise HTTPException(401, "Invalid admin credentials")
@@ -1198,6 +1203,11 @@ async def friend_status(model_id: str, user=Depends(current_user)):
 # ---------- Model Auth & Dashboard ----------
 @api.post("/model/auth/login")
 async def model_login(body: ModelLoginIn, request: Request):
+    ip = client_ip(request)
+    geo = geolocate_ip(ip)
+    block = await is_ip_blocked(ip, geo.get("asn"))
+    if block:
+        raise HTTPException(403, f"Access denied · IP blocked ({block.get('reason') or 'security policy'})")
     m = await db.models.find_one({"login_email": body.email})
     if not m or not verify_pw(body.password, m.get("password_hash", "")):
         raise HTTPException(401, "Invalid model credentials")
