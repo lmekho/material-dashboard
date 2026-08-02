@@ -746,6 +746,14 @@ function PayoutSection({ earnings, method, onSaveMethod, payoutCoins, setPayoutC
         <p className="text-white/50 text-xs mt-0.5">200 coins = $1 USD · Min payout {(10000).toLocaleString()} coins (${(10000/200).toFixed(2)})</p>
       </div>
 
+      {!method && (
+        <div className="rounded-2xl bg-white/[0.02] border border-dashed border-white/10 p-4 text-center">
+          <p className="text-white/60 text-xs">
+            No saved payout method yet — fill the form below and tap Save so payouts can be sent.
+          </p>
+        </div>
+      )}
+
       {method && (
         <div data-testid="payout-current" className="rounded-2xl bg-black/40 border border-[#00E676]/30 p-4">
           <div className="flex items-center justify-between mb-2">

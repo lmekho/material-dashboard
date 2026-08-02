@@ -1609,13 +1609,17 @@ async def _record_call_chip(call: dict, ended_by: str):
     see a Video Call · MM:SS entry in the chat history."""
     started = call.get("started_at") or call.get("created_at")
     ended = now_iso()
-    duration = int(call.get("duration_seconds") or 0)
-    if duration == 0 and started:
-        try:
-            s = datetime.fromisoformat(started.replace("Z", "+00:00"))
-            duration = max(0, int((datetime.now(timezone.utc) - s).total_seconds()))
-        except Exception:
-            duration = 0
+    status = call.get("status") or "ended"
+    if status == "declined":
+        duration = 0  # decline never established a stream
+    else:
+        duration = int(call.get("duration_seconds") or 0)
+        if duration == 0 and started:
+            try:
+                s = datetime.fromisoformat(started.replace("Z", "+00:00"))
+                duration = max(0, int((datetime.now(timezone.utc) - s).total_seconds()))
+            except Exception:
+                duration = 0
     doc = {
         "id": str(uuid.uuid4()),
         "user_id": call["user_id"],

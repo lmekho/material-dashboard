@@ -16,31 +16,34 @@ Build an app where men can video call women. Pay for coins but are charged 120 c
 - **Admin**: manages models via /admin panel; views stats and users.
 
 ## Implemented (Feb 2026)
-- Auth: /api/auth/register, /login, /google, /admin/login; JWT + role guard; disabled-account block on login (Feb '26)
+- Auth: /api/auth/register, /login, /google, /admin/login; JWT + role guard; disabled-account block on login
+- **User avatar upload (Feb '26)**: PATCH /api/auth/me for avatar_url + display_name; Profile page has camera-icon upload with client-side 512×512 crop (JPEG @ 90%), routed through Emergent Object Storage → /api/files/{path}.
 - Coin wallet: SIGNUP_BONUS=150; 4 top-up packages; instant + Stripe Checkout endpoints
 - Models: 10 seed models; filter by tag/language; admin CRUD
-- Video calls: /api/calls/start (deducts 120 immediately), /tick (60s billing), /end; insufficient-coin auto-end **now clears is_busy (Feb '26)**
-- Busy-state tracking (Feb '26): model marked is_busy while in call; second-caller gets 409; WS broadcast `busy_state`; badges on cards/profile; disabled call CTA. **Server sweeper (Feb '26)** auto-clears stuck busy after 120s of no tick activity — orphan-call protection.
-- Live sessions + private-show requests (default 240 coins/min)
-- **Chat translation (Feb '26)**: Gemini 3 Flash via Emergent Universal Key auto-translates every chat message to the receiver's language. Sender bubble shows original; receiver sees translation + "Translated from X · Tap for original" toggle. Same-language messages skip the LLM.
-- **Presence in chat (Feb '26)**: Chat header shows real online/offline for models (was hard-coded Online). Model Messages tab shows real user online/offline via WebSocket-connection presence.
-- Gifts: 6 tiers (Rose 10 → Castle 5000), 50/50 split model earnings
-- First Impressions: auto-injects "Hey we matched" intro message on like
-- Friends system: add/remove friends from model profile; Friends tab in Messages; **add-friend button in the video call (Feb '26)**
-- Real webcam via Agora RTC in the call room
-- **Live broadcasting rooms (Feb '26)**: model "Go Live" opens `/model/broadcast` publishing camera via Agora. Users see live cards → click Enter → pay one-time entry fee (model-configurable, default 100 coins) → join Agora as audience with chat + heart + gift + flying-gift animation + live viewer count.
-- **Face filter picker in CallRoom (Feb '26)**: 8 CSS presets (Off, Vintage, B&W, Warm, Cool, Pink Glow, Smooth, Cyber) applied to local self-view.
-- **Camera flip in CallRoom (Feb '26)**: front↔back via `facingMode` + `replaceVideoTrack` on Agora.
-- Admin panel: reports (open/reviewed/dismissed/actioned), admin→model messaging + notices tab, disable/enable/warn/delete users & models
-- Reports & Trust-Safety, 10,000 coin minimum payout, Gift panel visibility fix
+- Video calls: /api/calls/start (deducts 120 immediately), /tick (60s billing), /end. **Ends now insert a "Video call · MM:SS" chip into both timelines (Feb '26)**. Declined calls insert a red "Video call declined" chip with duration=0.
+- Busy tracking + sweeper that auto-clears stuck busy after 120s inactivity.
+- Chat translation via Gemini 3 Flash (Emergent Universal Key)
+- Presence in chat (real is_online on both sides)
+- Live broadcasting rooms with one-time entry fee (model-configurable, default 100 coins), Agora publish + audience join, chat/heart/gift in room, viewer count
+- Face filter picker (8 CSS presets) + front↔back camera flip + add-friend button in the video call. **Country-flag chip next to model name in the call header (Feb '26)**.
+- WS `call_ended` handler in ModelDashboard **dismisses stuck incoming-ring modal when caller hangs up first (Feb '26)**.
+- **Admin panel Reports & Trust-Safety**: reports list w/ filters, admin actions Disable / Enable / Warn / Delete / Dismiss; disabled accounts blocked at login with reason
+- **Admin → Model messaging** + Notices tab in Model Dashboard
+- **Admin stats with date filter (Feb '26)**: presets today/7d/30d/90d/YTD/all + custom date_from → date_to; new stats now include new_users, call_minutes, gift_coins_total.
+- **Admin model audit trail (Feb '26)**: /api/admin/models/{id}/history returns full calls, gifts, adjustments; ModelHistoryModal in admin UI.
+- **Admin chargeback adjustments (Feb '26)**: /api/admin/models/{id}/adjust logs to earnings_adjustments and mutates total_earnings_coins; UI Chargeback button + audit list.
+- **Model dashboard "Gifts" tab (Feb '26)**: /api/model/gifts/breakdown with per-type counts, coins, emoji.
+- **Payout page shows "Currently saved" bank/crypto details in full (Feb '26)** with break-all + select-all styling; empty-state hint when no method saved.
+- Blocked users list, 10,000 coin minimum payout, gift panel z-index/safe-area fixes.
 
 ## Prioritized Backlog (P1 next)
-- Publish filtered/flipped feed to remote (canvas.captureStream + Agora custom track) — currently local-only preview
-- MediaPipe AR sticker filters (dog ears / sunglasses) — deferred from Feb '26 batch
+- Publish filtered/flipped feed to remote (canvas.captureStream + Agora custom track)
+- MediaPipe AR sticker filters (dog ears / sunglasses)
 - Google Identity Services web widget (currently MOCK)
 - Stripe webhook + real FCM/APNs push + automated Stripe Connect payouts
-- Refactor server.py (2360+ lines) into routers/messages.py, routers/calls.py, routers/live.py, routers/admin.py
-- Model language override UI (endpoint exists at /api/model/me/language)
+- Refactor server.py (~2600 lines) into routers/messages.py, routers/calls.py, routers/live.py, routers/admin.py
+- Replace window.prompt() chargeback flow with shadcn Dialog
+- Stream size guard on /upload/image (currently reads full body then checks 10MB limit)
 
 ## Credentials
 - Admin: `admin@gomeet.com` / `Admin@123`
