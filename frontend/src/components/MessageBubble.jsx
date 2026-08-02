@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Translate } from "@phosphor-icons/react";
+import { Translate, VideoCamera, PhoneDisconnect } from "@phosphor-icons/react";
 
 const LANG_LABELS = {
   en: "English", es: "Spanish", pt: "Portuguese", fr: "French", de: "German",
@@ -10,18 +10,43 @@ const LANG_LABELS = {
   ro: "Romanian", el: "Greek", cs: "Czech", hu: "Hungarian", bg: "Bulgarian",
 };
 
+function fmtDuration(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, "0")}`;
+}
+
 /**
  * A chat text bubble that shows the translated version by default and lets the reader
- * tap the little globe to reveal the original text. If a message wasn't translated
- * (same-language or LLM off), we render the raw text — no extra UI.
- *
- * `perspective` = "user" | "model" — controls whose language we're reading in.
- * For sender's own messages we always show the original — they wrote it.
+ * tap the little globe to reveal the original text. Also renders a "call chip" if
+ * the message is a system-generated call summary (m.is_call === true).
  */
-export default function MessageBubble({ m, isMine, perspective = "user" }) {
+export default function MessageBubble({ m, isMine }) {
   const [showOriginal, setShowOriginal] = useState(false);
+
+  // Call summary chip
+  if (m.is_call || m.sender === "system") {
+    const declined = m.call_status === "declined";
+    const dur = fmtDuration(m.duration_seconds);
+    return (
+      <div className="w-full flex justify-center my-1" data-testid={`call-chip-${m.id}`}>
+        <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] font-semibold ${
+          declined
+            ? "bg-red-500/15 border border-red-500/30 text-red-300"
+            : "bg-[#7C3AED]/20 border border-[#7C3AED]/40 text-[#B794F4]"
+        }`}>
+          {declined ? <PhoneDisconnect size={12} weight="fill" /> : <VideoCamera size={12} weight="fill" />}
+          <span>{declined ? "Video call declined" : `Video call · ${dur}`}</span>
+          {m.coins_billed > 0 && !declined && (
+            <span className="text-white/60">· {m.coins_billed} 🪙</span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   const hasTranslation = !!m.translated_text && m.translated_text !== m.text;
-  // If it's my own message, always show my original text (I don't need to read my own translation)
   const showTranslated = hasTranslation && !isMine && !showOriginal;
   const display = showTranslated ? m.translated_text : m.text;
   const langLabel = LANG_LABELS[showTranslated ? m.source_lang : m.target_lang] || (m.source_lang || m.target_lang || "");

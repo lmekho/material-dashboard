@@ -151,11 +151,13 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
         </header>
 
         <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-2">
-          {thread.messages.map((m) => (
+          {thread.messages.map((m) => {
+            const isCall = m.is_call || m.sender === "system";
+            return (
             <motion.div
               key={m.id}
               initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}
-              className={`flex ${m.sender === "model" ? "justify-end" : "justify-start"}`}
+              className={`flex ${isCall ? "justify-center" : m.sender === "model" ? "justify-end" : "justify-start"}`}
             >
               {m.gift_emoji ? (
                 <div className={`max-w-[75%] px-4 py-2.5 rounded-2xl ${
@@ -170,7 +172,8 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
                 <MessageBubble m={m} isMine={m.sender === "model"} perspective="model" />
               )}
             </motion.div>
-          ))}
+            );
+          })}
           {thread.messages.length === 0 && <p className="text-center text-white/40 py-8">Say hi 💬</p>}
         </div>
 

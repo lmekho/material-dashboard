@@ -123,12 +123,13 @@ export default function Chat() {
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-2">
         {thread.messages.map((m) => {
           const isGift = !!m.gift_emoji;
+          const isCall = m.is_call || m.sender === "system";
           return (
             <motion.div
               key={m.id}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              className={`flex ${m.sender === "user" ? "justify-end" : "justify-start"}`}
+              className={`flex ${isCall ? "justify-center" : m.sender === "user" ? "justify-end" : "justify-start"}`}
             >
               {isGift ? (
                 <div

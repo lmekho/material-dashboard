@@ -113,6 +113,17 @@ export default function ModelDashboard() {
       load();
     } else if (event.type === "busy_state") {
       setMe((m) => m ? { ...m, is_busy: event.is_busy } : m);
+    } else if (event.type === "call_ended" || event.type === "call_cancelled") {
+      // If the caller hung up while we were still ringing, dismiss the modal
+      if (incoming && event.call_id === incoming.call_id) {
+        stopRing();
+        setIncoming(null);
+        toast.info("The caller hung up");
+      }
+    } else if (event.type === "earnings_adjusted") {
+      const sign = event.delta < 0 ? "−" : "+";
+      toast.warning(`⚠️ Admin adjustment ${sign}${Math.abs(event.delta)} coins: ${event.reason || ""}`);
+      load();
     }
   });
 
@@ -290,6 +301,7 @@ export default function ModelDashboard() {
             ["overview", "Overview"],
             ["profile", "Profile"],
             ["messages", "Messages"],
+            ["gifts", "Gifts"],
             ["notices", `Notices${unreadNotices ? ` (${unreadNotices})` : ""}`],
             ["blocked", `Blocked${blocks.length ? ` (${blocks.length})` : ""}`],
             ["payouts", "Payouts"],
@@ -410,6 +422,8 @@ export default function ModelDashboard() {
         )}
 
         {tab === "messages" && <ModelMessagesTab wsEvent={wsEvent} adminMessages={adminMessages} />}
+
+        {tab === "gifts" && <GiftsBreakdown />}
 
         {tab === "notices" && (
           <div className="mt-4 rounded-2xl bg-[#121217] border border-white/[0.06] overflow-hidden">
@@ -732,6 +746,49 @@ function PayoutSection({ earnings, method, onSaveMethod, payoutCoins, setPayoutC
         <p className="text-white/50 text-xs mt-0.5">200 coins = $1 USD · Min payout {(10000).toLocaleString()} coins (${(10000/200).toFixed(2)})</p>
       </div>
 
+      {method && (
+        <div data-testid="payout-current" className="rounded-2xl bg-black/40 border border-[#00E676]/30 p-4">
+          <div className="flex items-center justify-between mb-2">
+            <p className="text-[#00E676] text-[10px] font-black uppercase tracking-widest">Currently saved</p>
+            <span className="text-white/40 text-[10px]">{method.kind === "bank" ? "🏦 Bank" : "🪙 Crypto"}</span>
+          </div>
+          {method.kind === "bank" ? (
+            <div className="space-y-1.5 text-sm">
+              <div className="flex flex-col">
+                <span className="text-white/40 text-[10px] uppercase">Bank</span>
+                <span data-testid="saved-bank-name" className="text-white break-all font-semibold">{method.bank_name || "—"}</span>
+              </div>
+              <div className="flex flex-col">
+                <span className="text-white/40 text-[10px] uppercase">Account holder</span>
+                <span className="text-white break-all">{method.account_holder || "—"}</span>
+              </div>
+              <div className="flex flex-col">
+                <span className="text-white/40 text-[10px] uppercase">Account number</span>
+                <span data-testid="saved-account-number" className="text-white font-mono break-all select-all">{method.account_number || "—"}</span>
+              </div>
+              <div className="flex flex-col">
+                <span className="text-white/40 text-[10px] uppercase">Routing / IBAN / SWIFT</span>
+                <span className="text-white font-mono break-all select-all">{method.routing_or_iban || "—"}</span>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-1.5 text-sm">
+              <div className="flex flex-col">
+                <span className="text-white/40 text-[10px] uppercase">Network</span>
+                <span className="text-white font-semibold">{method.crypto_network || "—"}</span>
+              </div>
+              <div className="flex flex-col">
+                <span className="text-white/40 text-[10px] uppercase">Wallet address</span>
+                <span data-testid="saved-crypto-address" className="text-white font-mono text-xs break-all select-all leading-relaxed">
+                  {method.crypto_address || "—"}
+                </span>
+              </div>
+            </div>
+          )}
+          <p className="text-white/40 text-[10px] mt-3 italic">Edit fields below and re-save to change.</p>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-2">
         <button
           data-testid="payout-kind-bank"
@@ -838,6 +895,61 @@ function PayoutHistory({ payouts }) {
           </span>
         </div>
       ))}
+    </div>
+  );
+}
+
+
+function GiftsBreakdown() {
+  const [data, setData] = useState(null);
+  useEffect(() => {
+    api.get("/model/gifts/breakdown").then((r) => setData(r.data)).catch(() => setData({ total_coins: 0, total_count: 0, gifts: [] }));
+  }, []);
+  if (!data) return <div className="mt-4 text-center py-16 text-white/50">Loading gifts…</div>;
+  if (data.gifts.length === 0) {
+    return (
+      <div className="mt-4 rounded-2xl bg-[#121217] border border-white/[0.06] p-10 text-center">
+        <p className="text-6xl">🎁</p>
+        <p className="text-white/70 mt-3 font-semibold">No gifts received yet</p>
+        <p className="text-white/40 text-xs mt-1">When fans send you gifts they'll appear here.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-4 space-y-4">
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded-2xl bg-gradient-to-br from-[#F59E0B]/25 to-[#F59E0B]/5 border border-[#F59E0B]/30 p-4">
+          <p className="text-white/50 uppercase text-[10px] tracking-widest font-bold">Total gifts</p>
+          <p data-testid="gifts-total-count" className="font-mono font-black text-2xl text-white mt-1">{data.total_count}</p>
+          <p className="text-white/40 text-xs mt-0.5">{data.gifts.length} unique</p>
+        </div>
+        <div className="rounded-2xl bg-gradient-to-br from-[#00E676]/25 to-[#00E676]/5 border border-[#00E676]/30 p-4">
+          <p className="text-white/50 uppercase text-[10px] tracking-widest font-bold">Coins from gifts</p>
+          <p data-testid="gifts-total-coins" className="font-mono font-black text-2xl text-[#00E676] mt-1">{data.total_coins.toLocaleString()}</p>
+          <p className="text-white/40 text-xs mt-0.5">${(data.total_coins / 400).toFixed(2)} to you (50%)</p>
+        </div>
+      </div>
+      <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4">
+        <p className="text-white/50 uppercase text-[10px] tracking-widest font-bold mb-3">By gift type</p>
+        <div className="grid grid-cols-2 gap-2">
+          {data.gifts.map((g) => (
+            <div
+              key={g.gift_id}
+              data-testid={`gift-tally-${g.gift_id}`}
+              className="rounded-2xl bg-black/40 border border-white/10 p-3 flex items-center gap-3"
+            >
+              <div className="w-14 h-14 rounded-2xl grid place-items-center text-3xl bg-gradient-to-br from-[#FF2A9D]/30 to-[#7C3AED]/30 shrink-0">
+                {g.emoji}
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="font-bold text-white truncate text-sm">{g.name}</p>
+                <p className="text-[#F59E0B] font-mono text-xs">{g.coins.toLocaleString()} 🪙</p>
+                <p className="text-white/50 text-[10px]">× {g.count}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

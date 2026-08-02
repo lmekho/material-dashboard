@@ -299,6 +299,15 @@ export default function CallRoom() {
       <div className="absolute top-4 left-4 right-4 flex items-center justify-between z-10">
         <div className="glass px-3 py-1.5 rounded-full flex items-center gap-2">
           <span className={`w-2 h-2 rounded-full pulse-dot ${remoteConnected ? "bg-[#00E676]" : "bg-[#F59E0B]"}`} />
+          {call.model?.country_code && (
+            <img
+              data-testid="call-model-flag"
+              src={`https://flagcdn.com/w20/${call.model.country_code}.png`}
+              alt={call.model.country || call.model.country_code}
+              title={call.model.country || call.model.country_code}
+              className="w-4 h-3 rounded-[2px] shrink-0"
+            />
+          )}
           <span className="text-xs font-bold text-white">
             {call.model?.name}{" "}
             {!remoteConnected && <span className="text-white/60 font-normal">· waiting…</span>}

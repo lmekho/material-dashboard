@@ -9,13 +9,16 @@ import { toast } from "sonner";
 import {
   Trash, Plus, Users, VideoCamera, Coins, SignOut, ShieldCheck, ShieldWarning,
   Bank, CurrencyBtc, Check, X, Ticket, PaperPlaneRight, PencilSimple, Flag,
-  Prohibit, Warning, ChatCircleDots,
+  Prohibit, Warning, ChatCircleDots, ClockCounterClockwise, Receipt, CalendarBlank,
 } from "@phosphor-icons/react";
 
 export default function AdminPanel() {
   const { user, logout } = useAuth();
   const nav = useNavigate();
   const [stats, setStats] = useState(null);
+  const [statsPreset, setStatsPreset] = useState("all");
+  const [statsFrom, setStatsFrom] = useState("");
+  const [statsTo, setStatsTo] = useState("");
   const [models, setModels] = useState([]);
   const [users, setUsers] = useState([]);
   const [kycQueue, setKycQueue] = useState([]);
@@ -24,6 +27,7 @@ export default function AdminPanel() {
   const [activeTicket, setActiveTicket] = useState(null);
   const [reports, setReports] = useState([]);
   const [messagingModel, setMessagingModel] = useState(null);
+  const [historyModel, setHistoryModel] = useState(null);
   const [tab, setTab] = useState("models");
   const [modelSearch, setModelSearch] = useState("");
   const [form, setForm] = useState({
@@ -33,8 +37,12 @@ export default function AdminPanel() {
   });
 
   const loadAll = async () => {
+    const statsQ = new URLSearchParams();
+    statsQ.set("preset", statsPreset);
+    if (statsFrom) statsQ.set("date_from", new Date(statsFrom).toISOString());
+    if (statsTo) statsQ.set("date_to", new Date(statsTo + "T23:59:59").toISOString());
     const [s, m, u, k, p, t, r] = await Promise.all([
-      api.get("/admin/stats"),
+      api.get(`/admin/stats?${statsQ.toString()}`),
       api.get("/models?include_offline=true"),
       api.get("/admin/users"),
       api.get("/admin/kyc/queue"),
@@ -60,6 +68,34 @@ export default function AdminPanel() {
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
+
+  // Reload stats whenever the range filter changes
+  useEffect(() => {
+    if (!user || user.role !== "admin") return;
+    const statsQ = new URLSearchParams();
+    statsQ.set("preset", statsPreset);
+    if (statsFrom) statsQ.set("date_from", new Date(statsFrom).toISOString());
+    if (statsTo) statsQ.set("date_to", new Date(statsTo + "T23:59:59").toISOString());
+    api.get(`/admin/stats?${statsQ.toString()}`).then((r) => setStats(r.data)).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statsPreset, statsFrom, statsTo]);
+
+  const adjustModel = async (m) => {
+    const raw = window.prompt(
+      `Adjust ${m.name}'s earnings.\nEnter delta coins (negative to subtract):\n(e.g. -1000 for chargeback of 5$)`, "-1000"
+    );
+    const delta = parseInt(raw);
+    if (!raw || isNaN(delta) || delta === 0) return;
+    const reason = window.prompt("Reason for adjustment (audit note):", "Stripe chargeback dispute");
+    if (reason === null) return;
+    try {
+      await api.post(`/admin/models/${m.id}/adjust`, { delta_coins: delta, reason, kind: "chargeback" });
+      toast.success(`Adjusted ${delta > 0 ? "+" : ""}${delta} coins for ${m.name}`);
+      loadAll();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Adjustment failed");
+    }
+  };
 
   const createModel = async (e) => {
     e.preventDefault();
@@ -199,13 +235,54 @@ export default function AdminPanel() {
       </header>
 
       <div className="max-w-5xl mx-auto p-6">
+        {/* Date range filter */}
+        <div className="mb-4 rounded-2xl bg-[#121217] border border-white/[0.06] p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <CalendarBlank size={16} weight="fill" className="text-[#FF2A9D]" />
+            <span className="text-white/50 uppercase text-[10px] tracking-widest font-bold">Range</span>
+            {[
+              ["today", "Today"],
+              ["7d", "7d"],
+              ["30d", "30d"],
+              ["90d", "90d"],
+              ["ytd", "YTD"],
+              ["all", "All"],
+            ].map(([k, l]) => (
+              <button
+                key={k}
+                data-testid={`stats-preset-${k}`}
+                onClick={() => { setStatsPreset(k); setStatsFrom(""); setStatsTo(""); }}
+                className={`h-8 px-3 rounded-full text-xs font-bold ${
+                  statsPreset === k && !statsFrom && !statsTo
+                    ? "bg-white text-black"
+                    : "bg-white/5 border border-white/10 text-white/70"
+                }`}
+              >{l}</button>
+            ))}
+            <div className="flex items-center gap-1 ml-auto">
+              <input
+                data-testid="stats-from"
+                type="date" value={statsFrom}
+                onChange={(e) => { setStatsFrom(e.target.value); setStatsPreset("custom"); }}
+                className="h-8 px-2 rounded-lg bg-black/40 border border-white/10 text-white/80 text-xs"
+              />
+              <span className="text-white/40 text-xs">→</span>
+              <input
+                data-testid="stats-to"
+                type="date" value={statsTo}
+                onChange={(e) => { setStatsTo(e.target.value); setStatsPreset("custom"); }}
+                className="h-8 px-2 rounded-lg bg-black/40 border border-white/10 text-white/80 text-xs"
+              />
+            </div>
+          </div>
+        </div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
           {stats && (
             <>
-              <StatCard icon={Users} label="Users" value={stats.users} tid="stat-users" />
-              <StatCard icon={VideoCamera} label="Models" value={stats.models} tid="stat-models" />
+              <StatCard icon={Users} label={statsPreset === "all" ? "Users" : "New Users"} value={statsPreset === "all" ? stats.users : stats.new_users} tid="stat-users" />
               <StatCard icon={VideoCamera} label="Calls" value={stats.calls} tid="stat-calls" />
               <StatCard icon={Coins} label="Coins Billed" value={stats.coins_billed_total} tid="stat-coins" />
+              <StatCard icon={Coins} label="Gift Coins" value={stats.gift_coins_total ?? 0} tid="stat-gift-coins" />
             </>
           )}
         </div>
@@ -287,6 +364,16 @@ export default function AdminPanel() {
                         onClick={() => setMessagingModel(m)}
                         className="h-8 rounded-full bg-[#7C3AED]/20 border border-[#7C3AED]/40 text-[#B794F4] text-[10px] font-bold flex items-center justify-center gap-1"
                       ><ChatCircleDots size={12} weight="fill" /> Message</button>
+                      <button
+                        data-testid={`history-model-${m.id}`}
+                        onClick={() => setHistoryModel(m)}
+                        className="h-8 rounded-full bg-white/5 border border-white/10 text-white/80 text-[10px] font-bold flex items-center justify-center gap-1"
+                      ><ClockCounterClockwise size={12} weight="bold" /> History</button>
+                      <button
+                        data-testid={`adjust-model-${m.id}`}
+                        onClick={() => adjustModel(m)}
+                        className="h-8 rounded-full bg-red-500/20 border border-red-500/30 text-red-300 text-[10px] font-bold flex items-center justify-center gap-1"
+                      ><Receipt size={12} weight="bold" /> Chargeback</button>
                       {m.is_disabled ? (
                         <button
                           data-testid={`enable-model-${m.id}`}
@@ -523,6 +610,11 @@ export default function AdminPanel() {
         onClose={() => setMessagingModel(null)}
         onSend={sendModelMessage}
       />
+      <ModelHistoryModal
+        model={historyModel}
+        onClose={() => setHistoryModel(null)}
+        onAdjust={adjustModel}
+      />
     </div>
   );
 }
@@ -576,6 +668,121 @@ function AdminMessageModal({ model, onClose, onSend }) {
     </div>
   );
 }
+
+function ModelHistoryModal({ model, onClose, onAdjust }) {
+  const [data, setData] = useState(null);
+  useEffect(() => {
+    if (model) {
+      setData(null);
+      api.get(`/admin/models/${model.id}/history`).then((r) => setData(r.data)).catch(() => setData({ calls: [], gifts: [], adjustments: [], totals: {} }));
+    }
+  }, [model?.id]);
+  if (!model) return null;
+  const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`; };
+  return (
+    <div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm grid place-items-center px-4 py-8 overflow-y-auto">
+      <div data-testid="history-modal" className="w-full max-w-[720px] rounded-3xl bg-[#121217] border border-white/10 p-5 shadow-2xl">
+        <div className="flex items-center gap-3">
+          <img src={model.photo_url} alt="" className="w-12 h-12 rounded-full object-cover" />
+          <div className="flex-1 min-w-0">
+            <p className="font-display font-black text-white text-lg">{model.name} · Audit trail</p>
+            <p className="text-white/50 text-xs">Full call & gift history for chargeback investigations</p>
+          </div>
+          <button data-testid="history-modal-close" onClick={onClose} className="w-9 h-9 grid place-items-center rounded-full bg-white/10">
+            <X size={16} className="text-white" />
+          </button>
+        </div>
+
+        {!data ? (
+          <p className="text-white/50 text-center py-14">Loading…</p>
+        ) : (
+          <div className="mt-4 space-y-4 max-h-[70vh] overflow-y-auto pr-1">
+            <div className="grid grid-cols-4 gap-2">
+              <MiniStat label="Calls" value={data.totals?.calls ?? 0} color="#7C3AED" />
+              <MiniStat label="Gifts" value={data.totals?.gifts ?? 0} color="#FF2A9D" />
+              <MiniStat label="Call Coins" value={data.totals?.call_coins_billed ?? 0} color="#F59E0B" />
+              <MiniStat label="Gift Coins" value={data.totals?.gift_coins ?? 0} color="#00E676" />
+            </div>
+            {(data.totals?.adjustments_total ?? 0) !== 0 && (
+              <div className="rounded-2xl bg-red-500/10 border border-red-500/30 p-3">
+                <p className="text-red-300 text-xs font-bold">
+                  Net adjustments: <span className="font-mono">{data.totals.adjustments_total.toLocaleString()}</span> coins
+                </p>
+              </div>
+            )}
+            <button
+              data-testid="history-adjust-btn"
+              onClick={() => onAdjust(model)}
+              className="w-full h-11 rounded-full bg-red-600 text-white font-black text-sm inline-flex items-center justify-center gap-2"
+            >
+              <Receipt size={16} weight="bold" /> Add chargeback / adjustment
+            </button>
+            {data.adjustments?.length > 0 && (
+              <div>
+                <p className="text-white/50 uppercase text-[10px] tracking-widest font-bold mb-2">Adjustments</p>
+                <div className="space-y-1">
+                  {data.adjustments.map((a) => (
+                    <div key={a.id} className="text-xs bg-black/40 border border-white/5 rounded-xl px-3 py-2 flex items-center justify-between">
+                      <div>
+                        <span className={`font-mono font-black ${a.delta_coins < 0 ? "text-red-400" : "text-[#00E676]"}`}>
+                          {a.delta_coins > 0 ? "+" : ""}{a.delta_coins}
+                        </span>
+                        <span className="text-white/70 ml-2">{a.reason || a.kind}</span>
+                      </div>
+                      <span className="text-white/40 text-[10px]">{new Date(a.created_at).toLocaleDateString()}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div>
+              <p className="text-white/50 uppercase text-[10px] tracking-widest font-bold mb-2">Recent calls ({data.calls?.length ?? 0})</p>
+              <div className="rounded-2xl bg-black/30 border border-white/5 divide-y divide-white/5 max-h-64 overflow-y-auto">
+                {data.calls?.length === 0 && <p className="text-white/40 text-xs text-center py-4">No calls yet</p>}
+                {data.calls?.map((c) => (
+                  <div key={c.id} className="px-3 py-2 flex items-center gap-2 text-xs">
+                    <VideoCamera size={14} weight="fill" className="text-[#7C3AED]" />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-white truncate">{c.user?.display_name || c.user?.email || c.user_id?.slice(0, 8)}</p>
+                      <p className="text-white/40 text-[10px]">{new Date(c.started_at || c.created_at).toLocaleString()}</p>
+                    </div>
+                    <span className="text-white/70">{fmt(c.duration_seconds)}</span>
+                    <span className="text-[#F59E0B] font-mono">{c.coins_billed || 0}🪙</span>
+                    <span className={`text-[9px] font-black uppercase ${c.status === "ended" ? "text-white/50" : c.status === "declined" ? "text-red-400" : "text-[#00E676]"}`}>{c.status}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div>
+              <p className="text-white/50 uppercase text-[10px] tracking-widest font-bold mb-2">Recent gifts ({data.gifts?.length ?? 0})</p>
+              <div className="rounded-2xl bg-black/30 border border-white/5 divide-y divide-white/5 max-h-64 overflow-y-auto">
+                {data.gifts?.length === 0 && <p className="text-white/40 text-xs text-center py-4">No gifts yet</p>}
+                {data.gifts?.map((g) => (
+                  <div key={g.id} className="px-3 py-2 flex items-center gap-2 text-xs">
+                    <span className="text-lg">{g.emoji || "🎁"}</span>
+                    <span className="text-white flex-1 truncate">{g.name} <span className="text-white/50">from {g.user?.display_name || g.user?.email || g.user_id?.slice(0, 8)}</span></span>
+                    <span className="text-[#F59E0B] font-mono">{g.coins}🪙</span>
+                    <span className="text-white/40 text-[10px]">{new Date(g.created_at).toLocaleDateString()}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function MiniStat({ label, value, color }) {
+  return (
+    <div className="rounded-xl bg-black/40 border border-white/5 p-2 text-center">
+      <p className="text-[9px] text-white/50 uppercase tracking-widest font-bold">{label}</p>
+      <p className="font-mono font-black text-lg mt-1" style={{ color }}>{typeof value === "number" ? value.toLocaleString() : value}</p>
+    </div>
+  );
+}
+
 
 function ReportsPanel({ reports, onUpdate, onUserAction, onModelAction }) {
   const [filter, setFilter] = useState("open");

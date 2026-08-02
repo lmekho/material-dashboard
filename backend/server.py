@@ -6,7 +6,7 @@ import os, time, uuid, logging, asyncio, json, requests
 from pathlib import Path
 from pydantic import BaseModel, Field, EmailStr
 from typing import List, Optional, Literal, Dict
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import bcrypt, jwt
 
 ROOT_DIR = Path(__file__).parent
@@ -670,6 +670,24 @@ async def admin_login(body: AdminLoginIn):
     user.pop("password_hash", None); user.pop("_id", None)
     return {"token": token, "user": user}
 
+@api.patch("/auth/me")
+async def update_me(body: dict, user=Depends(current_user)):
+    """Update the user's own profile (avatar_url, display_name, language)."""
+    allowed = {}
+    if "avatar_url" in body and isinstance(body["avatar_url"], str):
+        allowed["avatar_url"] = body["avatar_url"]
+    if "display_name" in body and isinstance(body["display_name"], str):
+        dn = body["display_name"].strip()
+        if 0 < len(dn) <= 40:
+            allowed["display_name"] = dn
+    if "language" in body:
+        allowed["language"] = _norm_lang(body["language"])
+    if not allowed:
+        raise HTTPException(400, "No valid fields to update")
+    await db.users.update_one({"id": user["id"]}, {"$set": allowed})
+    fresh = await db.users.find_one({"id": user["id"]}, {"_id": 0, "password_hash": 0})
+    return fresh
+
 @api.get("/auth/me")
 async def me(user=Depends(current_user)):
     user.pop("password_hash", None); user.pop("_id", None)
@@ -760,15 +778,164 @@ async def admin_update_model(model_id: str, body: dict, _=Depends(require_admin)
     m = await db.models.find_one({"id": model_id}, {"_id": 0})
     return m
 
+def _date_range_from_preset(preset: Optional[str], date_from: Optional[str], date_to: Optional[str]):
+    """Return (from_iso, to_iso) inclusive strings suitable for ISO comparisons.
+    Presets: today, 7d, 30d, 90d, ytd, all. Custom overrides preset."""
+    now = datetime.now(timezone.utc)
+    if date_from or date_to:
+        return date_from or "1970-01-01T00:00:00+00:00", date_to or now.isoformat()
+    p = (preset or "all").lower()
+    if p == "today":
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    elif p == "7d":
+        start = now - timedelta(days=7)
+    elif p == "30d":
+        start = now - timedelta(days=30)
+    elif p == "90d":
+        start = now - timedelta(days=90)
+    elif p == "ytd":
+        start = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+    else:
+        return "1970-01-01T00:00:00+00:00", now.isoformat()
+    return start.isoformat(), now.isoformat()
+
 @api.get("/admin/stats")
-async def admin_stats(_=Depends(require_admin)):
+async def admin_stats(
+    preset: Optional[str] = "all",
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    _=Depends(require_admin),
+):
+    """Aggregate platform stats within a date window. `preset` (today|7d|30d|90d|ytd|all)
+    or explicit `date_from` / `date_to` (ISO strings) override the preset."""
+    frm, to = _date_range_from_preset(preset, date_from, date_to)
     users = await db.users.count_documents({"role": "user"})
     models = await db.models.count_documents({})
-    calls = await db.calls.count_documents({})
+    call_filter = {"started_at": {"$gte": frm, "$lte": to}}
+    calls = await db.calls.count_documents(call_filter)
     total_coins = 0
-    async for c in db.calls.find({}, {"coins_billed": 1}):
+    total_minutes = 0
+    async for c in db.calls.find(call_filter, {"coins_billed": 1, "duration_seconds": 1}):
         total_coins += c.get("coins_billed", 0)
-    return {"users": users, "models": models, "calls": calls, "coins_billed_total": total_coins}
+        total_minutes += (c.get("duration_seconds") or 0) / 60.0
+    gift_filter = {"created_at": {"$gte": frm, "$lte": to}}
+    gifts_total = 0
+    async for g in db.gifts.find(gift_filter, {"coins": 1}):
+        gifts_total += g.get("coins", 0)
+    new_users = await db.users.count_documents({"role": "user", "created_at": {"$gte": frm, "$lte": to}})
+    return {
+        "range": {"from": frm, "to": to, "preset": preset},
+        "users": users,
+        "new_users": new_users,
+        "models": models,
+        "calls": calls,
+        "call_minutes": round(total_minutes, 1),
+        "coins_billed_total": total_coins,
+        "gift_coins_total": gifts_total,
+        "coins_total": total_coins + gifts_total,
+    }
+
+@api.get("/admin/models/{model_id}/history")
+async def admin_model_history(
+    model_id: str,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    _=Depends(require_admin),
+):
+    """Full audit trail for a single model — calls + gifts + earnings adjustments —
+    used by admin to investigate chargebacks."""
+    m = await db.models.find_one({"id": model_id}, {"_id": 0, "password_hash": 0})
+    if not m:
+        raise HTTPException(404, "Model not found")
+    frm = date_from or "1970-01-01T00:00:00+00:00"
+    to = date_to or now_iso()
+    calls = await db.calls.find(
+        {"model_id": model_id, "started_at": {"$gte": frm, "$lte": to}},
+        {"_id": 0},
+    ).sort("started_at", -1).to_list(500)
+    for c in calls:
+        u = await db.users.find_one({"id": c["user_id"]}, {"_id": 0, "email": 1, "display_name": 1, "id": 1, "country": 1, "country_code": 1})
+        c["user"] = u or {}
+    gifts = await db.gifts.find(
+        {"model_id": model_id, "created_at": {"$gte": frm, "$lte": to}},
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(1000)
+    for g in gifts:
+        u = await db.users.find_one({"id": g["user_id"]}, {"_id": 0, "email": 1, "display_name": 1, "id": 1})
+        g["user"] = u or {}
+        meta = next((x for x in GIFTS if x["id"] == g.get("gift_id")), None)
+        if meta:
+            g["emoji"] = meta["emoji"]
+            g["name"] = meta["name"]
+    adjustments = await db.earnings_adjustments.find(
+        {"model_id": model_id}, {"_id": 0}
+    ).sort("created_at", -1).to_list(200)
+    return {
+        "model": m,
+        "totals": {
+            "calls": len(calls),
+            "gifts": len(gifts),
+            "call_coins_billed": sum(c.get("coins_billed", 0) for c in calls),
+            "gift_coins": sum(g.get("coins", 0) for g in gifts),
+            "adjustments_total": sum(a.get("delta_coins", 0) for a in adjustments),
+        },
+        "calls": calls,
+        "gifts": gifts,
+        "adjustments": adjustments,
+    }
+
+@api.post("/admin/models/{model_id}/adjust")
+async def admin_adjust_model_earnings(model_id: str, body: dict, _=Depends(require_admin)):
+    """Adjust a model's earnings (e.g. chargeback subtraction). Logged for audit."""
+    m = await db.models.find_one({"id": model_id})
+    if not m:
+        raise HTTPException(404, "Model not found")
+    delta = int(body.get("delta_coins") or 0)
+    if delta == 0:
+        raise HTTPException(400, "delta_coins must be non-zero")
+    reason = (body.get("reason") or "").strip()
+    kind = body.get("kind") or "chargeback"  # chargeback | correction | bonus | fraud
+    adj = {
+        "id": str(uuid.uuid4()),
+        "model_id": model_id,
+        "delta_coins": delta,
+        "kind": kind,
+        "reason": reason,
+        "created_at": now_iso(),
+    }
+    await db.earnings_adjustments.insert_one(adj); adj.pop("_id", None)
+    await db.models.update_one({"id": model_id}, {"$inc": {"total_earnings_coins": delta}})
+    await manager.send_to_model(model_id, {"type": "earnings_adjusted", "delta": delta, "reason": reason})
+    return adj
+
+# ---------- Model gifts breakdown ----------
+@api.get("/model/gifts/breakdown")
+async def model_gifts_breakdown(m=Depends(current_model)):
+    """Aggregate gifts received by the current model, grouped by gift catalog id."""
+    pipeline = [
+        {"$match": {"model_id": m["id"]}},
+        {"$group": {
+            "_id": "$gift_id",
+            "count": {"$sum": 1},
+            "coins": {"$sum": "$coins"},
+        }},
+    ]
+    agg = await db.gifts.aggregate(pipeline).to_list(200)
+    out = []
+    for row in agg:
+        meta = next((g for g in GIFTS if g["id"] == row["_id"]), None)
+        out.append({
+            "gift_id": row["_id"],
+            "count": row["count"],
+            "coins": row["coins"],
+            "emoji": meta["emoji"] if meta else "🎁",
+            "name": meta["name"] if meta else row["_id"],
+            "cost": meta["cost"] if meta else 0,
+        })
+    out.sort(key=lambda x: (-x["coins"], -x["count"]))
+    total_coins = sum(x["coins"] for x in out)
+    total_count = sum(x["count"] for x in out)
+    return {"total_coins": total_coins, "total_count": total_count, "gifts": out}
 
 @api.get("/admin/users")
 async def admin_list_users(_=Depends(require_admin)):
@@ -1437,6 +1604,36 @@ async def tick_call(call_id: str, user=Depends(current_user)):
     await db.calls.update_one({"id": call_id}, {"$inc": {"coins_billed": rate}, "$set": {"last_billed_at": now}})
     return {"billed": rate}
 
+async def _record_call_chip(call: dict, ended_by: str):
+    """Insert a synthetic 'call chip' message into both timelines so users + models
+    see a Video Call · MM:SS entry in the chat history."""
+    started = call.get("started_at") or call.get("created_at")
+    ended = now_iso()
+    duration = int(call.get("duration_seconds") or 0)
+    if duration == 0 and started:
+        try:
+            s = datetime.fromisoformat(started.replace("Z", "+00:00"))
+            duration = max(0, int((datetime.now(timezone.utc) - s).total_seconds()))
+        except Exception:
+            duration = 0
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": call["user_id"],
+        "model_id": call["model_id"],
+        "sender": "system",
+        "is_call": True,
+        "call_id": call["id"],
+        "call_status": call.get("status") or "ended",
+        "duration_seconds": duration,
+        "coins_billed": int(call.get("coins_billed") or 0),
+        "ended_by": ended_by,
+        "created_at": ended,
+    }
+    await db.messages.insert_one(doc); doc.pop("_id", None)
+    # Update duration on the call doc so admin history shows it too
+    await db.calls.update_one({"id": call["id"]}, {"$set": {"duration_seconds": duration}})
+    return doc
+
 @api.post("/calls/{call_id}/end")
 async def end_call(call_id: str, user=Depends(current_user)):
     call = await db.calls.find_one({"id": call_id})
@@ -1445,10 +1642,12 @@ async def end_call(call_id: str, user=Depends(current_user)):
     if call["user_id"] != user["id"]:
         raise HTTPException(403, "Not your call")
     await db.calls.update_one({"id": call_id}, {"$set": {"status": "ended", "ended_at": now_iso(), "ended_reason": "user"}})
+    call["status"] = "ended"
     await _set_model_busy(call["model_id"], False)
+    chip = await _record_call_chip(call, "user")
     # Sync both sides in real time
-    await manager.send_to_model(call["model_id"], {"type": "call_ended", "call_id": call_id, "by": "user"})
-    await manager.send_to_user(call["user_id"], {"type": "call_ended", "call_id": call_id, "by": "user"})
+    await manager.send_to_model(call["model_id"], {"type": "call_ended", "call_id": call_id, "by": "user", "chip": chip})
+    await manager.send_to_user(call["user_id"], {"type": "call_ended", "call_id": call_id, "by": "user", "chip": chip})
     return {"ended": True}
 
 @api.post("/model/calls/{call_id}/end")
@@ -1457,9 +1656,11 @@ async def model_end_call(call_id: str, m=Depends(current_model)):
     if not call or call["model_id"] != m["id"]:
         raise HTTPException(404, "Call not found")
     await db.calls.update_one({"id": call_id}, {"$set": {"status": "ended", "ended_at": now_iso(), "ended_reason": "model"}})
+    call["status"] = "ended"
     await _set_model_busy(call["model_id"], False)
-    await manager.send_to_user(call["user_id"], {"type": "call_ended", "call_id": call_id, "by": "model"})
-    await manager.send_to_model(call["model_id"], {"type": "call_ended", "call_id": call_id, "by": "model"})
+    chip = await _record_call_chip(call, "model")
+    await manager.send_to_user(call["user_id"], {"type": "call_ended", "call_id": call_id, "by": "model", "chip": chip})
+    await manager.send_to_model(call["model_id"], {"type": "call_ended", "call_id": call_id, "by": "model", "chip": chip})
     return {"ended": True}
 
 @api.post("/model/calls/{call_id}/decline")
@@ -1473,8 +1674,10 @@ async def model_decline_call(call_id: str, m=Depends(current_model)):
         await db.users.update_one({"id": call["user_id"]}, {"$inc": {"coins": refund}})
         await db.models.update_one({"id": call["model_id"]}, {"$inc": {"total_earnings_coins": -int(refund * MODEL_SHARE)}})
     await db.calls.update_one({"id": call_id}, {"$set": {"status": "declined", "ended_at": now_iso(), "ended_reason": "model_declined"}})
+    call["status"] = "declined"
     await _set_model_busy(call["model_id"], False)
-    await manager.send_to_user(call["user_id"], {"type": "call_declined", "call_id": call_id, "refund": refund})
+    chip = await _record_call_chip(call, "model_declined")
+    await manager.send_to_user(call["user_id"], {"type": "call_declined", "call_id": call_id, "refund": refund, "chip": chip})
     return {"declined": True, "refunded": refund}
 
 @api.get("/calls/{call_id}")

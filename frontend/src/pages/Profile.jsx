@@ -1,24 +1,135 @@
-import React from "react";
+import React, { useRef, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useNavigate } from "react-router-dom";
-import { SignOut, Wallet, Gear, Heart, Coin, Ticket } from "@phosphor-icons/react";
+import { SignOut, Wallet, Gear, Heart, Coin, Ticket, Camera, PencilSimple, Check, X } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
+import { api, API } from "@/lib/api";
+import { toast } from "sonner";
+
+// Client-side avatar cropper: draws the incoming file onto a 512x512 canvas
+// (center-crop to square) and returns a PNG blob.
+async function cropToSquare(file, size = 512) {
+  const bitmap = await createImageBitmap(file);
+  const s = Math.min(bitmap.width, bitmap.height);
+  const sx = (bitmap.width - s) / 2;
+  const sy = (bitmap.height - s) / 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = size; canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(bitmap, sx, sy, s, s, 0, 0, size, size);
+  return await new Promise((res) => canvas.toBlob((b) => res(b), "image/jpeg", 0.9));
+}
 
 export default function Profile() {
-  const { user, logout } = useAuth();
+  const { user, setUser, logout } = useAuth();
   const nav = useNavigate();
+  const fileRef = useRef(null);
+  const [uploading, setUploading] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState(user?.display_name || "");
   if (!user) return null;
+
+  const avatarSrc = user.avatar_url?.startsWith("/api/")
+    ? `${API.replace(/\/api$/, "")}${user.avatar_url}`
+    : user.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${user.email}`;
+
+  const uploadAvatar = async (file) => {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const blob = await cropToSquare(file, 512);
+      const fd = new FormData();
+      fd.append("file", blob, "avatar.jpg");
+      const { data } = await api.post("/upload/image", fd, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      const url = `/api/files/${data.path}`;
+      const { data: updated } = await api.patch("/auth/me", { avatar_url: url });
+      setUser(updated);
+      toast.success("Avatar updated ✨");
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const saveName = async () => {
+    const n = nameDraft.trim();
+    if (!n || n === user.display_name) { setEditingName(false); return; }
+    try {
+      const { data } = await api.patch("/auth/me", { display_name: n });
+      setUser(data);
+      toast.success("Name updated");
+      setEditingName(false);
+    } catch (e) { toast.error("Failed to update name"); }
+  };
 
   return (
     <div className="pb-24 px-4 pt-4">
       <div className="rounded-3xl bg-[#121217] border border-white/[0.06] p-6 text-center">
-        <img
-          src={user.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${user.email}`}
-          alt=""
-          className="w-24 h-24 rounded-full mx-auto ring-4 ring-[#FF2A9D]/30 object-cover"
-        />
-        <h2 className="font-display text-2xl font-black text-white mt-3">{user.display_name}</h2>
-        <p className="text-white/50 text-sm">{user.email}</p>
+        <div className="relative w-24 h-24 mx-auto">
+          <img
+            data-testid="profile-avatar"
+            src={avatarSrc}
+            alt=""
+            className={`w-24 h-24 rounded-full ring-4 ring-[#FF2A9D]/30 object-cover ${uploading ? "opacity-40" : ""}`}
+          />
+          <button
+            data-testid="profile-change-avatar"
+            onClick={() => fileRef.current?.click()}
+            disabled={uploading}
+            className="absolute bottom-0 right-0 w-9 h-9 rounded-full brand-gradient grid place-items-center shadow-lg ring-2 ring-[#121217] active:scale-95 transition-transform"
+            title="Change avatar"
+          >
+            <Camera size={16} weight="fill" className="text-white" />
+          </button>
+          <input
+            data-testid="profile-avatar-input"
+            ref={fileRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="hidden"
+            onChange={(e) => uploadAvatar(e.target.files?.[0])}
+          />
+          {uploading && (
+            <div className="absolute inset-0 grid place-items-center">
+              <div className="w-8 h-8 border-2 border-white/30 border-t-[#FF2A9D] rounded-full animate-spin" />
+            </div>
+          )}
+        </div>
+
+        {!editingName ? (
+          <button
+            data-testid="profile-edit-name"
+            onClick={() => { setNameDraft(user.display_name || ""); setEditingName(true); }}
+            className="inline-flex items-center gap-1.5 mt-3 font-display text-2xl font-black text-white group"
+          >
+            {user.display_name}
+            <PencilSimple size={14} weight="bold" className="text-white/40 group-hover:text-white/80 transition-colors" />
+          </button>
+        ) : (
+          <div className="mt-3 flex items-center justify-center gap-1.5">
+            <input
+              data-testid="profile-name-input"
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") saveName(); if (e.key === "Escape") setEditingName(false); }}
+              maxLength={40}
+              autoFocus
+              className="bg-black/40 border border-white/20 rounded-full px-3 h-9 text-white text-center font-bold outline-none focus:border-[#FF2A9D]"
+            />
+            <button data-testid="profile-name-save" onClick={saveName} className="w-8 h-8 grid place-items-center rounded-full bg-[#00E676] text-black">
+              <Check size={14} weight="bold" />
+            </button>
+            <button onClick={() => setEditingName(false)} className="w-8 h-8 grid place-items-center rounded-full bg-white/10 text-white">
+              <X size={14} weight="bold" />
+            </button>
+          </div>
+        )}
+        <p className="text-white/50 text-sm mt-1">{user.email}</p>
 
         {user.country_code && (
           <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10">

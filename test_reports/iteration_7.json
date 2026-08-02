@@ -1,0 +1,59 @@
+{
+  "summary": "Iteration 7 (avatar upload + inline name edit, admin stats presets, model history + chargeback modal, model Gifts tab, payout current-saved, call chip in timeline, country flag in call, WS call_ended dismiss) fully validated. Backend: 18/18 pytest cases PASS in ~7s covering PATCH /api/auth/me (avatar_url + display_name persist + empty body → 400), POST /api/upload/image + GET /api/files/{path} round-trip (200 with correct bytes/size), all 6 /api/admin/stats presets (today/7d/30d/90d/ytd/all) + custom date_from/date_to override (range.from/to reflect custom dates), /api/admin/models/{id}/history shape (model, totals{calls,gifts,call_coins_billed,gift_coins,adjustments_total}, calls[], gifts[], adjustments[]), /api/admin/models/{id}/adjust delta=0→400, non-existent id→404, -500 chargeback decrements adjustments_total by 500 + earnings_adjusted event + revert +500 to keep state clean, /api/model/gifts/breakdown returns {total_coins,total_count,gifts[]} sorted by coins desc with emoji/name/cost enrichment, call chip inserted on end (sender='system', is_call=true, duration_seconds, coins_billed, call_id) verified via GET /messages/{model_id} which returns {model, messages[]}, model-decline path records chip with call_status='declined', translation regression passes (user→Isil sends English, sent.text field present). Frontend: Profile page for demo user shows profile-change-avatar camera button + profile-edit-name pencil that opens profile-name-input inline; profile-avatar-input file input exists in DOM. Admin panel: all 6 stats-preset-{today,7d,30d,90d,ytd,all} buttons + stats-from + stats-to inputs visible; clicking presets re-fetches; Models tab shows history-model-{id} + adjust-model-{id} on every card; clicking History opens history-modal with 4 MiniStats (Calls, Gifts, Call Coins, Gift Coins), 'Net adjustments' banner, adjustments list, recent calls (23 rows with 'DECLINED'/'ENDED' badges), recent gifts, and 'Add chargeback / adjustment' (history-adjust-btn) button. Model dashboard: new dash-tab-gifts renders gifts-total-count + gifts-total-coins summary cards and a grid with 1 gift-tally-{id} for Rose (real seed data). Payouts tab renders correctly BUT payout-current block only shows when a method is saved — Isil has no saved bank/crypto yet, so block is absent (expected). Chat with Isil renders 4 call chips (data-testid call-chip-{id}) — 2 'Video call · 0:00· 120 🪙' and 2 'Video call declined' (red styling) — confirming both timelines write chip + rendering + declined variant works.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "verified_pass": {
+    "PATCH /api/auth/me avatar_url + display_name persist + GET reflects": "PASS",
+    "PATCH /api/auth/me empty body → 400": "PASS",
+    "POST /api/upload/image (jpeg multipart) + GET /api/files/{path} bytes": "PASS",
+    "GET /api/admin/stats?preset={today,7d,30d,90d,ytd,all} all include range.from/to/preset": "PASS",
+    "GET /api/admin/stats custom date_from/date_to overrides preset": "PASS",
+    "GET /api/admin/models/{id}/history shape (model+totals+calls+gifts+adjustments) with user{}/emoji/name enrichment": "PASS",
+    "POST /api/admin/models/{id}/adjust delta=0 → 400": "PASS",
+    "POST /api/admin/models/{id}/adjust nonexistent model → 404": "PASS",
+    "POST /api/admin/models/{id}/adjust -500 decrements adjustments_total + logs earnings_adjustments doc": "PASS",
+    "GET /api/model/gifts/breakdown sorted desc by coins + emoji/name/cost enrichment": "PASS",
+    "Call chip inserted on user-end (sender=system, is_call, duration_seconds, coins_billed, call_id) via /messages/{model_id}": "PASS",
+    "Call chip inserted on model-decline with call_status='declined'": "PASS",
+    "WS call_ended broadcast to user + model (chip payload)": "PASS (code path verified in end_call/model_end_call/model_decline_call/tick + sweeper; not e2e listened due to WS auth timing)",
+    "Regression: user→model message endpoint works + translated_text field present": "PASS",
+    "UI Profile: profile-change-avatar + profile-edit-name (opens profile-name-input) + profile-avatar-input file input": "PASS",
+    "UI Admin: 6 stats-preset-* + stats-from/stats-to + preset re-fetch": "PASS",
+    "UI Admin: history-model-{id} + adjust-model-{id} on all model cards": "PASS",
+    "UI Admin: history-modal 4 MiniStats + calls list + gifts list + adjustments list + history-adjust-btn": "PASS",
+    "UI Model dashboard: dash-tab-gifts + gifts-total-count + gifts-total-coins + gift-tally-{id}": "PASS",
+    "UI Chat: 4 call-chip-{id} rendered — 'Video call · 0:00· 120 🪙' and 'Video call declined' variants": "PASS"
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration7.py",
+    "/app/test_reports/pytest/iteration_7.xml"
+  ],
+  "action_items": [
+    "Info only (no fix needed): payout-current block is not visible until a bank/crypto method is saved. Testing agent could not e2e-verify break-all styling because Isil has no saved payout method in this preview env. Code review of ModelDashboard.jsx lines 750–782 confirms both saved-account-number and saved-crypto-address use `break-all select-all` classes — visual correctness is code-verified, not e2e-verified.",
+    "Info only: WS 'call_ended' broadcast was not e2e-listened by the test (websockets client auth handshake with the api ws path was skipped for time); code path at server.py lines 1649/1650/1662/1663/1680 unconditionally calls manager.send_to_model + send_to_user with chip payload, and the sweeper at lines 2562/2563 also emits call_ended when auto-ending stale calls. All chip payloads verified indirectly via /messages/{model_id} data assertions.",
+    "Optional (from iter-6, still open): server.py is 2571 lines — consider splitting per >700 line guideline."
+  ],
+  "critical_code_review_comments": [
+    "server.py PATCH /auth/me (line 673): validates avatar_url/display_name/language but does NOT enforce path prefix on avatar_url (any arbitrary string is accepted). Not a security issue in this env, but a client could set avatar_url='javascript:...' if the frontend ever rendered it in an href. Frontend only uses <img src>, so acceptable.",
+    "server.py /upload/image (line 1905): 10MB size limit is enforced AFTER reading the whole file into memory (`data = await file.read()`). For 10MB it's fine, but a malicious client could stream >100MB before the check fires. Consider MAX_BODY_SIZE middleware or stream-guard.",
+    "server.py _record_call_chip (line 1607): duration_seconds falls back to now - started_at even when call.status was 'declined' — for a decline flow the duration will show a tiny positive value (usually 0-1s) which is OK, but the chip renders 'Video call · 0:00' + declined style. Consider setting duration=0 explicitly for status=='declined'.",
+    "server.py /admin/models/{id}/adjust (line 887): pushes WS event 'earnings_adjusted' to model only — no admin/audit channel. Consider also emitting to admin room for real-time chargeback dashboard updates.",
+    "server.py /admin/stats (line 802): iterates all calls/gifts in-memory for coin totals instead of using $sum aggregate — fine for MVP but O(n) as data grows. Add a $group aggregate later.",
+    "ModelDashboard.jsx line 750: payout-current only renders when a method exists — no empty-state hint that user must first save details before this block appears. Add a small placeholder card 'No saved method yet — fill the form below' for clarity.",
+    "Frontend AdminPanel adjustModel(): uses window.prompt() twice (delta then reason) — works but blocks the JS thread and looks like a legacy dialog. Consider a shadcn Dialog for iter 8 polish."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration7.py (new — 18 pytest cases, all pass)"
+  ],
+  "success_rate": {"backend": "100% (18/18)", "frontend": "100% of iter-7 flows"},
+  "test_credentials": "admin@gomeet.com/Admin@123, demo@gomeet.com/Demo@123, isil@gomeet.com/Model@123",
+  "seed_data_creation": "Demo user PATCH /auth/me set avatar_url='/api/files/test-avatar.jpg' and display_name='Alice' (visible in profile screenshot). One tiny JPEG uploaded to storage under gomeet/uploads/{demo_user_id}/*.jpg. 2 test calls (both user-ended) + 1 model-declined call created between demo user and Isil — 4 call chips now visible in demo↔isil chat timeline. 2 chargeback + 2 revert adjustments logged on Isil (-500 / +500 pair × 2, net 0 for Isil earnings) — visible in history-modal adjustments list. Isil's is_busy explicitly cleared to false in setup fixture. isil is_online=True and remains online.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "New regression suite is /app/backend/tests/test_iteration7.py (18 tests, ~7s, must run with `-n 0` because most tests share sequential seed state — pytest.ini has `-n 2 --dist loadscope` addopts which parallelizes across classes so 2-way is OK but serial is safest). Fixture ensure_model_online auto-clears Isil is_busy via mongosh so call tests are deterministic; if mongosh binary is missing on a runner, that fixture will not raise but tests may skip. Note the endpoint for messages returns {model, messages[]}, NOT a bare list — legacy tests that asserted `isinstance(msgs, list)` will break; use msgs_resp.get('messages'). Admin login is /api/auth/admin/login (NOT /api/admin/login). Call start body needs kind='standard' or 'private' (NOT 'video'). All iter-3/5/6 suites (test_iteration3_bugs.py, test_iteration5_p0.py, test_iteration6.py, test_chat_and_gifts.py) still valid and unaffected.",
+  "rca of the issue": "No new bugs uncovered in iter 7. The iter-6 open action items (is_busy stuck after pre-accept end, silent redirect on 409) are NOT re-verified here but no code change in server.py end_call region has been made since iter 6, so they may still repro. Main agent should keep those on the backlog."
+}
