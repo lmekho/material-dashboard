@@ -30,9 +30,11 @@ export default function ModelDashboard() {
   const [privatePrice, setPrivatePrice] = useState(240);
   const [payoutMethod, setPayoutMethod] = useState(null);
   const [payouts, setPayouts] = useState([]);
-  const [payoutCoins, setPayoutCoins] = useState(2000);
+  const [payoutCoins, setPayoutCoins] = useState(10000);
   const [incoming, setIncoming] = useState(null);
   const [wsEvent, setWsEvent] = useState(null);
+  const [blocks, setBlocks] = useState([]);
+  const [adminMessages, setAdminMessages] = useState([]);
   const ringStopRef = useRef(null);
 
   const load = async () => {
@@ -48,14 +50,18 @@ export default function ModelDashboard() {
     setEarnings(e);
     setSavedBio(m.bio || "");
     setPrivatePrice(m.private_price_per_min || 240);
-    // Load payout data
+    // Load payout data + blocks + admin messages
     try {
-      const [{ data: pm }, { data: ps }] = await Promise.all([
+      const [{ data: pm }, { data: ps }, { data: bl }, { data: am }] = await Promise.all([
         api.get("/model/payout/method"),
         api.get("/model/payouts"),
+        api.get("/model/blocks"),
+        api.get("/model/admin_messages"),
       ]);
       setPayoutMethod(pm);
       setPayouts(ps);
+      setBlocks(bl);
+      setAdminMessages(am);
     } catch {}
   };
 
@@ -99,6 +105,14 @@ export default function ModelDashboard() {
           n.onclick = () => { window.focus(); n.close(); };
         } catch {}
       }
+    } else if (event.type === "admin_notice") {
+      toast[event.warning ? "warning" : "info"](event.warning ? `⚠️ Admin: ${event.text}` : `📣 Admin: ${event.text}`);
+      load();
+    } else if (event.type === "admin_warning") {
+      toast.warning(`⚠️ ${event.text}`);
+      load();
+    } else if (event.type === "busy_state") {
+      setMe((m) => m ? { ...m, is_busy: event.is_busy } : m);
     }
   });
 
@@ -174,6 +188,26 @@ export default function ModelDashboard() {
     }
   };
 
+  const unblockUser = async (userId) => {
+    try {
+      await api.delete(`/model/block/${userId}`);
+      toast.success("User unblocked");
+      const { data } = await api.get("/model/blocks");
+      setBlocks(data);
+    } catch (e) {
+      toast.error("Failed to unblock");
+    }
+  };
+
+  const markNoticeRead = async (msgId) => {
+    try {
+      await api.post(`/model/admin_messages/${msgId}/read`);
+      setAdminMessages((cur) => cur.map((m) => m.id === msgId ? { ...m, read: true } : m));
+    } catch {}
+  };
+
+  const unreadNotices = adminMessages.filter((n) => !n.read).length;
+
   if (!me) return <div className="min-h-screen grid place-items-center text-white/60">Loading…</div>;
 
   const usdAvailable = ((earnings?.total_earnings_coins || 0) / 200).toFixed(2);
@@ -238,15 +272,23 @@ export default function ModelDashboard() {
 
       <div className="max-w-2xl mx-auto px-5">
         <div className="mt-6 flex gap-2 overflow-x-auto no-scrollbar">
-          {["overview", "profile", "messages", "payouts", "history"].map((t) => (
+          {[
+            ["overview", "Overview"],
+            ["profile", "Profile"],
+            ["messages", "Messages"],
+            ["notices", `Notices${unreadNotices ? ` (${unreadNotices})` : ""}`],
+            ["blocked", `Blocked${blocks.length ? ` (${blocks.length})` : ""}`],
+            ["payouts", "Payouts"],
+            ["history", "History"],
+          ].map(([t, label]) => (
             <button
               key={t}
               data-testid={`dash-tab-${t}`}
               onClick={() => setTab(t)}
-              className={`h-9 px-4 rounded-full text-sm font-bold capitalize shrink-0 ${
+              className={`h-9 px-4 rounded-full text-sm font-bold shrink-0 ${
                 tab === t ? "bg-white text-black" : "bg-white/5 border border-white/10 text-white/70"
               }`}
-            >{t}</button>
+            >{label}</button>
           ))}
         </div>
 
@@ -330,7 +372,83 @@ export default function ModelDashboard() {
           </div>
         )}
 
-        {tab === "messages" && <ModelMessagesTab wsEvent={wsEvent} />}
+        {tab === "messages" && <ModelMessagesTab wsEvent={wsEvent} adminMessages={adminMessages} />}
+
+        {tab === "notices" && (
+          <div className="mt-4 rounded-2xl bg-[#121217] border border-white/[0.06] overflow-hidden">
+            <div className="p-5 border-b border-white/10">
+              <h3 className="font-display font-bold text-lg text-white flex items-center gap-2">
+                <Warning size={20} weight="duotone" className="text-[#F59E0B]" />
+                Admin Notices
+              </h3>
+              <p className="text-white/50 text-xs mt-0.5">Official messages from the platform team.</p>
+            </div>
+            {adminMessages.length === 0 && (
+              <p className="text-center py-14 text-white/50">No notices from admin yet.</p>
+            )}
+            {adminMessages.map((n) => (
+              <div
+                key={n.id}
+                data-testid={`admin-notice-${n.id}`}
+                className={`px-5 py-4 border-b border-white/[0.03] last:border-0 ${!n.read ? "bg-white/[0.02]" : ""}`}
+              >
+                <div className="flex items-start gap-3">
+                  <div className={`w-8 h-8 rounded-full grid place-items-center shrink-0 ${
+                    n.warning ? "bg-red-500/20 text-red-400" : "bg-[#7C3AED]/20 text-[#B794F4]"
+                  }`}>
+                    {n.warning ? <Warning size={16} weight="fill" /> : <ShieldCheck size={16} weight="fill" />}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className={`text-sm ${n.warning ? "text-red-300 font-semibold" : "text-white"}`}>
+                      {n.text}
+                    </p>
+                    <p className="text-white/40 text-[11px] mt-1 font-mono">
+                      {new Date(n.created_at).toLocaleString()}
+                      {!n.read && <span className="ml-2 text-[#FF2A9D] font-bold">• NEW</span>}
+                    </p>
+                  </div>
+                  {!n.read && (
+                    <button
+                      data-testid={`notice-read-${n.id}`}
+                      onClick={() => markNoticeRead(n.id)}
+                      className="text-[10px] font-bold text-white/50 hover:text-white"
+                    >Mark read</button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {tab === "blocked" && (
+          <div className="mt-4 rounded-2xl bg-[#121217] border border-white/[0.06] overflow-hidden">
+            <div className="p-5 border-b border-white/10">
+              <h3 className="font-display font-bold text-lg text-white">Blocked users</h3>
+              <p className="text-white/50 text-xs mt-0.5">Users you've blocked can't message or call you.</p>
+            </div>
+            {blocks.length === 0 && (
+              <p className="text-center py-14 text-white/50">You haven't blocked anyone yet.</p>
+            )}
+            {blocks.map((b) => (
+              <div key={b.user.id} data-testid={`blocked-${b.user.id}`} className="flex items-center gap-3 px-4 py-3 border-b border-white/[0.03] last:border-0">
+                <img
+                  src={b.user.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${b.user.email}`}
+                  className="w-11 h-11 rounded-full object-cover"
+                  alt=""
+                />
+                <div className="flex-1 min-w-0">
+                  <p className="font-bold text-white truncate">{b.user.display_name || b.user.email}</p>
+                  <p className="text-white/40 text-[11px]">Blocked {new Date(b.created_at).toLocaleDateString()}</p>
+                </div>
+                <button
+                  data-testid={`unblock-${b.user.id}`}
+                  onClick={() => unblockUser(b.user.id)}
+                  className="h-9 px-3 rounded-full bg-white text-black font-bold text-xs"
+                >Unblock</button>
+              </div>
+            ))}
+          </div>
+        )}
 
         {tab === "payouts" && (
           <div className="mt-4 space-y-4">
@@ -574,7 +692,7 @@ function PayoutSection({ earnings, method, onSaveMethod, payoutCoins, setPayoutC
     <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-5 space-y-4">
       <div>
         <h3 className="font-display font-bold text-lg text-white">Payout method</h3>
-        <p className="text-white/50 text-xs mt-0.5">200 coins = $1 USD · Min payout ${(2000/200).toFixed(2)}</p>
+        <p className="text-white/50 text-xs mt-0.5">200 coins = $1 USD · Min payout {(10000).toLocaleString()} coins (${(10000/200).toFixed(2)})</p>
       </div>
 
       <div className="grid grid-cols-2 gap-2">
@@ -639,7 +757,7 @@ function PayoutSection({ earnings, method, onSaveMethod, payoutCoins, setPayoutC
         <div className="flex items-center gap-2 mt-2">
           <Input
             data-testid="payout-coins"
-            type="number" min="2000" step="100"
+            type="number" min="10000" step="100"
             value={payoutCoins}
             onChange={(e) => setPayoutCoins(e.target.value)}
             className="flex-1 h-11 bg-black/40 border-white/10 text-white font-mono"
@@ -651,10 +769,10 @@ function PayoutSection({ earnings, method, onSaveMethod, payoutCoins, setPayoutC
         <Button
           data-testid="request-payout"
           onClick={onRequest}
-          disabled={!method}
+          disabled={!method || (parseInt(payoutCoins) || 0) < 10000}
           className="w-full h-11 mt-3 rounded-full bg-[#00E676] text-black font-black shadow-lg disabled:opacity-40"
         >
-          {method ? "Request payout" : "Save a payout method first"}
+          {!method ? "Save a payout method first" : (parseInt(payoutCoins) || 0) < 10000 ? "Minimum 10,000 coins" : "Request payout"}
         </Button>
       </div>
     </div>

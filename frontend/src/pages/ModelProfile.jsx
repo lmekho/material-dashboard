@@ -3,10 +3,11 @@ import { useParams, useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import {
   ArrowLeft, VideoCamera, ChatCircleDots, Lock,
-  Star, Broadcast, UserPlus, UserMinus,
+  Star, Broadcast, UserPlus, UserMinus, Flag,
 } from "@phosphor-icons/react";
 import { motion } from "framer-motion";
 import GiftDrawer from "@/components/GiftDrawer";
+import ReportDialog from "@/components/ReportDialog";
 import { toast } from "sonner";
 
 export default function ModelProfile() {
@@ -16,6 +17,7 @@ export default function ModelProfile() {
   const [gifts, setGifts] = useState([]);
   const [showGift, setShowGift] = useState(false);
   const [isFriend, setIsFriend] = useState(false);
+  const [showReport, setShowReport] = useState(false);
 
   useEffect(() => {
     api.get(`/models/${modelId}`).then((r) => setModel(r.data));
@@ -64,6 +66,18 @@ export default function ModelProfile() {
           <div className="absolute top-16 right-4 px-3 py-1.5 rounded-full bg-[#FF2A9D] flex items-center gap-1.5">
             <Broadcast size={14} weight="fill" className="text-white" />
             <span className="text-xs font-black text-white uppercase">Live</span>
+          </div>
+        )}
+        {model.is_busy && (
+          <div data-testid="model-busy-badge" className="absolute top-16 left-4 px-3 py-1.5 rounded-full bg-red-600 flex items-center gap-1.5 shadow-lg">
+            <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+            <span className="text-xs font-black text-white uppercase">In another call</span>
+          </div>
+        )}
+        {!model.is_online && !model.is_busy && (
+          <div data-testid="model-offline-badge" className="absolute top-16 left-4 px-3 py-1.5 rounded-full bg-white/10 border border-white/20 flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-white/50" />
+            <span className="text-xs font-black text-white/70 uppercase">Offline</span>
           </div>
         )}
         <div className="absolute bottom-6 left-4 right-4">
@@ -129,6 +143,14 @@ export default function ModelProfile() {
       {/* Sticky action bar */}
       <div className="fixed bottom-16 left-1/2 -translate-x-1/2 w-full max-w-[480px] glass p-3 flex gap-2 z-30">
         <button
+          data-testid="profile-report"
+          onClick={() => setShowReport(true)}
+          className="h-12 w-12 rounded-full bg-white/5 border border-white/20 text-[#F59E0B] grid place-items-center"
+          title="Report"
+        >
+          <Flag size={18} weight="fill" />
+        </button>
+        <button
           data-testid="profile-chat"
           onClick={() => nav(`/app/chat/${modelId}`)}
           className="flex-1 h-12 rounded-full bg-white/10 border border-white/20 text-white font-bold flex items-center justify-center gap-2"
@@ -137,14 +159,27 @@ export default function ModelProfile() {
         </button>
         <button
           data-testid="profile-call"
-          onClick={() => nav(`/app/call/new/${modelId}`)}
-          className="flex-[2] h-12 rounded-full brand-gradient text-white font-black flex items-center justify-center gap-2 shadow-lg"
+          onClick={() => {
+            if (model.is_busy) { toast.error(`${model.name} is in another call — try again in a bit`); return; }
+            if (!model.is_online) { toast.error(`${model.name} is offline`); return; }
+            nav(`/app/call/new/${modelId}`);
+          }}
+          disabled={model.is_busy || !model.is_online}
+          className="flex-[2] h-12 rounded-full brand-gradient text-white font-black flex items-center justify-center gap-2 shadow-lg disabled:opacity-50"
         >
-          <VideoCamera size={20} weight="fill" /> Start Video Call
+          <VideoCamera size={20} weight="fill" />
+          {model.is_busy ? "Busy" : !model.is_online ? "Offline" : "Start Video Call"}
         </button>
       </div>
 
       <GiftDrawer open={showGift} onClose={() => setShowGift(false)} modelId={modelId} />
+      <ReportDialog
+        open={showReport}
+        onClose={() => setShowReport(false)}
+        targetKind="model"
+        targetId={modelId}
+        targetName={model.name}
+      />
     </div>
   );
 }

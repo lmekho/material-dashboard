@@ -26,10 +26,22 @@ export default function ModelCard({ model, idx = 0 }) {
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent" />
 
       {/* Online badge */}
-      {model.is_online && (
+      {model.is_online && !model.is_busy && (
         <div className="absolute top-2 right-2 glass px-2 py-1 rounded-full flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-full bg-[#00E676] pulse-dot" />
           <span className="text-[10px] font-bold text-white">Online</span>
+        </div>
+      )}
+      {model.is_busy && (
+        <div data-testid={`busy-badge-${model.id}`} className="absolute top-2 right-2 bg-red-600 px-2 py-1 rounded-full flex items-center gap-1.5 shadow-lg">
+          <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+          <span className="text-[10px] font-black text-white uppercase">Busy</span>
+        </div>
+      )}
+      {!model.is_online && !model.is_busy && (
+        <div className="absolute top-2 right-2 bg-white/10 border border-white/20 px-2 py-1 rounded-full flex items-center gap-1">
+          <span className="w-2 h-2 rounded-full bg-white/40" />
+          <span className="text-[10px] font-bold text-white/60">Offline</span>
         </div>
       )}
       {model.is_live && (
@@ -53,10 +65,17 @@ export default function ModelCard({ model, idx = 0 }) {
       {/* Call button */}
       <button
         data-testid={`model-card-call-${model.id}`}
-        onClick={(e) => { e.stopPropagation(); nav(`/app/call/new/${model.id}`); }}
-        className="absolute bottom-3 right-3 w-11 h-11 rounded-full bg-[#00E676] grid place-items-center shadow-xl active:scale-95 transition-transform"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (model.is_busy) return;
+          nav(`/app/call/new/${model.id}`);
+        }}
+        disabled={model.is_busy}
+        className={`absolute bottom-3 right-3 w-11 h-11 rounded-full grid place-items-center shadow-xl active:scale-95 transition-transform ${
+          model.is_busy ? "bg-white/20 text-white/50" : "bg-[#00E676] text-black"
+        }`}
       >
-        <VideoCamera size={22} weight="fill" className="text-black" />
+        <VideoCamera size={22} weight="fill" />
       </button>
     </motion.div>
   );

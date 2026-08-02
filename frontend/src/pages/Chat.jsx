@@ -1,9 +1,10 @@
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
-import { ArrowLeft, PaperPlaneRight, Gift, VideoCamera, UserPlus, UserMinus } from "@phosphor-icons/react";
+import { ArrowLeft, PaperPlaneRight, Gift, VideoCamera, UserPlus, UserMinus, Flag } from "@phosphor-icons/react";
 import { motion } from "framer-motion";
 import GiftDrawer from "@/components/GiftDrawer";
+import ReportDialog from "@/components/ReportDialog";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
@@ -14,6 +15,7 @@ export default function Chat() {
   const [thread, setThread] = useState({ model: null, messages: [] });
   const [text, setText] = useState("");
   const [showGift, setShowGift] = useState(false);
+  const [showReport, setShowReport] = useState(false);
   const [isFriend, setIsFriend] = useState(false);
   const scrollRef = useRef(null);
   const { refreshWallet } = useAuth();
@@ -86,6 +88,14 @@ export default function Chat() {
           title={isFriend ? "Remove friend" : "Add friend"}
         >
           {isFriend ? <UserMinus size={18} weight="bold" /> : <UserPlus size={18} weight="bold" />}
+        </button>
+        <button
+          data-testid="chat-report"
+          onClick={() => setShowReport(true)}
+          className="w-10 h-10 grid place-items-center rounded-full bg-[#F59E0B]/20 border border-[#F59E0B]/30 text-[#F59E0B]"
+          title="Report"
+        >
+          <Flag size={16} weight="bold" />
         </button>
         <button
           data-testid="chat-call"
@@ -174,6 +184,13 @@ export default function Chat() {
         onClose={() => setShowGift(false)}
         modelId={modelId}
         onSent={async () => { await load(); await refreshWallet(); }}
+      />
+      <ReportDialog
+        open={showReport}
+        onClose={() => setShowReport(false)}
+        targetKind="model"
+        targetId={modelId}
+        targetName={thread.model?.name || "this model"}
       />
     </div>
   );

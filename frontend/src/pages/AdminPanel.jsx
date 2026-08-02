@@ -8,7 +8,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import {
   Trash, Plus, Users, VideoCamera, Coins, SignOut, ShieldCheck, ShieldWarning,
-  Bank, CurrencyBtc, Check, X, Ticket, PaperPlaneRight, PencilSimple,
+  Bank, CurrencyBtc, Check, X, Ticket, PaperPlaneRight, PencilSimple, Flag,
+  Prohibit, Warning, ChatCircleDots,
 } from "@phosphor-icons/react";
 
 export default function AdminPanel() {
@@ -21,6 +22,8 @@ export default function AdminPanel() {
   const [payouts, setPayouts] = useState([]);
   const [tickets, setTickets] = useState([]);
   const [activeTicket, setActiveTicket] = useState(null);
+  const [reports, setReports] = useState([]);
+  const [messagingModel, setMessagingModel] = useState(null);
   const [tab, setTab] = useState("models");
   const [modelSearch, setModelSearch] = useState("");
   const [form, setForm] = useState({
@@ -30,13 +33,14 @@ export default function AdminPanel() {
   });
 
   const loadAll = async () => {
-    const [s, m, u, k, p, t] = await Promise.all([
+    const [s, m, u, k, p, t, r] = await Promise.all([
       api.get("/admin/stats"),
       api.get("/models?include_offline=true"),
       api.get("/admin/users"),
       api.get("/admin/kyc/queue"),
       api.get("/admin/payouts"),
       api.get("/admin/tickets"),
+      api.get("/admin/reports"),
     ]);
     setStats(s.data);
     setModels(m.data);
@@ -44,6 +48,7 @@ export default function AdminPanel() {
     setKycQueue(k.data);
     setPayouts(p.data);
     setTickets(t.data);
+    setReports(r.data);
     if (activeTicket) {
       const fresh = t.data.find((x) => x.id === activeTicket.id);
       if (fresh) setActiveTicket(fresh);
@@ -138,6 +143,49 @@ export default function AdminPanel() {
     loadAll();
   };
 
+  const userAction = async (u, action) => {
+    let message = "";
+    if (action === "disable" || action === "warn") {
+      message = window.prompt(action === "disable"
+        ? `Reason for disabling ${u.email}?`
+        : `Warning message for ${u.email}?`, "");
+      if (!message) return;
+    }
+    if (action === "delete") {
+      if (!window.confirm(`Delete user ${u.email}? This is permanent.`)) return;
+    }
+    await api.post(`/admin/users/${u.id}/action`, { action, message });
+    toast.success(action === "delete" ? "User deleted" : action === "warn" ? "Warning sent" : `User ${action}d`);
+    loadAll();
+  };
+
+  const modelAction = async (m, action) => {
+    let message = "";
+    if (action === "disable" || action === "warn") {
+      message = window.prompt(action === "disable"
+        ? `Reason for disabling ${m.name}?`
+        : `Warning message for ${m.name}?`, "");
+      if (!message) return;
+    }
+    if (action === "delete") {
+      if (!window.confirm(`Delete model ${m.name}? This is permanent.`)) return;
+    }
+    await api.post(`/admin/models/${m.id}/action`, { action, message });
+    toast.success(action === "delete" ? "Model deleted" : action === "warn" ? "Warning sent" : `Model ${action}d`);
+    loadAll();
+  };
+
+  const sendModelMessage = async (modelId, text, warning) => {
+    await api.post(`/admin/models/${modelId}/message`, { text, warning });
+    toast.success(warning ? "Warning delivered" : "Message sent");
+    loadAll();
+  };
+
+  const updateReport = async (reportId, status) => {
+    await api.patch(`/admin/reports/${reportId}`, { status });
+    loadAll();
+  };
+
   return (
     <div className="min-h-screen bg-[#050507] text-white">
       <header className="glass px-6 py-4 flex items-center justify-between sticky top-0 z-10">
@@ -167,6 +215,7 @@ export default function AdminPanel() {
             ["models", "Models"],
             ["kyc", `KYC${kycQueue.length ? ` (${kycQueue.length})` : ""}`],
             ["payouts", `Payouts${payouts.filter((p) => p.status === "pending").length ? ` (${payouts.filter((p) => p.status === "pending").length})` : ""}`],
+            ["reports", `Reports${reports.filter((r) => r.status === "open").length ? ` (${reports.filter((r) => r.status === "open").length})` : ""}`],
             ["tickets", `Tickets${tickets.filter((t) => t.status !== "resolved" && t.status !== "closed").length ? ` (${tickets.filter((t) => t.status !== "resolved" && t.status !== "closed").length})` : ""}`],
             ["users", "Users"],
           ].map(([t, label]) => (
@@ -218,8 +267,13 @@ export default function AdminPanel() {
               {models
                 .filter((m) => !modelSearch.trim() || m.name.toLowerCase().includes(modelSearch.toLowerCase()))
                 .map((m) => (
-                <div key={m.id} className="rounded-2xl overflow-hidden bg-[#121217] border border-white/[0.06]">
+                <div key={m.id} className="rounded-2xl overflow-hidden bg-[#121217] border border-white/[0.06] relative">
                   <img src={m.photo_url} className="w-full aspect-square object-cover" alt="" />
+                  {m.is_disabled && (
+                    <div className="absolute top-2 right-2 bg-red-600 px-2 py-0.5 rounded-full text-[9px] font-black text-white uppercase">
+                      Disabled
+                    </div>
+                  )}
                   <div className="p-3">
                     <p className="font-bold flex items-center gap-1">
                       {m.name}
@@ -227,13 +281,36 @@ export default function AdminPanel() {
                       {m.kyc_status === "pending" && <ShieldWarning size={14} weight="fill" className="text-[#F59E0B]" />}
                     </p>
                     <p className="text-white/50 text-xs">{m.country} · {m.total_earnings_coins || 0} 🪙</p>
-                    <button
-                      data-testid={`del-model-${m.id}`}
-                      onClick={() => deleteModel(m.id)}
-                      className="mt-2 w-full h-8 rounded-full bg-red-600/20 border border-red-500/30 text-red-400 text-xs font-bold flex items-center justify-center gap-1"
-                    >
-                      <Trash size={14} /> Delete
-                    </button>
+                    <div className="mt-2 grid grid-cols-2 gap-1">
+                      <button
+                        data-testid={`msg-model-${m.id}`}
+                        onClick={() => setMessagingModel(m)}
+                        className="h-8 rounded-full bg-[#7C3AED]/20 border border-[#7C3AED]/40 text-[#B794F4] text-[10px] font-bold flex items-center justify-center gap-1"
+                      ><ChatCircleDots size={12} weight="fill" /> Message</button>
+                      {m.is_disabled ? (
+                        <button
+                          data-testid={`enable-model-${m.id}`}
+                          onClick={() => modelAction(m, "enable")}
+                          className="h-8 rounded-full bg-[#00E676]/20 text-[#00E676] text-[10px] font-bold flex items-center justify-center gap-1"
+                        ><Check size={12} weight="bold" /> Enable</button>
+                      ) : (
+                        <button
+                          data-testid={`disable-model-${m.id}`}
+                          onClick={() => modelAction(m, "disable")}
+                          className="h-8 rounded-full bg-[#F59E0B]/20 text-[#F59E0B] text-[10px] font-bold flex items-center justify-center gap-1"
+                        ><Prohibit size={12} weight="bold" /> Disable</button>
+                      )}
+                      <button
+                        data-testid={`warn-model-${m.id}`}
+                        onClick={() => modelAction(m, "warn")}
+                        className="h-8 rounded-full bg-[#FF2A9D]/20 text-[#FF2A9D] text-[10px] font-bold flex items-center justify-center gap-1"
+                      ><Warning size={12} weight="bold" /> Warn</button>
+                      <button
+                        data-testid={`del-model-${m.id}`}
+                        onClick={() => modelAction(m, "delete")}
+                        className="h-8 rounded-full bg-red-600/20 border border-red-500/30 text-red-400 text-[10px] font-bold flex items-center justify-center gap-1"
+                      ><Trash size={12} /> Delete</button>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -355,10 +432,13 @@ export default function AdminPanel() {
               </thead>
               <tbody>
                 {users.map((u) => (
-                  <tr key={u.id} data-testid={`user-row-${u.id}`} className="border-b border-white/[0.03]">
+                  <tr key={u.id} data-testid={`user-row-${u.id}`} className={`border-b border-white/[0.03] ${u.is_disabled ? "opacity-60" : ""}`}>
                     <td className="py-2">
                       <div>
-                        <p className="font-semibold">{u.display_name || u.email}</p>
+                        <p className="font-semibold flex items-center gap-1">
+                          {u.display_name || u.email}
+                          {u.is_disabled && <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-red-600 text-white">DISABLED</span>}
+                        </p>
                         <p className="text-white/40 text-xs">{u.email} · {u.role}</p>
                       </div>
                     </td>
@@ -374,16 +454,37 @@ export default function AdminPanel() {
                     <td className="text-white/60 text-xs">{u.provider || "email"}</td>
                     <td className="text-right">
                       {u.role !== "admin" && (
-                        <div className="inline-flex gap-1">
+                        <div className="inline-flex gap-1 flex-wrap justify-end">
                           <button
                             data-testid={`adjust-coins-${u.id}`}
                             onClick={() => adjustCoins(u)}
-                            className="h-8 px-3 rounded-full bg-[#F59E0B]/20 text-[#F59E0B] font-bold text-xs inline-flex items-center gap-1"
+                            className="h-8 px-2 rounded-full bg-[#F59E0B]/20 text-[#F59E0B] font-bold text-xs inline-flex items-center gap-1"
                             title="Adjust coins"
-                          ><Coins size={12} weight="fill" /> ± coins</button>
+                          ><Coins size={12} weight="fill" /> ±</button>
+                          <button
+                            data-testid={`warn-user-${u.id}`}
+                            onClick={() => userAction(u, "warn")}
+                            className="h-8 px-2 rounded-full bg-[#FF2A9D]/20 text-[#FF2A9D] font-bold text-xs inline-flex items-center gap-1"
+                            title="Warn user"
+                          ><Warning size={12} weight="bold" /></button>
+                          {u.is_disabled ? (
+                            <button
+                              data-testid={`enable-user-${u.id}`}
+                              onClick={() => userAction(u, "enable")}
+                              className="h-8 px-2 rounded-full bg-[#00E676]/20 text-[#00E676] font-bold text-xs inline-flex items-center gap-1"
+                              title="Enable user"
+                            ><Check size={12} weight="bold" /></button>
+                          ) : (
+                            <button
+                              data-testid={`disable-user-${u.id}`}
+                              onClick={() => userAction(u, "disable")}
+                              className="h-8 px-2 rounded-full bg-white/10 text-white/70 border border-white/20 font-bold text-xs inline-flex items-center gap-1"
+                              title="Disable user"
+                            ><Prohibit size={12} weight="bold" /></button>
+                          )}
                           <button
                             data-testid={`delete-user-${u.id}`}
-                            onClick={() => deleteUser(u)}
+                            onClick={() => userAction(u, "delete")}
                             className="h-8 w-8 grid place-items-center rounded-full bg-red-600/20 text-red-400 border border-red-500/30"
                             title="Delete user"
                           ><Trash size={12} weight="bold" /></button>
@@ -397,6 +498,15 @@ export default function AdminPanel() {
           </div>
         )}
 
+        {tab === "reports" && (
+          <ReportsPanel
+            reports={reports}
+            onUpdate={updateReport}
+            onUserAction={userAction}
+            onModelAction={modelAction}
+          />
+        )}
+
         {tab === "tickets" && (
           <TicketsPanel
             tickets={tickets}
@@ -407,6 +517,170 @@ export default function AdminPanel() {
           />
         )}
       </div>
+
+      <AdminMessageModal
+        model={messagingModel}
+        onClose={() => setMessagingModel(null)}
+        onSend={sendModelMessage}
+      />
+    </div>
+  );
+}
+
+function AdminMessageModal({ model, onClose, onSend }) {
+  const [text, setText] = useState("");
+  const [warning, setWarning] = useState(false);
+  useEffect(() => { if (model) { setText(""); setWarning(false); } }, [model?.id]);
+  if (!model) return null;
+  return (
+    <div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm grid place-items-center px-4">
+      <div data-testid="admin-msg-modal" className="w-full max-w-[460px] rounded-3xl bg-[#121217] border border-white/10 p-5 shadow-2xl">
+        <div className="flex items-center gap-3">
+          <img src={model.photo_url} alt="" className="w-12 h-12 rounded-full object-cover" />
+          <div className="flex-1 min-w-0">
+            <p className="font-display font-black text-white">Message {model.name}</p>
+            <p className="text-white/50 text-xs">{model.login_email || "no login email"}</p>
+          </div>
+          <button data-testid="admin-msg-close" onClick={onClose} className="w-9 h-9 grid place-items-center rounded-full bg-white/10">
+            <X size={16} className="text-white" />
+          </button>
+        </div>
+        <label className="mt-4 flex items-center gap-2 text-white/70 text-sm cursor-pointer">
+          <input
+            data-testid="admin-msg-warning"
+            type="checkbox" checked={warning} onChange={(e) => setWarning(e.target.checked)}
+            className="w-4 h-4"
+          />
+          Send as <span className="text-red-400 font-bold">warning</span>
+        </label>
+        <textarea
+          data-testid="admin-msg-text"
+          value={text} onChange={(e) => setText(e.target.value)}
+          rows={4}
+          placeholder="Write your message to the model…"
+          className="w-full mt-3 rounded-xl bg-black/40 border border-white/10 text-white p-3 outline-none focus:border-[#FF2A9D]"
+        />
+        <p className="text-white/40 text-[11px] mt-1">
+          Message appears in the model's Notices tab and shows a banner in Messages.
+        </p>
+        <button
+          data-testid="admin-msg-send"
+          onClick={async () => {
+            if (!text.trim()) return;
+            await onSend(model.id, text, warning);
+            onClose();
+          }}
+          className="w-full h-12 mt-4 rounded-full brand-gradient text-white font-bold"
+        >Send</button>
+      </div>
+    </div>
+  );
+}
+
+function ReportsPanel({ reports, onUpdate, onUserAction, onModelAction }) {
+  const [filter, setFilter] = useState("open");
+  const filtered = reports.filter((r) => filter === "all" || r.status === filter);
+  return (
+    <div className="space-y-3">
+      <div className="flex gap-2">
+        {["open", "reviewed", "dismissed", "actioned", "all"].map((f) => (
+          <button
+            key={f}
+            data-testid={`report-filter-${f}`}
+            onClick={() => setFilter(f)}
+            className={`h-8 px-3 rounded-full text-xs font-bold capitalize ${
+              filter === f ? "bg-white text-black" : "bg-white/5 border border-white/10 text-white/70"
+            }`}
+          >{f}</button>
+        ))}
+      </div>
+      {filtered.length === 0 && (
+        <div className="text-center py-14 text-white/50">
+          <Flag size={48} weight="duotone" className="mx-auto text-white/20" />
+          <p className="mt-3">No {filter === "all" ? "" : filter} reports.</p>
+        </div>
+      )}
+      {filtered.map((r) => (
+        <div key={r.id} data-testid={`report-${r.id}`} className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex-1 min-w-0">
+              <p className="font-display font-bold text-white flex items-center gap-2 flex-wrap">
+                <Flag size={14} weight="fill" className="text-[#F59E0B]" />
+                {r.reporter_role === "model" ? "Model" : "User"}{" "}
+                <span className="text-white/60 font-normal">reported</span>{" "}
+                {r.target_kind}: <span className="text-[#FF2A9D]">{r.target_name}</span>
+                {r.target?.is_disabled && <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-red-600 text-white">DISABLED</span>}
+              </p>
+              <p className="text-white/50 text-xs mt-1">
+                Reported by <span className="text-white/80">{r.reporter_name || r.reporter_email}</span> · {new Date(r.created_at).toLocaleString()}
+              </p>
+              <p className="mt-2 text-white/90 text-sm"><span className="text-white/50">Reason:</span> {r.reason}</p>
+              {r.details && (
+                <p className="mt-1 text-white/70 text-xs whitespace-pre-wrap">{r.details}</p>
+              )}
+            </div>
+            <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${
+              r.status === "open" ? "bg-[#F59E0B]/20 text-[#F59E0B]"
+              : r.status === "actioned" ? "bg-red-500/20 text-red-400"
+              : r.status === "dismissed" ? "bg-white/10 text-white/50"
+              : "bg-[#00E676]/20 text-[#00E676]"
+            }`}>{r.status}</span>
+          </div>
+          <div className="mt-3 pt-3 border-t border-white/5 flex flex-wrap gap-2">
+            {r.target && !r.target.is_disabled && (
+              <button
+                data-testid={`report-disable-${r.id}`}
+                onClick={async () => {
+                  if (r.target_kind === "model") await onModelAction(r.target, "disable");
+                  else await onUserAction(r.target, "disable");
+                  await onUpdate(r.id, "actioned");
+                }}
+                className="h-8 px-3 rounded-full bg-red-600 text-white font-bold text-xs inline-flex items-center gap-1"
+              ><Prohibit size={12} weight="bold" /> Disable</button>
+            )}
+            {r.target?.is_disabled && (
+              <button
+                data-testid={`report-enable-${r.id}`}
+                onClick={async () => {
+                  if (r.target_kind === "model") await onModelAction(r.target, "enable");
+                  else await onUserAction(r.target, "enable");
+                  await onUpdate(r.id, "reviewed");
+                }}
+                className="h-8 px-3 rounded-full bg-[#00E676] text-black font-bold text-xs inline-flex items-center gap-1"
+              ><Check size={12} weight="bold" /> Re-enable</button>
+            )}
+            {r.target && (
+              <button
+                data-testid={`report-warn-${r.id}`}
+                onClick={async () => {
+                  if (r.target_kind === "model") await onModelAction(r.target, "warn");
+                  else await onUserAction(r.target, "warn");
+                  await onUpdate(r.id, "actioned");
+                }}
+                className="h-8 px-3 rounded-full bg-[#FF2A9D] text-white font-bold text-xs inline-flex items-center gap-1"
+              ><Warning size={12} weight="bold" /> Warn</button>
+            )}
+            {r.target && (
+              <button
+                data-testid={`report-delete-${r.id}`}
+                onClick={async () => {
+                  if (r.target_kind === "model") await onModelAction(r.target, "delete");
+                  else await onUserAction(r.target, "delete");
+                  await onUpdate(r.id, "actioned");
+                }}
+                className="h-8 px-3 rounded-full bg-red-800 text-white font-bold text-xs inline-flex items-center gap-1"
+              ><Trash size={12} weight="bold" /> Delete</button>
+            )}
+            {r.status === "open" && (
+              <button
+                data-testid={`report-dismiss-${r.id}`}
+                onClick={() => onUpdate(r.id, "dismissed")}
+                className="h-8 px-3 rounded-full bg-white/10 text-white/70 border border-white/20 font-bold text-xs"
+              >Dismiss</button>
+            )}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

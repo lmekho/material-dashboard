@@ -38,7 +38,7 @@ export default function GiftDrawer({ open, onClose, modelId, inCall = false, cal
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
-            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm"
+            className="fixed inset-0 z-[99] bg-black/60 backdrop-blur-sm"
           />
           <motion.div
             data-testid="gift-drawer"
@@ -46,7 +46,8 @@ export default function GiftDrawer({ open, onClose, modelId, inCall = false, cal
             animate={{ y: 0 }}
             exit={{ y: "100%" }}
             transition={{ type: "spring", damping: 30, stiffness: 300 }}
-            className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[480px] z-50 glass rounded-t-3xl p-5 max-h-[70vh] overflow-y-auto"
+            className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[480px] z-[100] glass rounded-t-3xl p-5 max-h-[85vh] overflow-y-auto shadow-2xl"
+            style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}
           >
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-display text-xl font-bold text-white">Send a Gift</h3>

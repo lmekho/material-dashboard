@@ -26,7 +26,7 @@ CALL_RATE_PER_MIN = 120
 SIGNUP_BONUS = 150
 MODEL_SHARE = 0.5  # 50/50 split
 COINS_PER_USD = 200  # 200 coins = $1 for payouts
-MIN_PAYOUT_COINS = 2000  # $10 minimum
+MIN_PAYOUT_COINS = 10000  # $50 minimum
 APP_NAME = "gomeet"
 
 client = AsyncIOMotorClient(MONGO_URL)
@@ -166,6 +166,19 @@ def now_iso() -> str:
 async def _is_blocked(model_id: str, user_id: str) -> bool:
     b = await db.blocks.find_one({"model_id": model_id, "user_id": user_id})
     return bool(b)
+
+async def _set_model_busy(model_id: str, busy: bool):
+    """Mark a model as in-a-call (or free again). Broadcast so cards refresh."""
+    await db.models.update_one({"id": model_id}, {"$set": {"is_busy": busy}})
+    await manager.send_to_model(model_id, {"type": "busy_state", "is_busy": busy})
+
+async def _ensure_user_active(user: dict):
+    if user.get("is_disabled"):
+        raise HTTPException(403, user.get("disabled_reason") or "Account disabled. Contact support.")
+
+async def _ensure_model_active(m: dict):
+    if m.get("is_disabled"):
+        raise HTTPException(403, m.get("disabled_reason") or "Account disabled. Contact support.")
 
 # ---------- IP Geolocation ----------
 def geolocate_ip(ip: str) -> dict:
@@ -350,6 +363,20 @@ class PayoutMethodIn(BaseModel):
 class PayoutRequestIn(BaseModel):
     coins: int
 
+class ReportIn(BaseModel):
+    target_kind: Literal["model", "user"]
+    target_id: str
+    reason: str
+    details: Optional[str] = ""
+
+class AdminMessageIn(BaseModel):
+    text: str
+    warning: bool = False  # If True, sent as a "warning" system notice
+
+class AdminUserActionIn(BaseModel):
+    action: Literal["disable", "enable", "warn", "delete"]
+    message: Optional[str] = None
+
 # ---------- Static data ----------
 GIFTS = [
     {"id": "rose", "name": "Rose", "cost": 10, "emoji": "🌹"},
@@ -503,6 +530,8 @@ async def login(body: LoginIn, request: Request):
         raise HTTPException(401, "Invalid credentials")
     if user.get("role") == "admin":
         raise HTTPException(403, "Use admin login")
+    if user.get("is_disabled"):
+        raise HTTPException(403, user.get("disabled_reason") or "Your account has been disabled. Please contact support.")
     geo = geolocate_ip(client_ip(request))
     updates = {"last_ip": geo["ip"], "last_seen_at": now_iso()}
     if geo["country_code"] and not user.get("country_code"):
@@ -686,6 +715,8 @@ async def model_login(body: ModelLoginIn, request: Request):
     m = await db.models.find_one({"login_email": body.email})
     if not m or not verify_pw(body.password, m.get("password_hash", "")):
         raise HTTPException(401, "Invalid model credentials")
+    if m.get("is_disabled"):
+        raise HTTPException(403, m.get("disabled_reason") or "Your account has been disabled. Please contact support.")
     geo = geolocate_ip(client_ip(request))
     updates = {"last_ip": geo["ip"], "last_seen_at": now_iso()}
     if geo["country_code"]:
@@ -871,6 +902,7 @@ async def model_start_free_call(body: dict, m=Depends(current_model)):
         "channel": f"free-{uuid.uuid4().hex[:12]}",
     }
     await db.calls.insert_one(call); call.pop("_id", None)
+    await _set_model_busy(m["id"], True)
     uid = int(str(uuid.uuid4().int)[:9])
     call["agora"] = {
         "app_id": os.environ.get("AGORA_APP_ID", ""),
@@ -1032,11 +1064,14 @@ async def send_gift(model_id: str, body: GiftIn, user=Depends(current_user)):
 # ---------- Calls ----------
 @api.post("/calls/start")
 async def start_call(body: CallStartIn, user=Depends(current_user)):
+    await _ensure_user_active(user)
     model = await db.models.find_one({"id": body.model_id})
     if not model:
         raise HTTPException(404, "Model not found")
     if not model.get("is_online"):
         raise HTTPException(400, "Model is offline")
+    if model.get("is_busy"):
+        raise HTTPException(409, f"{model.get('name', 'Model')} is currently in another call. Please try again shortly.")
     if await _is_blocked(body.model_id, user["id"]):
         raise HTTPException(403, "This model is not accepting calls from you")
     rate = model.get("private_price_per_min", 240) if body.kind == "private" else CALL_RATE_PER_MIN
@@ -1059,6 +1094,7 @@ async def start_call(body: CallStartIn, user=Depends(current_user)):
     await db.models.update_one({"id": body.model_id}, {"$inc": {"total_earnings_coins": int(rate * MODEL_SHARE)}})
     await db.calls.insert_one(call)
     call.pop("_id", None)
+    await _set_model_busy(body.model_id, True)
     # Agora credentials for the caller (user)
     uid = int(str(uuid.uuid4().int)[:9])
     call["agora"] = {
@@ -1118,6 +1154,7 @@ async def end_call(call_id: str, user=Depends(current_user)):
     if call["user_id"] != user["id"]:
         raise HTTPException(403, "Not your call")
     await db.calls.update_one({"id": call_id}, {"$set": {"status": "ended", "ended_at": now_iso(), "ended_reason": "user"}})
+    await _set_model_busy(call["model_id"], False)
     # Sync both sides in real time
     await manager.send_to_model(call["model_id"], {"type": "call_ended", "call_id": call_id, "by": "user"})
     await manager.send_to_user(call["user_id"], {"type": "call_ended", "call_id": call_id, "by": "user"})
@@ -1129,6 +1166,7 @@ async def model_end_call(call_id: str, m=Depends(current_model)):
     if not call or call["model_id"] != m["id"]:
         raise HTTPException(404, "Call not found")
     await db.calls.update_one({"id": call_id}, {"$set": {"status": "ended", "ended_at": now_iso(), "ended_reason": "model"}})
+    await _set_model_busy(call["model_id"], False)
     await manager.send_to_user(call["user_id"], {"type": "call_ended", "call_id": call_id, "by": "model"})
     await manager.send_to_model(call["model_id"], {"type": "call_ended", "call_id": call_id, "by": "model"})
     return {"ended": True}
@@ -1144,6 +1182,7 @@ async def model_decline_call(call_id: str, m=Depends(current_model)):
         await db.users.update_one({"id": call["user_id"]}, {"$inc": {"coins": refund}})
         await db.models.update_one({"id": call["model_id"]}, {"$inc": {"total_earnings_coins": -int(refund * MODEL_SHARE)}})
     await db.calls.update_one({"id": call_id}, {"$set": {"status": "declined", "ended_at": now_iso(), "ended_reason": "model_declined"}})
+    await _set_model_busy(call["model_id"], False)
     await manager.send_to_user(call["user_id"], {"type": "call_declined", "call_id": call_id, "refund": refund})
     return {"declined": True, "refunded": refund}
 
@@ -1255,9 +1294,12 @@ async def live_sessions():
 
 @api.post("/live/{model_id}/private_request")
 async def private_request(model_id: str, user=Depends(current_user)):
+    await _ensure_user_active(user)
     model = await db.models.find_one({"id": model_id})
     if not model:
         raise HTTPException(404, "Model not found")
+    if model.get("is_busy"):
+        raise HTTPException(409, f"{model.get('name', 'Model')} is currently in another call")
     price = model.get("private_price_per_min", 240)
     if user.get("coins", 0) < price:
         raise HTTPException(402, f"Need at least {price} coins for private show")
@@ -1276,6 +1318,7 @@ async def private_request(model_id: str, user=Depends(current_user)):
     await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -price}})
     await db.models.update_one({"id": model_id}, {"$inc": {"total_earnings_coins": int(price * MODEL_SHARE)}})
     await db.calls.insert_one(call); call.pop("_id", None)
+    await _set_model_busy(model_id, True)
     uid = int(str(uuid.uuid4().int)[:9])
     call["agora"] = {
         "app_id": os.environ.get("AGORA_APP_ID", ""),
@@ -1304,6 +1347,34 @@ async def match_decide(body: LikeIn, user=Depends(current_user)):
         "liked": body.liked,
         "created_at": now_iso(),
     })
+    # Auto-inject a "hey we matched" message when the user likes so the model sees it in their inbox
+    if body.liked:
+        model = await db.models.find_one({"id": body.target_model_id})
+        if model:
+            display_name = user.get("display_name") or user.get("email", "someone").split("@")[0]
+            greeting = f"Hey {model.get('name', 'there')} 👋 we matched on First Impressions! Say hi 💫"
+            msg = {
+                "id": str(uuid.uuid4()),
+                "user_id": user["id"],
+                "model_id": body.target_model_id,
+                "sender": "user",
+                "text": greeting,
+                "is_match_intro": True,
+                "created_at": now_iso(),
+            }
+            await db.messages.insert_one(msg); msg.pop("_id", None)
+            await manager.send_to_model(body.target_model_id, {
+                "type": "new_message",
+                "from_user_id": user["id"],
+                "from_user_name": display_name,
+                "text": greeting,
+                "is_match_intro": True,
+            })
+            await send_push_to_user(body.target_model_id,
+                title=f"✨ You matched with {display_name}!",
+                body=greeting,
+                data={"type": "match", "from_user_id": user["id"]},
+            )
     # Mutual match: always true if user liked (mocked)
     return {"match": body.liked}
 
@@ -1571,6 +1642,151 @@ async def admin_delete_user(user_id: str, _=Depends(require_admin)):
     await db.friends.delete_many({"user_id": user_id})
     await db.messages.delete_many({"user_id": user_id})
     return {"deleted": True}
+
+# ---------- Reports (Trust & Safety) ----------
+@api.post("/reports")
+async def create_report(body: ReportIn, authorization: Optional[str] = Header(None)):
+    """Both users and models can submit reports. Reporter role auto-detected from token."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(401, "Missing token")
+    data = decode_token(authorization.split(" ", 1)[1])
+    reporter_role = data.get("role", "user")
+    reporter_id = data["sub"]
+    # Validate target exists
+    if body.target_kind == "model":
+        target = await db.models.find_one({"id": body.target_id}, {"_id": 0, "password_hash": 0})
+    else:
+        target = await db.users.find_one({"id": body.target_id}, {"_id": 0, "password_hash": 0})
+    if not target:
+        raise HTTPException(404, "Target not found")
+    report = {
+        "id": str(uuid.uuid4()),
+        "reporter_id": reporter_id,
+        "reporter_role": reporter_role,
+        "target_kind": body.target_kind,
+        "target_id": body.target_id,
+        "target_name": target.get("name") or target.get("display_name") or target.get("email"),
+        "reason": body.reason,
+        "details": body.details or "",
+        "status": "open",  # open | reviewed | dismissed | actioned
+        "created_at": now_iso(),
+    }
+    await db.reports.insert_one(report); report.pop("_id", None)
+    return report
+
+@api.get("/admin/reports")
+async def admin_list_reports(status: Optional[str] = None, _=Depends(require_admin)):
+    q = {"status": status} if status else {}
+    docs = await db.reports.find(q, {"_id": 0}).sort("created_at", -1).to_list(500)
+    # Enrich with reporter identity
+    out = []
+    for r in docs:
+        if r["reporter_role"] == "model":
+            rep = await db.models.find_one({"id": r["reporter_id"]}, {"_id": 0, "password_hash": 0})
+            r["reporter_name"] = rep.get("name") if rep else "Unknown"
+            r["reporter_email"] = rep.get("login_email") if rep else None
+        else:
+            rep = await db.users.find_one({"id": r["reporter_id"]}, {"_id": 0, "password_hash": 0})
+            r["reporter_name"] = rep.get("display_name") if rep else "Unknown"
+            r["reporter_email"] = rep.get("email") if rep else None
+        # Fresh target snapshot with disabled flag
+        if r["target_kind"] == "model":
+            t = await db.models.find_one({"id": r["target_id"]}, {"_id": 0, "password_hash": 0})
+        else:
+            t = await db.users.find_one({"id": r["target_id"]}, {"_id": 0, "password_hash": 0})
+        r["target"] = t
+        out.append(r)
+    return out
+
+@api.patch("/admin/reports/{report_id}")
+async def admin_update_report(report_id: str, body: dict, _=Depends(require_admin)):
+    status = body.get("status")
+    if status not in ("open", "reviewed", "dismissed", "actioned"):
+        raise HTTPException(400, "Bad status")
+    await db.reports.update_one({"id": report_id}, {"$set": {"status": status, "updated_at": now_iso()}})
+    return {"updated": True}
+
+# ---------- Admin: user account actions ----------
+@api.post("/admin/users/{user_id}/action")
+async def admin_user_action(user_id: str, body: AdminUserActionIn, _=Depends(require_admin)):
+    u = await db.users.find_one({"id": user_id})
+    if not u:
+        raise HTTPException(404, "User not found")
+    if u.get("role") == "admin":
+        raise HTTPException(400, "Cannot act on admin")
+    if body.action == "disable":
+        await db.users.update_one({"id": user_id}, {"$set": {"is_disabled": True, "disabled_reason": body.message or "Account disabled by admin", "disabled_at": now_iso()}})
+    elif body.action == "enable":
+        await db.users.update_one({"id": user_id}, {"$set": {"is_disabled": False, "disabled_reason": None}})
+    elif body.action == "delete":
+        await db.users.delete_one({"id": user_id})
+        await db.friends.delete_many({"user_id": user_id})
+        await db.messages.delete_many({"user_id": user_id})
+        return {"deleted": True}
+    elif body.action == "warn":
+        # store warning + push notify
+        warn = {"id": str(uuid.uuid4()), "user_id": user_id, "text": body.message or "Please respect community guidelines.", "created_at": now_iso()}
+        await db.warnings.insert_one(warn)
+        await manager.send_to_user(user_id, {"type": "admin_warning", "text": warn["text"]})
+    return {"ok": True, "action": body.action}
+
+@api.post("/admin/models/{model_id}/action")
+async def admin_model_action(model_id: str, body: AdminUserActionIn, _=Depends(require_admin)):
+    m = await db.models.find_one({"id": model_id})
+    if not m:
+        raise HTTPException(404, "Model not found")
+    if body.action == "disable":
+        await db.models.update_one({"id": model_id}, {"$set": {"is_disabled": True, "is_online": False, "is_live": False, "disabled_reason": body.message or "Account disabled by admin", "disabled_at": now_iso()}})
+    elif body.action == "enable":
+        await db.models.update_one({"id": model_id}, {"$set": {"is_disabled": False, "disabled_reason": None}})
+    elif body.action == "delete":
+        await db.models.delete_one({"id": model_id})
+        return {"deleted": True}
+    elif body.action == "warn":
+        warn = {"id": str(uuid.uuid4()), "model_id": model_id, "text": body.message or "Please respect community guidelines.", "created_at": now_iso()}
+        await db.warnings.insert_one(warn)
+        await manager.send_to_model(model_id, {"type": "admin_warning", "text": warn["text"]})
+    return {"ok": True, "action": body.action}
+
+# ---------- Admin → Model messaging ----------
+@api.post("/admin/models/{model_id}/message")
+async def admin_message_model(model_id: str, body: AdminMessageIn, _=Depends(require_admin)):
+    m = await db.models.find_one({"id": model_id})
+    if not m:
+        raise HTTPException(404, "Model not found")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "model_id": model_id,
+        "text": body.text,
+        "warning": body.warning,
+        "sender": "admin",
+        "read": False,
+        "created_at": now_iso(),
+    }
+    await db.admin_messages.insert_one(doc); doc.pop("_id", None)
+    # Real-time push so the model sees the notice tab badge / toast
+    await manager.send_to_model(model_id, {
+        "type": "admin_notice",
+        "text": body.text,
+        "warning": body.warning,
+        "id": doc["id"],
+    })
+    await send_push_to_user(model_id,
+        title="📣 Admin notice" if not body.warning else "⚠️ Warning from Admin",
+        body=body.text[:120],
+        data={"type": "admin_notice"},
+    )
+    return doc
+
+@api.get("/model/admin_messages")
+async def model_admin_messages(m=Depends(current_model)):
+    docs = await db.admin_messages.find({"model_id": m["id"]}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return docs
+
+@api.post("/model/admin_messages/{msg_id}/read")
+async def model_admin_message_read(msg_id: str, m=Depends(current_model)):
+    await db.admin_messages.update_one({"id": msg_id, "model_id": m["id"]}, {"$set": {"read": True}})
+    return {"ok": True}
 
 # ---------- Support Tickets ----------
 @api.post("/tickets")

@@ -3,21 +3,24 @@ import { motion } from "framer-motion";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import {
-  PaperPlaneRight, VideoCamera, ArrowLeft, ChatCircleDots, Prohibit,
+  PaperPlaneRight, VideoCamera, ArrowLeft, ChatCircleDots, Prohibit, Flag, Warning,
 } from "@phosphor-icons/react";
 import { useNavigate } from "react-router-dom";
+import ReportDialog from "@/components/ReportDialog";
 
 /**
  * Model's conversations view: list of users + active thread + free video-call button.
  * Consumed inside ModelDashboard when the "messages" tab is selected.
  */
-export default function ModelMessagesTab({ wsEvent }) {
+export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
   const nav = useNavigate();
   const [conversations, setConversations] = useState([]);
   const [active, setActive] = useState(null);
   const [thread, setThread] = useState({ user: null, messages: [] });
   const [text, setText] = useState("");
+  const [reportOpen, setReportOpen] = useState(false);
   const scrollRef = useRef(null);
+  const unreadAdmin = adminMessages.filter((m) => !m.read).length;
 
   const loadConversations = async () => {
     const { data } = await api.get("/model/messages");
@@ -118,6 +121,14 @@ export default function ModelMessagesTab({ wsEvent }) {
             <VideoCamera size={14} weight="fill" /> FREE
           </button>
           <button
+            data-testid="model-report-user"
+            onClick={() => setReportOpen(true)}
+            className="w-10 h-10 grid place-items-center rounded-full bg-[#F59E0B]/20 border border-[#F59E0B]/30 text-[#F59E0B]"
+            title="Report user"
+          >
+            <Flag size={16} weight="bold" />
+          </button>
+          <button
             data-testid="model-block-user"
             onClick={blockUser}
             className="w-10 h-10 grid place-items-center rounded-full bg-red-600/20 border border-red-500/30 text-red-400"
@@ -159,6 +170,13 @@ export default function ModelMessagesTab({ wsEvent }) {
             <PaperPlaneRight size={18} weight="fill" className="text-white" />
           </button>
         </div>
+        <ReportDialog
+          open={reportOpen}
+          onClose={() => setReportOpen(false)}
+          targetKind="user"
+          targetId={active.user_id}
+          targetName={thread.user?.display_name || thread.user?.email || "this user"}
+        />
       </div>
     );
   }
@@ -166,6 +184,14 @@ export default function ModelMessagesTab({ wsEvent }) {
   // List view
   return (
     <div className="mt-4 rounded-2xl bg-[#121217] border border-white/[0.06] overflow-hidden">
+      {unreadAdmin > 0 && (
+        <div className="px-5 py-3 bg-[#F59E0B]/10 border-b border-[#F59E0B]/30 flex items-center gap-2">
+          <Warning size={16} weight="fill" className="text-[#F59E0B]" />
+          <span className="text-[#F59E0B] text-sm font-semibold">
+            {unreadAdmin} new admin notice{unreadAdmin > 1 ? "s" : ""} — check the Notices tab
+          </span>
+        </div>
+      )}
       <div className="p-5 border-b border-white/10">
         <h3 className="font-display font-bold text-lg text-white flex items-center gap-2">
           <ChatCircleDots size={20} weight="duotone" className="text-[#FF2A9D]" />
