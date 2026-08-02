@@ -45,6 +45,7 @@ export default function CallRoom() {
   const filterCanvasRef = useRef(null);
   const filterRafRef = useRef(null);
   const rawVideoElRef = useRef(null);
+  const callIdRef = useRef(null);
 
   // Boot: create/get the call, then join Agora channel
   useEffect(() => {
@@ -62,11 +63,12 @@ export default function CallRoom() {
           const { data: m } = await api.get(`/models/${c.model_id}`);
           c.model = m;
         }
+        callIdRef.current = c?.id || null;
         setCall(c);
         await refreshWallet();
       } catch (e) {
         toast.error(e.response?.data?.detail || "Could not start call");
-        nav(-1);
+        setTimeout(() => nav("/app/discover", { replace: true }), 1400);
         return;
       }
 
@@ -109,6 +111,11 @@ export default function CallRoom() {
       clearInterval(timerRef.current);
       clearInterval(tickRef.current);
       agoraRef.current?.cleanup?.();
+      // Safety: if a call was created but never explicitly ended, tell the server
+      // so the model doesn't stay marked "busy" forever.
+      if (callIdRef.current && !endedRef.current) {
+        api.post(`/calls/${callIdRef.current}/end`).catch(() => {});
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -136,9 +143,10 @@ export default function CallRoom() {
     if (endedRef.current) return;
     endedRef.current = true;
     clearInterval(timerRef.current); clearInterval(tickRef.current);
-    // Fire-and-forget so nav is never blocked
-    if (call && !auto) {
-      api.post(`/calls/${call.id}/end`).catch(() => {});
+    // Always fire /end when we have a call id so busy state is cleared server-side
+    const cid = callIdRef.current || call?.id;
+    if (cid && !auto) {
+      api.post(`/calls/${cid}/end`).catch(() => {});
     }
     try { Promise.resolve(agoraRef.current?.cleanup?.()).catch(() => {}); } catch {}
     refreshWallet().catch(() => {});

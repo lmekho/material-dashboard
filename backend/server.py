@@ -1429,6 +1429,8 @@ async def tick_call(call_id: str, user=Depends(current_user)):
     u = await db.users.find_one({"id": user["id"]})
     if u.get("coins", 0) < rate:
         await db.calls.update_one({"id": call_id}, {"$set": {"status": "ended", "ended_reason": "insufficient_coins", "ended_at": now_iso()}})
+        await _set_model_busy(call["model_id"], False)
+        await manager.send_to_model(call["model_id"], {"type": "call_ended", "call_id": call_id, "by": "system"})
         return {"ended": True, "reason": "insufficient_coins"}
     await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -rate}})
     await db.models.update_one({"id": call["model_id"]}, {"$inc": {"total_earnings_coins": int(rate * MODEL_SHARE)}})
@@ -2331,3 +2333,36 @@ app.add_middleware(
 @app.on_event("shutdown")
 async def shutdown():
     client.close()
+
+
+# ---------- Safety sweeper: auto-clear stuck busy models ----------
+async def busy_sweeper():
+    """
+    Every 30s, find calls that are still 'live' but haven't been billed/ticked in >120s
+    (i.e. the client crashed / lost network / never ended). Mark them ended and clear
+    the model's is_busy flag so users can reach her again.
+    """
+    while True:
+        try:
+            cutoff = int(time.time()) - 120  # 2 minutes without activity
+            stale = await db.calls.find({
+                "status": {"$in": ["live", "ringing"]},
+                "last_billed_at": {"$lt": cutoff},
+            }).to_list(200)
+            for c in stale:
+                await db.calls.update_one({"id": c["id"]}, {"$set": {
+                    "status": "ended",
+                    "ended_reason": "stale",
+                    "ended_at": now_iso(),
+                }})
+                await _set_model_busy(c["model_id"], False)
+                await manager.send_to_model(c["model_id"], {"type": "call_ended", "call_id": c["id"], "by": "system"})
+                await manager.send_to_user(c["user_id"], {"type": "call_ended", "call_id": c["id"], "by": "system"})
+        except Exception as e:
+            logger.warning(f"busy_sweeper tick failed: {e}")
+        await asyncio.sleep(30)
+
+
+@app.on_event("startup")
+async def _start_sweeper():
+    asyncio.create_task(busy_sweeper())
