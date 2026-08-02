@@ -7,6 +7,7 @@ import {
 } from "@phosphor-icons/react";
 import { useNavigate } from "react-router-dom";
 import ReportDialog from "@/components/ReportDialog";
+import MessageBubble from "@/components/MessageBubble";
 
 /**
  * Model's conversations view: list of users + active thread + free video-call button.
@@ -101,7 +102,18 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
                 alt="" className="w-10 h-10 rounded-full object-cover"
               />
               <div className="flex-1 min-w-0">
-                <p className="font-display font-bold text-white truncate">{thread.user.display_name || thread.user.email}</p>
+                <p className="font-display font-bold text-white truncate flex items-center gap-2">
+                  {thread.user.display_name || thread.user.email}
+                  {thread.user.is_online ? (
+                    <span data-testid="user-status-online" className="inline-flex items-center gap-1 text-[9px] text-[#00E676] font-bold uppercase">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#00E676] animate-pulse" /> Online
+                    </span>
+                  ) : (
+                    <span data-testid="user-status-offline" className="inline-flex items-center gap-1 text-[9px] text-white/40 font-bold uppercase">
+                      <span className="w-1.5 h-1.5 rounded-full bg-white/30" /> Offline
+                    </span>
+                  )}
+                </p>
                 <p className="text-[10px] text-white/60 flex items-center gap-1">
                   {thread.user.country_code && (
                     <img src={`https://flagcdn.com/w20/${thread.user.country_code}.png`} alt="" className="w-3 h-2" />
@@ -145,14 +157,18 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
               initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}
               className={`flex ${m.sender === "model" ? "justify-end" : "justify-start"}`}
             >
-              <div className={`max-w-[75%] px-4 py-2.5 rounded-2xl ${
-                m.sender === "model"
-                  ? "bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] text-white rounded-tr-sm"
-                  : "bg-black/40 border border-white/10 text-white rounded-tl-sm"
-              }`}>
-                {m.gift_emoji && <span className="text-xl mr-1">{m.gift_emoji}</span>}
-                <span className="text-sm">{m.text || m.gift_name}</span>
-              </div>
+              {m.gift_emoji ? (
+                <div className={`max-w-[75%] px-4 py-2.5 rounded-2xl ${
+                  m.sender === "model"
+                    ? "bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] text-white rounded-tr-sm"
+                    : "bg-black/40 border border-white/10 text-white rounded-tl-sm"
+                }`}>
+                  <span className="text-xl mr-1">{m.gift_emoji}</span>
+                  <span className="text-sm">{m.gift_name}</span>
+                </div>
+              ) : (
+                <MessageBubble m={m} isMine={m.sender === "model"} perspective="model" />
+              )}
             </motion.div>
           ))}
           {thread.messages.length === 0 && <p className="text-center text-white/40 py-8">Say hi 💬</p>}

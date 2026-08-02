@@ -55,15 +55,15 @@ export default function Live() {
               <div className="mt-2 flex gap-2">
                 <button
                   data-testid={`live-join-${m.id}`}
-                  onClick={() => nav(`/app/model/${m.id}`)}
-                  className="flex-1 h-9 rounded-full bg-white/10 border border-white/20 text-white text-xs font-bold flex items-center justify-center gap-1"
+                  onClick={() => nav(`/app/live/${m.id}`)}
+                  className="flex-1 h-9 rounded-full brand-gradient text-white text-xs font-bold flex items-center justify-center gap-1 shadow-lg"
                 >
-                  <VideoCamera size={14} /> Join
+                  <VideoCamera size={14} weight="fill" /> {m.live_entry_price || 100} 🪙 Enter
                 </button>
                 <button
                   data-testid={`live-private-${m.id}`}
                   onClick={() => requestPrivate(m.id)}
-                  className="h-9 px-3 rounded-full brand-gradient text-white text-xs font-bold flex items-center gap-1"
+                  className="h-9 px-3 rounded-full bg-white/10 border border-white/20 text-white text-xs font-bold flex items-center gap-1"
                 >
                   <Lock size={14} weight="fill" /> {m.private_price_per_min}/min
                 </button>

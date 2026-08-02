@@ -5,6 +5,7 @@ import { ArrowLeft, PaperPlaneRight, Gift, VideoCamera, UserPlus, UserMinus, Fla
 import { motion } from "framer-motion";
 import GiftDrawer from "@/components/GiftDrawer";
 import ReportDialog from "@/components/ReportDialog";
+import MessageBubble from "@/components/MessageBubble";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
@@ -74,10 +75,22 @@ export default function Chat() {
         <button data-testid="chat-back" onClick={() => nav(-1)} className="w-9 h-9 grid place-items-center rounded-full hover:bg-white/10">
           <ArrowLeft size={20} className="text-white" />
         </button>
-        <img src={thread.model.photo_url} alt={thread.model.name} className="w-10 h-10 rounded-full object-cover ring-2 ring-[#00E676]/60" />
+        <img src={thread.model.photo_url} alt={thread.model.name} className={`w-10 h-10 rounded-full object-cover ring-2 ${thread.model.is_online ? "ring-[#00E676]/70" : "ring-white/20"}`} />
         <div className="flex-1 min-w-0">
           <p className="font-display font-bold text-white truncate">{thread.model.name}</p>
-          <p className="text-[10px] text-[#00E676] font-semibold">Online</p>
+          {thread.model.is_live ? (
+            <p data-testid="chat-status-live" className="text-[10px] text-[#FF2A9D] font-semibold flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#FF2A9D] animate-pulse" /> LIVE
+            </p>
+          ) : thread.model.is_online ? (
+            <p data-testid="chat-status-online" className="text-[10px] text-[#00E676] font-semibold flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#00E676]" /> Online
+            </p>
+          ) : (
+            <p data-testid="chat-status-offline" className="text-[10px] text-white/40 font-semibold flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-white/30" /> Offline
+            </p>
+          )}
         </div>
         <button
           data-testid="chat-add-friend"
@@ -135,15 +148,7 @@ export default function Chat() {
                   </div>
                 </div>
               ) : (
-                <div
-                  className={`max-w-[75%] px-4 py-2.5 rounded-2xl ${
-                    m.sender === "user"
-                      ? "bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] text-white rounded-tr-sm"
-                      : "bg-[#1a1a22] border border-white/[0.06] text-white rounded-tl-sm"
-                  }`}
-                >
-                  <span>{m.text}</span>
-                </div>
+                <MessageBubble m={m} isMine={m.sender === "user"} />
               )}
             </motion.div>
           );

@@ -147,7 +147,21 @@ export default function ModelDashboard() {
     try {
       const { data } = await api.post("/model/live/toggle");
       setMe((m) => ({ ...m, is_live: data.is_live, is_online: data.is_online ?? m.is_online }));
-      toast.success(data.is_live ? "You are LIVE 🎥" : "Went offline");
+      if (data.is_live) {
+        toast.success("You are LIVE 🎥 — opening broadcast room");
+        // Route into full-screen broadcast page with the agora session state
+        nav("/model/broadcast", {
+          state: {
+            model_id: me?.id,
+            session_id: data.session_id,
+            channel: data.channel,
+            entry_price: data.entry_price,
+            agora: data.agora,
+          },
+        });
+      } else {
+        toast.success("Went offline");
+      }
     } catch (e) {
       toast.error(e.response?.data?.detail || "Failed");
     }
@@ -346,6 +360,29 @@ export default function ModelDashboard() {
               />
               <p className="text-white/40 text-[11px] mt-1">
                 You earn 50% of every coin billed. Standard rate: 120 coins/min. <span className="text-[#F59E0B]">Max private price: 240 coins/min.</span>
+              </p>
+            </div>
+            <div>
+              <label className="text-white/50 text-xs uppercase tracking-widest font-bold">
+                Live room entry fee (coins)
+              </label>
+              <Input
+                data-testid="profile-live-entry-price" type="number" min="10" step="10"
+                value={me.live_entry_price ?? 100}
+                onChange={async (e) => {
+                  const v = parseInt(e.target.value) || 100;
+                  setMe((m) => ({ ...m, live_entry_price: v }));
+                }}
+                onBlur={async (e) => {
+                  const v = Math.max(parseInt(e.target.value) || 100, 10);
+                  const { data } = await api.patch("/model/me", { live_entry_price: v });
+                  setMe(data);
+                  toast.success(`Live entry set to ${v} coins`);
+                }}
+                className="mt-2 bg-black/40 border-white/10 text-white h-11"
+              />
+              <p className="text-white/40 text-[11px] mt-1">
+                One-time fee for viewers to enter your live broadcast. You earn 50%.
               </p>
             </div>
             <div className="flex items-center justify-between p-3 bg-black/40 rounded-xl">

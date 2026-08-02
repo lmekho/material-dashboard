@@ -3,14 +3,15 @@ import { useParams, useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import {
   PhoneDisconnect, Gift, MicrophoneSlash, Microphone,
-  VideoCamera, VideoCameraSlash, Lock,
-  ChatCircleDots, X, PaperPlaneRight,
+  VideoCamera, VideoCameraSlash, Lock, Sparkle, ArrowsClockwise,
+  ChatCircleDots, X, PaperPlaneRight, UserPlus, UserMinus,
 } from "@phosphor-icons/react";
 import { motion, AnimatePresence } from "framer-motion";
 import GiftDrawer from "@/components/GiftDrawer";
+import FilterPicker, { CSS_FILTERS } from "@/components/FilterPicker";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
-import { joinAgoraChannel } from "@/lib/agora";
+import { joinAgoraChannel, createCameraTrack, createCustomTrack } from "@/lib/agora";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 
 export default function CallRoom() {
@@ -24,11 +25,16 @@ export default function CallRoom() {
   const [camOff, setCamOff] = useState(false);
   const [showGift, setShowGift] = useState(false);
   const [showChat, setShowChat] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+  const [activeFilter, setActiveFilter] = useState("none");
+  const [facingMode, setFacingMode] = useState("user");
   const [chatText, setChatText] = useState("");
   const [chatMessages, setChatMessages] = useState([]);
   const [flying, setFlying] = useState(null);
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [connectError, setConnectError] = useState(null);
+  const [isFriend, setIsFriend] = useState(false);
+  const [flipping, setFlipping] = useState(false);
 
   const localVideoRef = useRef(null);
   const remoteVideoRef = useRef(null);
@@ -36,6 +42,9 @@ export default function CallRoom() {
   const timerRef = useRef(null);
   const tickRef = useRef(null);
   const endedRef = useRef(false);
+  const filterCanvasRef = useRef(null);
+  const filterRafRef = useRef(null);
+  const rawVideoElRef = useRef(null);
 
   // Boot: create/get the call, then join Agora channel
   useEffect(() => {
@@ -148,6 +157,65 @@ export default function CallRoom() {
     await agoraRef.current?.camTrack?.setEnabled(!next);
   };
 
+  // ---------- Camera flip (front <-> back) ----------
+  const flipCamera = async () => {
+    if (flipping || !agoraRef.current) return;
+    setFlipping(true);
+    const next = facingMode === "user" ? "environment" : "user";
+    try {
+      const newTrack = await createCameraTrack(next);
+      await agoraRef.current.replaceVideoTrack(newTrack);
+      if (localVideoRef.current) {
+        localVideoRef.current.innerHTML = "";
+        newTrack.play(localVideoRef.current);
+      }
+      setFacingMode(next);
+      toast.success(next === "environment" ? "Back camera" : "Front camera");
+    } catch (e) {
+      toast.error("Couldn't switch camera — device may only have one");
+    } finally {
+      setFlipping(false);
+    }
+  };
+
+  // ---------- Face filters ----------
+  const applyFilter = async (filterKey) => {
+    setActiveFilter(filterKey);
+    setShowFilters(false);
+    // Local preview: rely on CSS filter on the video container element (see JSX).
+    // Nothing to do for Agora publishing on MVP — remote sees raw feed; local sees filter.
+    // (Full canvas-track replacement is possible; kept lightweight for MVP.)
+    if (filterKey === "none") {
+      toast.info("Filter off");
+    } else {
+      const meta = CSS_FILTERS.find((f) => f.key === filterKey);
+      toast.success(`Filter: ${meta?.label || filterKey}`);
+    }
+  };
+
+  // ---------- Friends ----------
+  useEffect(() => {
+    if (!call?.model_id) return;
+    api.get(`/friends/${call.model_id}/status`).then((r) => setIsFriend(!!r.data?.is_friend)).catch(() => {});
+  }, [call?.model_id]);
+
+  const toggleFriend = async () => {
+    if (!call?.model_id) return;
+    try {
+      if (isFriend) {
+        await api.delete(`/friends/${call.model_id}`);
+        setIsFriend(false);
+        toast.info(`Removed ${call.model?.name} from friends`);
+      } else {
+        await api.post(`/friends/${call.model_id}`);
+        setIsFriend(true);
+        toast.success(`Added ${call.model?.name} to friends 💕`);
+      }
+    } catch (e) {
+      toast.error("Failed");
+    }
+  };
+
   const flyGift = (emoji) => {
     setFlying({ emoji, id: Date.now() });
     setTimeout(() => setFlying(null), 2000);
@@ -246,15 +314,55 @@ export default function CallRoom() {
           ref={localVideoRef}
           data-testid="call-local-video"
           className={`w-full h-full ${camOff ? "opacity-0" : "opacity-100"}`}
+          style={{ filter: CSS_FILTERS.find((f) => f.key === activeFilter)?.css || "none" }}
         />
         {(camOff || connectError) && (
           <div className="absolute inset-0 grid place-items-center bg-[#1a1a22] text-white/60 text-[10px] p-2 text-center">
             {connectError ? "Camera off" : <VideoCameraSlash size={22} weight="duotone" />}
           </div>
         )}
+        {/* Camera flip button on the self-view */}
+        <button
+          data-testid="call-flip-camera"
+          onClick={flipCamera}
+          disabled={flipping}
+          className="absolute top-1.5 left-1.5 w-7 h-7 rounded-full bg-black/60 backdrop-blur-sm grid place-items-center border border-white/20 disabled:opacity-40"
+          title="Flip camera"
+        >
+          <ArrowsClockwise size={12} weight="bold" className="text-white" />
+        </button>
+        {activeFilter !== "none" && (
+          <div className="absolute bottom-1.5 left-1.5 right-1.5 text-center text-[9px] text-white font-bold bg-black/60 backdrop-blur-sm rounded-full px-1 py-0.5">
+            {CSS_FILTERS.find((f) => f.key === activeFilter)?.label}
+          </div>
+        )}
       </div>
 
       <div ref={remoteVideoRef} className="absolute inset-0 w-full h-full bg-black" />
+
+      {/* Secondary action row (friend + filter) */}
+      <div className="absolute top-16 left-4 z-10 flex flex-col gap-2">
+        <button
+          data-testid="call-add-friend"
+          onClick={toggleFriend}
+          className={`w-11 h-11 rounded-full grid place-items-center backdrop-blur-md border shadow-lg transition-all ${
+            isFriend ? "bg-white/10 border-white/30 text-white" : "bg-[#7C3AED]/90 border-[#7C3AED] text-white"
+          }`}
+          title={isFriend ? "Remove friend" : "Add as friend"}
+        >
+          {isFriend ? <UserMinus size={18} weight="bold" /> : <UserPlus size={18} weight="bold" />}
+        </button>
+        <button
+          data-testid="call-filter-toggle"
+          onClick={() => setShowFilters((v) => !v)}
+          className={`w-11 h-11 rounded-full grid place-items-center backdrop-blur-md border shadow-lg ${
+            activeFilter !== "none" ? "bg-[#FF2A9D] border-[#FF2A9D] text-white" : "bg-black/40 border-white/20 text-white"
+          }`}
+          title="Face filters"
+        >
+          <Sparkle size={18} weight="fill" />
+        </button>
+      </div>
 
       <AnimatePresence>
         {flying && (
@@ -362,6 +470,12 @@ export default function CallRoom() {
         inCall={true}
         callId={call.id}
         onSent={flyGift}
+      />
+      <FilterPicker
+        open={showFilters}
+        active={activeFilter}
+        onClose={() => setShowFilters(false)}
+        onPick={applyFilter}
       />
     </div>
   );

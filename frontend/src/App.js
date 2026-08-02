@@ -11,6 +11,8 @@ import { UnreadProvider, useUnread } from "@/context/UnreadContext";
 import Login from "@/pages/Login";
 import Discover from "@/pages/Discover";
 import Live from "@/pages/Live";
+import LiveRoom from "@/pages/LiveRoom";
+import BroadcastRoom from "@/pages/BroadcastRoom";
 import FirstImpressions from "@/pages/FirstImpressions";
 import Messages from "@/pages/Messages";
 import Chat from "@/pages/Chat";
@@ -165,6 +167,7 @@ function App() {
             <Route path="/app/chat/:modelId" element={<Chat />} />
             <Route path="/app/call/:callId" element={<CallRoom />} />
             <Route path="/app/call/new/:modelId" element={<CallRoom />} />
+            <Route path="/app/live/:modelId" element={<LiveRoom />} />
           </Route>
 
           <Route element={<AdminGuard />}>
@@ -175,6 +178,7 @@ function App() {
             <Route path="/model/dashboard" element={<ModelDashboard />} />
             <Route path="/model/onboarding" element={<ModelOnboarding />} />
             <Route path="/model/call/:callId" element={<ModelCallRoom />} />
+            <Route path="/model/broadcast" element={<BroadcastRoom />} />
           </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />

@@ -22,11 +22,19 @@ GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 STRIPE_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
 
+# LLM chat wrapper (used for real-time translation)
+try:
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    LLM_AVAILABLE = True
+except Exception:
+    LLM_AVAILABLE = False
+
 CALL_RATE_PER_MIN = 120
 SIGNUP_BONUS = 150
 MODEL_SHARE = 0.5  # 50/50 split
 COINS_PER_USD = 200  # 200 coins = $1 for payouts
 MIN_PAYOUT_COINS = 10000  # $50 minimum
+LIVE_ENTRY_PRICE_DEFAULT = 100  # coins to enter a live broadcast
 APP_NAME = "gomeet"
 
 client = AsyncIOMotorClient(MONGO_URL)
@@ -180,6 +188,76 @@ async def _ensure_model_active(m: dict):
     if m.get("is_disabled"):
         raise HTTPException(403, m.get("disabled_reason") or "Account disabled. Contact support.")
 
+# ---------- Presence helpers ----------
+def is_user_online(user_id: str) -> bool:
+    """User is 'online' whenever they have an active WebSocket in the manager."""
+    return bool(manager.user_conns.get(user_id))
+
+def is_model_ws_connected(model_id: str) -> bool:
+    return bool(manager.model_conns.get(model_id))
+
+# ---------- Translation (Gemini 3 Flash via Emergent Universal Key) ----------
+LANG_NAMES = {
+    "en": "English", "es": "Spanish", "pt": "Portuguese", "fr": "French",
+    "de": "German", "it": "Italian", "ru": "Russian", "tr": "Turkish",
+    "ar": "Arabic", "hi": "Hindi", "id": "Indonesian", "zh": "Chinese",
+    "ja": "Japanese", "ko": "Korean", "nl": "Dutch", "pl": "Polish",
+    "uk": "Ukrainian", "vi": "Vietnamese", "th": "Thai", "fa": "Persian",
+    "he": "Hebrew", "sv": "Swedish", "no": "Norwegian", "da": "Danish",
+    "fi": "Finnish", "ro": "Romanian", "el": "Greek", "cs": "Czech",
+    "hu": "Hungarian", "bg": "Bulgarian",
+}
+
+def _norm_lang(code: Optional[str]) -> str:
+    if not code:
+        return "en"
+    c = code.strip().lower()
+    if "-" in c:
+        c = c.split("-")[0]
+    return c if c in LANG_NAMES else "en"
+
+def _model_primary_lang(m: dict) -> str:
+    """Guess the model's primary language code from her languages array (English fallback)."""
+    langs = m.get("languages") or []
+    if not langs:
+        return "en"
+    name = langs[0].strip().lower()
+    for code, n in LANG_NAMES.items():
+        if n.lower() == name:
+            return code
+    return "en"
+
+async def translate_text(text: str, source_lang: str, target_lang: str) -> dict:
+    """Return {translated, source, target}. If source == target or LLM unavailable, echo back."""
+    src = _norm_lang(source_lang)
+    tgt = _norm_lang(target_lang)
+    if not text or not text.strip() or src == tgt:
+        return {"translated": text or "", "source": src, "target": tgt}
+    if not (LLM_AVAILABLE and EMERGENT_LLM_KEY):
+        return {"translated": text, "source": src, "target": tgt}
+    src_name = LANG_NAMES.get(src, "the source language")
+    tgt_name = LANG_NAMES.get(tgt, "English")
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"translate-{uuid.uuid4().hex[:8]}",
+            system_message=(
+                f"You are a real-time chat translator. Translate the user's short message from "
+                f"{src_name} into {tgt_name}. Return ONLY the translation. Preserve emojis, "
+                "casing, punctuation, and slang. No commentary."
+            ),
+        ).with_model("gemini", "gemini-3-flash-preview")
+        # Non-streaming — short single-message translation
+        reply = await chat.send_message(UserMessage(text=text))
+        translated = (reply or "").strip()
+        # Strip surrounding quotes some models add
+        if len(translated) >= 2 and translated[0] in "\"'" and translated[-1] == translated[0]:
+            translated = translated[1:-1]
+        return {"translated": translated or text, "source": src, "target": tgt}
+    except Exception as e:
+        logger.warning(f"Translation failed src={src} tgt={tgt}: {e}")
+        return {"translated": text, "source": src, "target": tgt}
+
 # ---------- IP Geolocation ----------
 def geolocate_ip(ip: str) -> dict:
     """Best-effort IP → country lookup. Returns {country, country_code, city, ip}."""
@@ -305,10 +383,21 @@ class ModelUpdateIn(BaseModel):
     tags: Optional[List[str]] = None
     is_online: Optional[bool] = None
     is_live: Optional[bool] = None
+    live_entry_price: Optional[int] = None
 
 class SendMessageIn(BaseModel):
     text: Optional[str] = None
     gift_id: Optional[str] = None
+
+class LiveJoinIn(BaseModel):
+    pass
+
+class LiveMessageIn(BaseModel):
+    text: Optional[str] = None
+    gift_id: Optional[str] = None
+
+class LanguageIn(BaseModel):
+    language: str
 
 class GiftIn(BaseModel):
     gift_id: str
@@ -586,6 +675,20 @@ async def me(user=Depends(current_user)):
     user.pop("password_hash", None); user.pop("_id", None)
     return user
 
+@api.patch("/auth/me/language")
+async def update_my_language(body: LanguageIn, user=Depends(current_user)):
+    """Set the user's preferred chat language (used for auto-translation)."""
+    code = _norm_lang(body.language)
+    await db.users.update_one({"id": user["id"]}, {"$set": {"language": code}})
+    return {"language": code, "language_name": LANG_NAMES.get(code, code)}
+
+@api.patch("/model/me/language")
+async def update_model_primary_language(body: LanguageIn, m=Depends(current_model)):
+    """Model can override her primary language for translation."""
+    code = _norm_lang(body.language)
+    await db.models.update_one({"id": m["id"]}, {"$set": {"primary_language": code}})
+    return {"language": code, "language_name": LANG_NAMES.get(code, code)}
+
 # ---------- Models ----------
 @api.get("/models")
 async def list_models(filter: Optional[str] = None, q: Optional[str] = None, include_offline: bool = False):
@@ -752,8 +855,184 @@ async def model_toggle_live(m=Depends(current_model)):
     updates = {"is_live": new_status}
     if new_status:
         updates["is_online"] = True  # going live forces online
+        # Create a broadcast session with a fresh Agora channel
+        session = {
+            "id": str(uuid.uuid4()),
+            "model_id": m["id"],
+            "channel": f"live-{uuid.uuid4().hex[:12]}",
+            "entry_price": int(m.get("live_entry_price") or LIVE_ENTRY_PRICE_DEFAULT),
+            "started_at": now_iso(),
+            "viewers": [],
+            "status": "live",
+        }
+        await db.live_sessions.insert_one(session)
+        updates["live_session_id"] = session["id"]
+        updates["live_channel"] = session["channel"]
+    else:
+        # End the current session
+        sid = m.get("live_session_id")
+        if sid:
+            await db.live_sessions.update_one({"id": sid}, {"$set": {"status": "ended", "ended_at": now_iso()}})
+            # Notify all viewers the stream ended
+            sess = await db.live_sessions.find_one({"id": sid}, {"_id": 0})
+            for vid in (sess or {}).get("viewers", []):
+                await manager.send_to_user(vid, {"type": "live_ended", "model_id": m["id"]})
+        updates["live_session_id"] = None
+        updates["live_channel"] = None
     await db.models.update_one({"id": m["id"]}, {"$set": updates})
-    return {"is_live": new_status, "is_online": updates.get("is_online", m.get("is_online", True))}
+    # Return Agora publisher token when going live so the model can broadcast
+    resp = {"is_live": new_status, "is_online": updates.get("is_online", m.get("is_online", True))}
+    if new_status:
+        uid = int(str(uuid.uuid4().int)[:9])
+        resp["session_id"] = updates["live_session_id"]
+        resp["channel"] = updates["live_channel"]
+        resp["entry_price"] = int(m.get("live_entry_price") or LIVE_ENTRY_PRICE_DEFAULT)
+        resp["agora"] = {
+            "app_id": os.environ.get("AGORA_APP_ID", ""),
+            "token": build_agora_token(updates["live_channel"], uid),
+            "uid": uid,
+            "channel": updates["live_channel"],
+        }
+    return resp
+
+# ---------- Live broadcast rooms ----------
+@api.get("/live/{model_id}/session")
+async def get_live_session(model_id: str, user=Depends(current_user)):
+    """Get details of a model's current live session for the join preview screen."""
+    m = await db.models.find_one({"id": model_id}, {"_id": 0, "password_hash": 0})
+    if not m or not m.get("is_live"):
+        raise HTTPException(404, "Model is not live right now")
+    sid = m.get("live_session_id")
+    session = await db.live_sessions.find_one({"id": sid}, {"_id": 0}) if sid else None
+    if not session:
+        raise HTTPException(404, "Live session not found")
+    already_in = user["id"] in session.get("viewers", [])
+    return {
+        "model": m,
+        "session_id": session["id"],
+        "entry_price": session.get("entry_price", LIVE_ENTRY_PRICE_DEFAULT),
+        "viewer_count": len(session.get("viewers", [])),
+        "already_in": already_in,
+        "user_coins": user.get("coins", 0),
+    }
+
+@api.post("/live/{model_id}/join")
+async def join_live(model_id: str, user=Depends(current_user)):
+    """Deduct one-time entry fee and return an Agora AUDIENCE token."""
+    await _ensure_user_active(user)
+    m = await db.models.find_one({"id": model_id})
+    if not m or not m.get("is_live"):
+        raise HTTPException(404, "Model is not live")
+    sid = m.get("live_session_id")
+    session = await db.live_sessions.find_one({"id": sid}) if sid else None
+    if not session or session.get("status") != "live":
+        raise HTTPException(404, "No active live session")
+    price = int(session.get("entry_price", LIVE_ENTRY_PRICE_DEFAULT))
+    already_in = user["id"] in session.get("viewers", [])
+    # Only charge on first entry (allow rejoining if user reconnects)
+    if not already_in:
+        if user.get("coins", 0) < price:
+            raise HTTPException(402, f"Need {price} coins to enter this live show")
+        await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -price}})
+        await db.models.update_one({"id": model_id}, {"$inc": {"total_earnings_coins": int(price * MODEL_SHARE)}})
+        await db.live_sessions.update_one({"id": sid}, {"$addToSet": {"viewers": user["id"]}})
+        await manager.send_to_model(model_id, {
+            "type": "live_viewer_joined",
+            "user_id": user["id"],
+            "user_name": user.get("display_name") or user.get("email", "").split("@")[0],
+            "coins": price,
+        })
+    uid = int(str(uuid.uuid4().int)[:9])
+    return {
+        "session_id": session["id"],
+        "channel": session["channel"],
+        "entry_price": price,
+        "charged": (not already_in) and price or 0,
+        "viewer_count": len(session.get("viewers", [])) + (0 if already_in else 1),
+        "agora": {
+            "app_id": os.environ.get("AGORA_APP_ID", ""),
+            "token": build_agora_token(session["channel"], uid),
+            "uid": uid,
+            "channel": session["channel"],
+        },
+    }
+
+@api.post("/live/{model_id}/leave")
+async def leave_live(model_id: str, user=Depends(current_user)):
+    m = await db.models.find_one({"id": model_id})
+    if not m:
+        return {"ok": True}
+    sid = m.get("live_session_id")
+    if sid:
+        await db.live_sessions.update_one({"id": sid}, {"$pull": {"viewers": user["id"]}})
+        await manager.send_to_model(model_id, {
+            "type": "live_viewer_left",
+            "user_id": user["id"],
+        })
+    return {"ok": True}
+
+@api.post("/live/{model_id}/message")
+async def live_room_message(model_id: str, body: LiveMessageIn, user=Depends(current_user)):
+    """Send a chat message or gift into a live broadcast room."""
+    m = await db.models.find_one({"id": model_id})
+    if not m or not m.get("is_live"):
+        raise HTTPException(404, "Model is not live")
+    sid = m.get("live_session_id")
+    session = await db.live_sessions.find_one({"id": sid}) if sid else None
+    if not session or user["id"] not in session.get("viewers", []):
+        raise HTTPException(403, "Join the live room first")
+
+    gift_meta = None
+    if body.gift_id:
+        gift = next((g for g in GIFTS if g["id"] == body.gift_id), None)
+        if not gift:
+            raise HTTPException(400, "Invalid gift")
+        u = await db.users.find_one({"id": user["id"]})
+        if u.get("coins", 0) < gift["cost"]:
+            raise HTTPException(402, "Insufficient coins")
+        await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -gift["cost"]}})
+        await db.models.update_one({"id": model_id}, {"$inc": {"total_earnings_coins": int(gift["cost"] * MODEL_SHARE)}})
+        gift_meta = gift
+        await db.gifts.insert_one({
+            "id": str(uuid.uuid4()),
+            "user_id": user["id"],
+            "model_id": model_id,
+            "gift_id": body.gift_id,
+            "coins": gift["cost"],
+            "context": "live",
+            "created_at": now_iso(),
+        })
+
+    if not body.text and not gift_meta:
+        raise HTTPException(400, "Empty message")
+
+    # Broadcast to all viewers + the model
+    payload = {
+        "type": "live_message",
+        "model_id": model_id,
+        "user_id": user["id"],
+        "user_name": user.get("display_name") or user.get("email", "").split("@")[0],
+        "avatar_url": user.get("avatar_url"),
+        "text": body.text,
+        "gift": gift_meta and {"emoji": gift_meta["emoji"], "name": gift_meta["name"], "cost": gift_meta["cost"]},
+        "created_at": now_iso(),
+    }
+    await manager.send_to_model(model_id, payload)
+    for vid in session.get("viewers", []):
+        await manager.send_to_user(vid, payload)
+    return {"sent": True}
+
+@api.get("/live/{model_id}/viewers")
+async def list_live_viewers(model_id: str, m=Depends(current_model)):
+    if m["id"] != model_id:
+        raise HTTPException(403, "Not your session")
+    sid = m.get("live_session_id")
+    session = await db.live_sessions.find_one({"id": sid}, {"_id": 0}) if sid else None
+    if not session:
+        return {"count": 0, "viewers": []}
+    users = await db.users.find({"id": {"$in": session.get("viewers", [])}},
+                                 {"_id": 0, "password_hash": 0}).to_list(500)
+    return {"count": len(users), "viewers": users}
 
 @api.post("/model/online/toggle")
 async def model_toggle_online(m=Depends(current_model)):
@@ -814,6 +1093,7 @@ async def model_messages(m=Depends(current_model)):
     for uid, c in conv.items():
         u = await db.users.find_one({"id": uid}, {"_id": 0, "password_hash": 0})
         if u:
+            u["is_online"] = is_user_online(uid)
             out.append({**c, "user": u})
     out.sort(key=lambda x: x["last_at"], reverse=True)
     return out
@@ -822,6 +1102,8 @@ async def model_messages(m=Depends(current_model)):
 async def model_get_thread(user_id: str, m=Depends(current_model)):
     docs = await db.messages.find({"user_id": user_id, "model_id": m["id"]}, {"_id": 0}).sort("created_at", 1).to_list(500)
     user = await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
+    if user:
+        user["is_online"] = is_user_online(user_id)
     return {"user": user, "messages": docs}
 
 @api.post("/model/messages/{user_id}")
@@ -832,12 +1114,20 @@ async def model_send_message(user_id: str, body: dict, m=Depends(current_model))
     user = await db.users.find_one({"id": user_id})
     if not user:
         raise HTTPException(404, "User not found")
+    # Translate model's text into user's preferred language
+    src = _norm_lang(m.get("primary_language") or _model_primary_lang(m))
+    tgt = _norm_lang(user.get("language"))
+    tr = await translate_text(text, src, tgt)
+    translated = tr["translated"] if tr["source"] != tr["target"] else None
     doc = {
         "id": str(uuid.uuid4()),
         "user_id": user_id,
         "model_id": m["id"],
         "sender": "model",
         "text": text,
+        "translated_text": translated,
+        "source_lang": src,
+        "target_lang": tgt,
         "created_at": now_iso(),
     }
     await db.messages.insert_one(doc); doc.pop("_id", None)
@@ -845,12 +1135,11 @@ async def model_send_message(user_id: str, body: dict, m=Depends(current_model))
         "type": "new_message",
         "from_model_id": m["id"],
         "from_model_name": m.get("name"),
-        "text": text,
+        "text": translated or text,
     })
-    # Off-tab push notification
     await send_push_to_user(user_id,
         title=f"💬 {m.get('name')} sent you a message",
-        body=text[:120],
+        body=(translated or text)[:120],
         data={"type": "new_message", "from_model_id": m["id"]},
     )
     return doc
@@ -1256,12 +1545,22 @@ async def send_message(model_id: str, body: SendMessageIn, user=Depends(current_
         await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -gift["cost"]}})
         await db.models.update_one({"id": model_id}, {"$inc": {"total_earnings_coins": int(gift["cost"] * MODEL_SHARE)}})
         gift_meta = gift
+    # Translate user's text into the model's primary language (for the model to read).
+    src = _norm_lang(user.get("language"))
+    tgt = _norm_lang(model.get("primary_language") or _model_primary_lang(model))
+    translated = None
+    if body.text:
+        tr = await translate_text(body.text, src, tgt)
+        translated = tr["translated"] if tr["source"] != tr["target"] else None
     doc = {
         "id": str(uuid.uuid4()),
         "user_id": user["id"],
         "model_id": model_id,
         "sender": "user",
         "text": body.text,
+        "translated_text": translated,
+        "source_lang": src if body.text else None,
+        "target_lang": tgt if body.text else None,
         "gift_id": body.gift_id,
         "gift_name": gift_meta["name"] if gift_meta else None,
         "gift_emoji": gift_meta["emoji"] if gift_meta else None,
@@ -1274,7 +1573,7 @@ async def send_message(model_id: str, body: SendMessageIn, user=Depends(current_
         "type": "new_message",
         "from_user_id": user["id"],
         "from_user_name": user.get("display_name"),
-        "text": body.text or (gift_meta and f"{gift_meta['emoji']} {gift_meta['name']}"),
+        "text": translated or body.text or (gift_meta and f"{gift_meta['emoji']} {gift_meta['name']}"),
     })
     if body.text or gift_meta:
         preview = body.text or f"{gift_meta['emoji']} sent you a {gift_meta['name']}"

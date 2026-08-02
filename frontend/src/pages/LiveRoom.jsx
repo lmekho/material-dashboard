@@ -1,0 +1,353 @@
+import React, { useEffect, useRef, useState } from "react";
+import { useParams, useNavigate } from "react-router-dom";
+import { motion, AnimatePresence } from "framer-motion";
+import { api } from "@/lib/api";
+import { toast } from "sonner";
+import {
+  ArrowLeft, PaperPlaneRight, Gift, Users, Coins, Heart, Broadcast,
+} from "@phosphor-icons/react";
+import { useAuth } from "@/context/AuthContext";
+import { useAppWebSocket } from "@/lib/useAppWebSocket";
+import { joinAgoraAsAudience } from "@/lib/agora";
+import GiftDrawer from "@/components/GiftDrawer";
+
+/**
+ * LiveRoom (viewer). Two states:
+ *   1. Preview / paywall — show model card + entry price + Enter button.
+ *   2. In room — Agora audience feed, chat overlay, gift button, viewer count.
+ */
+export default function LiveRoom() {
+  const { modelId } = useParams();
+  const nav = useNavigate();
+  const { user, refreshWallet } = useAuth();
+
+  const [session, setSession] = useState(null);
+  const [entered, setEntered] = useState(false);
+  const [feed, setFeed] = useState([]);
+  const [text, setText] = useState("");
+  const [showGift, setShowGift] = useState(false);
+  const [viewerCount, setViewerCount] = useState(0);
+  const [remoteConnected, setRemoteConnected] = useState(false);
+  const [flying, setFlying] = useState(null);
+  const [hearts, setHearts] = useState([]);
+
+  const remoteRef = useRef(null);
+  const agoraRef = useRef(null);
+  const feedRef = useRef(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const { data } = await api.get(`/live/${modelId}/session`);
+        setSession(data);
+        setViewerCount(data.viewer_count);
+        if (data.already_in) {
+          await enterRoom(true);
+        }
+      } catch (e) {
+        toast.error(e.response?.data?.detail || "This model isn't live");
+        nav(-1);
+      }
+    })();
+    return () => {
+      agoraRef.current?.cleanup?.();
+      // Best-effort leave
+      api.post(`/live/${modelId}/leave`).catch(() => {});
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modelId]);
+
+  const enterRoom = async (skipCharge = false) => {
+    try {
+      const { data } = await api.post(`/live/${modelId}/join`);
+      if (!skipCharge) await refreshWallet();
+      setEntered(true);
+      setViewerCount(data.viewer_count);
+      if (data.charged > 0) toast.success(`Joined · −${data.charged} coins`);
+      // Join Agora as audience
+      if (data.agora?.app_id) {
+        const sess = await joinAgoraAsAudience({
+          appId: data.agora.app_id,
+          channel: data.agora.channel,
+          token: data.agora.token,
+          uid: data.agora.uid,
+          onRemoteVideo: (u) => {
+            setRemoteConnected(true);
+            if (remoteRef.current) {
+              remoteRef.current.innerHTML = "";
+              u.videoTrack?.play(remoteRef.current);
+            }
+          },
+          onRemoteLeft: () => setRemoteConnected(false),
+        });
+        agoraRef.current = sess;
+      }
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Couldn't join live show");
+    }
+  };
+
+  useAppWebSocket((event) => {
+    if (!event) return;
+    if (event.model_id && event.model_id !== modelId) return;
+    if (event.type === "live_message") {
+      setFeed((f) => [...f, event].slice(-100));
+      if (event.gift) triggerFlyingGift(event.gift.emoji);
+    } else if (event.type === "live_viewer_joined") {
+      setViewerCount((c) => c + 1);
+      setFeed((f) => [...f, { system: true, text: `${event.user_name} joined 💕`, created_at: new Date().toISOString() }].slice(-100));
+    } else if (event.type === "live_viewer_left") {
+      setViewerCount((c) => Math.max(0, c - 1));
+    } else if (event.type === "live_ended") {
+      toast.info("The model ended the broadcast");
+      setTimeout(() => nav("/app/live"), 1500);
+    }
+  });
+
+  useEffect(() => {
+    if (feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight;
+  }, [feed]);
+
+  const triggerFlyingGift = (emoji) => {
+    setFlying({ emoji, id: Date.now() });
+    setTimeout(() => setFlying(null), 2200);
+  };
+
+  const sendText = async () => {
+    if (!text.trim()) return;
+    const t = text; setText("");
+    try {
+      await api.post(`/live/${modelId}/message`, { text: t });
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Send failed");
+    }
+  };
+
+  const sendHeart = () => {
+    const id = Date.now() + Math.random();
+    setHearts((h) => [...h, { id, x: 40 + Math.random() * 20 }].slice(-40));
+    setTimeout(() => setHearts((h) => h.filter((x) => x.id !== id)), 2400);
+    // Fire a lightweight "heart" text so viewers see it too
+    api.post(`/live/${modelId}/message`, { text: "❤️" }).catch(() => {});
+  };
+
+  if (!session) {
+    return (
+      <div className="fixed inset-0 grid place-items-center bg-[#050507] text-white/70">
+        <div className="text-center">
+          <div className="w-12 h-12 rounded-full border-2 border-white/20 border-t-[#FF2A9D] animate-spin mx-auto mb-3" />
+          Loading live room…
+        </div>
+      </div>
+    );
+  }
+
+  // Paywall / preview state
+  if (!entered) {
+    return (
+      <div className="fixed inset-0 max-w-[480px] mx-auto bg-[#050507] flex flex-col">
+        <div className="relative flex-1 overflow-hidden">
+          <img src={session.model.photo_url} alt="" className="absolute inset-0 w-full h-full object-cover blur-md scale-110" />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/50 to-black" />
+          <button
+            data-testid="live-back"
+            onClick={() => nav(-1)}
+            className="absolute top-4 left-4 w-10 h-10 rounded-full glass grid place-items-center z-10"
+          >
+            <ArrowLeft size={20} className="text-white" />
+          </button>
+          <div className="absolute top-4 right-4 flex gap-2 z-10">
+            <div className="px-3 py-1.5 rounded-full bg-[#FF2A9D] flex items-center gap-1.5">
+              <Broadcast size={14} weight="fill" className="text-white" />
+              <span className="text-xs font-black text-white uppercase">Live</span>
+            </div>
+            <div className="glass px-3 py-1.5 rounded-full flex items-center gap-1.5">
+              <Users size={14} weight="fill" className="text-white" />
+              <span className="text-xs font-bold text-white">{viewerCount}</span>
+            </div>
+          </div>
+          <div className="absolute inset-0 flex flex-col items-center justify-center px-8">
+            <img
+              src={session.model.photo_url}
+              className="w-32 h-32 rounded-3xl object-cover shadow-2xl ring-4 ring-[#FF2A9D]/50"
+              alt=""
+            />
+            <h1 className="font-display text-3xl font-black text-white mt-5 text-center">
+              {session.model.name} is live
+            </h1>
+            <p className="text-white/70 text-sm mt-1">{session.model.country}</p>
+            <div className="mt-8 w-full rounded-3xl glass p-5 border border-white/10">
+              <p className="text-white/50 uppercase text-[10px] tracking-widest font-bold">Entry fee</p>
+              <p className="font-mono text-4xl font-black text-[#F59E0B] mt-1">
+                {session.entry_price} <span className="text-lg">coins</span>
+              </p>
+              <p className="text-white/50 text-xs mt-1">One-time · Stay as long as she's live</p>
+              <p className="text-white/40 text-[11px] mt-3">Your balance: <span className="font-mono text-white/80">{session.user_coins} 🪙</span></p>
+              <button
+                data-testid="live-enter"
+                onClick={() => enterRoom(false)}
+                disabled={session.user_coins < session.entry_price}
+                className="w-full mt-4 h-14 rounded-full brand-gradient text-white font-black text-lg shadow-2xl disabled:opacity-40"
+              >
+                {session.user_coins < session.entry_price ? "Not enough coins" : `Enter live room · ${session.entry_price} 🪙`}
+              </button>
+              {session.user_coins < session.entry_price && (
+                <button
+                  onClick={() => nav("/app/wallet")}
+                  className="w-full mt-2 h-11 rounded-full bg-white/10 border border-white/20 text-white text-sm font-bold"
+                >Top up wallet</button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Live room in-session view
+  return (
+    <div className="fixed inset-0 max-w-[480px] mx-auto bg-black overflow-hidden">
+      <div ref={remoteRef} className="absolute inset-0 bg-black" />
+      {!remoteConnected && (
+        <motion.img
+          initial={{ scale: 1.15, filter: "blur(24px)" }}
+          animate={{ scale: [1.05, 1.12, 1.05], filter: "blur(0px)" }}
+          transition={{ scale: { duration: 12, repeat: Infinity, ease: "easeInOut" }, filter: { duration: 1 } }}
+          src={session.model.photo_url}
+          className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+          alt=""
+        />
+      )}
+      <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/70 pointer-events-none" />
+
+      {/* Top bar */}
+      <div className="absolute top-4 left-4 right-4 flex items-center justify-between z-20">
+        <button
+          data-testid="live-close"
+          onClick={() => nav(-1)}
+          className="w-10 h-10 rounded-full glass grid place-items-center"
+        >
+          <ArrowLeft size={18} className="text-white" />
+        </button>
+        <div className="flex items-center gap-2">
+          <div className="px-3 py-1.5 rounded-full bg-[#FF2A9D] flex items-center gap-1.5 shadow-lg">
+            <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+            <span className="text-xs font-black text-white uppercase">Live</span>
+          </div>
+          <div className="glass px-3 py-1.5 rounded-full flex items-center gap-1.5" data-testid="live-viewers">
+            <Users size={14} weight="fill" className="text-white" />
+            <span className="text-xs font-bold text-white">{viewerCount}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Model name label */}
+      <div className="absolute top-20 left-4 right-4 z-10">
+        <p className="font-display font-black text-white text-2xl drop-shadow-2xl">{session.model.name}</p>
+        <p className="text-white/70 text-xs">{session.model.country}</p>
+      </div>
+
+      {/* Flying gift */}
+      <AnimatePresence>
+        {flying && (
+          <motion.div
+            key={flying.id}
+            initial={{ opacity: 0, scale: 0.5, y: 120 }}
+            animate={{ opacity: 1, scale: 2.4, y: -260 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 2.2 }}
+            className="absolute left-1/2 top-1/2 -translate-x-1/2 text-7xl pointer-events-none z-20"
+          >
+            {flying.emoji}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Floating hearts */}
+      <AnimatePresence>
+        {hearts.map((h) => (
+          <motion.div
+            key={h.id}
+            initial={{ opacity: 0, y: 0, scale: 0.5 }}
+            animate={{ opacity: [0, 1, 0], y: -380, scale: 1 }}
+            transition={{ duration: 2.4, ease: "easeOut" }}
+            className="absolute bottom-24 pointer-events-none z-10"
+            style={{ right: `${h.x}px` }}
+          >
+            <Heart size={26} weight="fill" className="text-[#FF2A9D]" />
+          </motion.div>
+        ))}
+      </AnimatePresence>
+
+      {/* Chat feed */}
+      <div
+        ref={feedRef}
+        className="absolute bottom-24 left-3 right-3 max-h-[45vh] overflow-y-auto z-10 space-y-1 pr-2"
+        style={{ WebkitMaskImage: "linear-gradient(to bottom, transparent, black 30%)", maskImage: "linear-gradient(to bottom, transparent, black 30%)" }}
+      >
+        {feed.slice(-40).map((f, i) => (
+          <div key={i} className={`text-xs ${f.system ? "text-[#FF2A9D] font-semibold" : "text-white"}`}>
+            {f.system ? (
+              <span className="glass rounded-full px-2 py-0.5">{f.text}</span>
+            ) : f.gift ? (
+              <span className="inline-flex items-center gap-1.5 bg-gradient-to-r from-[#FF2A9D]/70 to-[#F59E0B]/70 rounded-full px-2 py-0.5 backdrop-blur-sm">
+                <span className="text-lg">{f.gift.emoji}</span>
+                <span className="font-bold">{f.user_name}</span>
+                <span className="text-white/80">sent a</span>
+                <span className="font-black">{f.gift.name}</span>
+              </span>
+            ) : (
+              <span className="bg-black/40 rounded-full px-2 py-0.5 backdrop-blur-sm inline-block max-w-full">
+                <span className="font-bold text-[#F59E0B]">{f.user_name}</span>
+                <span className="ml-2">{f.text}</span>
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Composer + gift */}
+      <div className="absolute bottom-4 left-3 right-3 z-20 flex items-center gap-2">
+        <input
+          data-testid="live-chat-input"
+          value={text} onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && sendText()}
+          placeholder="Say something…"
+          className="flex-1 h-12 bg-black/50 backdrop-blur-md border border-white/20 rounded-full px-4 text-white text-sm outline-none focus:border-[#FF2A9D]"
+        />
+        <button
+          data-testid="live-chat-send"
+          onClick={sendText}
+          className="w-12 h-12 rounded-full brand-gradient grid place-items-center"
+        >
+          <PaperPlaneRight size={18} weight="fill" className="text-white" />
+        </button>
+        <button
+          data-testid="live-heart"
+          onClick={sendHeart}
+          className="w-12 h-12 rounded-full bg-[#FF2A9D]/25 backdrop-blur-md border border-[#FF2A9D]/50 grid place-items-center active:scale-90 transition-transform"
+        >
+          <Heart size={20} weight="fill" className="text-[#FF2A9D]" />
+        </button>
+        <button
+          data-testid="live-gift"
+          onClick={() => setShowGift(true)}
+          className="w-12 h-12 rounded-full bg-[#F59E0B] grid place-items-center shadow-lg"
+        >
+          <Gift size={20} weight="fill" className="text-black" />
+        </button>
+      </div>
+
+      <GiftDrawer
+        open={showGift}
+        onClose={() => setShowGift(false)}
+        modelId={modelId}
+        liveMode={true}
+        onSent={async (emoji) => {
+          triggerFlyingGift(emoji);
+          await refreshWallet();
+        }}
+      />
+    </div>
+  );
+}
