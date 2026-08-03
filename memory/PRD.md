@@ -1,48 +1,53 @@
-# GoMeet - Video Call & Coin Marketplace
+# GoMeet - Video Call Coin App - Product Requirements
 
-## Problem Statement
-Build an app where men can video call women. Pay for coins but are charged 120 coins/min. Users can gift the model in chat and in video call. Two sign-in tabs: Admin (adds/manages models) and Regular User (Google auth or email/password). Models can go live and users can take them private for a certain amount.
+## Original Problem Statement
+Build a video-call marketplace where **users** can (a) buy coin bundles, (b) video-call **models** at 120 coins/min, (c) gift coins in chat/on call, (d) watch **live broadcasts**, (e) take a live model **private**, and (f) sign in as user (Google/email) or **model** or **admin**. Includes chat/messaging, model profile browsing wall, "First Impressions" speed match. Model onboarding/KYC, Agora WebRTC video, Stripe Payments, WebSockets for notifications/chat.
 
-## Architecture
-- **Backend**: FastAPI + MongoDB (motor async). JWT auth. Role-based (admin/user).
-- **Frontend**: React 19 + React Router 7, mobile-first (max-w-[480px] shell), Tailwind, shadcn/ui, framer-motion, phosphor-icons, sonner toasts.
-- **Payments**: Stripe (test key from pod env). Two flows: instant test-topup and Stripe Checkout redirect.
-- **Video**: Local webcam via getUserMedia() with animated model portrait as remote view. Agora token endpoint scaffolded (`/api/agora/token`) — returns mock when App ID/Cert not set.
-- **Auth**: JWT email/password + Google MOCK (accepts email in body when no GOOGLE_CLIENT_ID).
+## Personas
+- **User (male)** — buys coins, calls models, gifts, watches lives
+- **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
+- **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
-## User Personas
-- **Regular user (male)**: browses model wall, chats, sends gifts, starts video calls, tops up coins.
-- **Model**: seeded/added by admin; auto-replies in chat; earns 50% of coins spent.
-- **Admin**: manages models via /admin panel; views stats and users.
+## Feb-2026 iteration (reactivity + polish) — DONE
+- Shared-singleton WebSocket (one socket per tab, keepalive, visibility-aware reconnect) → app instantly reflects online/offline, tips, joins, live start/end
+- `/api/model/live/state` new endpoint — BroadcastRoom hydrates on mount + polls every 10s (safety-net)
+- `/api/model/online/toggle` now broadcasts `presence` WS event + ends live session cleanly with `live_ended` fan-out to viewers
+- `/api/auth/google` now geolocates IP → country/country_code/signup_ip logged for Google users too (fixes missing country flag)
+- `/api/model/friends/{user_id}` POST/DELETE/status — model can send/remove friend requests from ModelCallRoom
+- `/api/model/calls/{call_id}` — hydrates caller info (incl. country) when incoming_calls hasn't populated yet
+- BroadcastRoom tipping goal → top-right compact pill (no longer covers chat) + shadcn Dialog editor
+- LiveRoom tipping goal → shrunk beside model name (no longer covers name)
+- `live_kicked` handler → immediately tears down Agora + navigates (was 1200ms delay letting banned users keep watching)
+- `agora.js createCameraTrack` → fallback to `getCameras()` enumeration when `facingMode` fails, prefers label-hint match
+- ModelCallRoom friend button now uses `/api/model/friends/*` (was calling user-only endpoint that 401'd on model tokens)
 
-## Implemented (Feb 2026)
-- **Signup**: New users start at **0 coins** (was 150); must top up to place calls
-- **Auth IP guard**: /auth/login, /model/auth/login, /auth/admin/login all reject blacklisted IPs / /24 subnets / ASNs.
-- **IP blacklist system (Feb '26)**: Admin CRUD at /api/admin/ip_blocks; ip_lookup uses ip-api.com (returns country + ASN + isp + hosting/proxy flags). Admin panel has an "IP Blocks" tab (add/lookup/list/delete) plus a per-user 🚫 IP block quick action.
-- **Weekly Leaderboard (Feb '26)**: /api/leaderboard/models + /users with `period` (daily/weekly/monthly/all). Frontend page at `/app/leaderboard` (top-3 gradient medals) + tile on Discover.
-- **Super New Stars rail (Feb '26)**: /api/models/super_new_stars powers a horizontal rail on Messages showing newest models.
-- **Unread messages UX (Feb '26)**: /messages/unread_count + auto-mark-read on GET /messages/{id}. Messages tab shows total unread badge; unread convs are bold with a pink pill count; read convs revert to normal weight.
-- **Admin disable → auto-logout (Feb '26)**: `account_disabled` WS event + axios interceptor logs out on 403/'disabled'/'blocked' errors. Model / user is kicked to `/login` in real-time.
-- **Warn button hits Notices tab (Feb '26)**: /admin/models/{id}/action `warn` now inserts into both `warnings` (audit) and `admin_messages` (Notices) so models see the warning immediately.
-- **Warnings history (Feb '26)**: /api/admin/models/{id}/warnings + /api/admin/users/{id}/warnings; Admin model-history modal shows warnings section.
-- **Real-time busy in chat (Feb '26)**: `_set_model_busy` now fans out `busy_state` to ALL connected users so chat headers refresh live (no page reload needed).
-- **Gift panel centered (Feb '26)**: left-0 right-0 mx-auto max-w-[480px] — verified centered at both 420px and 900px viewports.
-- **Admin user search (Feb '26)**: /api/admin/users?q= (backend) + client-side instant filter; rows now show last_ip + ASN + VPN/hosting flags.
-- Country flag next to model name in the call header
-- Call chip in chat timeline ("Video call · 3:24" or "Video call declined")
-- User avatar upload w/ 512×512 client-side crop
-- Model gifts breakdown tab, chargeback adjustments, admin stats with date filters, payout details fully visible, disabled login block, translations, live rooms, filters/flip/friend in call.
+## Backend architecture
+- FastAPI monolith `/app/backend/server.py` (>3100 lines — split when needed)
+- Motor async MongoDB via `MONGO_URL` (never modified)
+- WebSocket `/api/ws?token=` — `ConnectionManager` fan-out to user_conns / model_conns / broadcast_users
+- IP geolocation via ip-api.com (no key)
+- Auth: bcrypt + JWT (HS256, 30-day exp)
+- Emergent LLM key: Gemini 3 Flash (translations), Object Storage (avatars)
 
-## Prioritized Backlog (P1 next)
-- Publish filtered/flipped feed to remote (canvas.captureStream + Agora custom track)
-- MediaPipe AR sticker filters (dog ears / sunglasses)
-- Refactor server.py (~2900 lines) into `routers/` — auth, calls, live, messages, admin, ipblocks, leaderboard
-- Cache is_ip_blocked with short TTL to save Mongo hits at scale
-- Replace window.prompt() chargeback/IP-block flows with shadcn Dialog forms
-- Cascade delete: model delete should sweep her warnings / admin_messages / gifts / calls
-- User-side "warning notices" tab so warnings survive tab-close (currently only WS toast)
+## Frontend architecture
+- React SPA with React Router, tailwindcss, phosphor-icons, framer-motion
+- Global WS singleton (`/app/frontend/src/lib/useAppWebSocket.js`) with keepalive + visibility reconnect
+- ProtectedShell (user), ModelGuard (model), AdminGuard (admin) — all mount the same singleton so events reach every route
+- Contexts: `AuthContext` (user + role), `UnreadContext` (badges)
 
-## Credentials
-- Admin: `admin@gomeet.com` / `Admin@123`
-- Demo user: `demo@gomeet.com` / `Demo@123`
-- Models: `isil@gomeet.com`, `mally@gomeet.com`, `bebel@gomeet.com` — all `Model@123`
+## Backlog / P1
+- **AR Face Stickers** (dog ears / sunglasses / heart-eyes via MediaPipe, published to remote via Agora custom video track)
+- **Publish Filtered Feed** (make existing CSS filters visible to the caller — Canvas → captureStream → Agora custom track)
+- Refactor `server.py` into `routes/*.py` modules
+- Cache `is_ip_blocked` lookups (currently full scan on every login)
+- Cascade delete for model deletion (sweep warnings/messages/gifts/calls)
+- User-side "Warning notices" tab (currently only toast)
+
+## Backlog / P2
+- Real Push Notifications (FCM/APNs) once `serviceAccountKey.json` provided
+- Automated Stripe Connect Express payouts / crypto payouts
+
+## Credentials (see `/app/memory/test_credentials.md`)
+- admin@gomeet.com / Admin@123
+- demo@gomeet.com / Demo@123
+- isil@gomeet.com, mally@gomeet.com, bebel@gomeet.com — all `Model@123`
