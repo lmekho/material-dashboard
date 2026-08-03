@@ -1364,6 +1364,8 @@ async def join_live(model_id: str, user=Depends(current_user)):
     if not session or session.get("status") != "live":
         raise HTTPException(404, "No active live session")
     price = int(session.get("entry_price", LIVE_ENTRY_PRICE_DEFAULT))
+    if user["id"] in session.get("banned_users", []):
+        raise HTTPException(403, "You have been banned from this live room")
     already_in = user["id"] in session.get("viewers", [])
     # Only charge on first entry (allow rejoining if user reconnects)
     if not already_in:
@@ -1484,7 +1486,6 @@ async def model_set_live_goal(body: dict, m=Depends(current_model)):
     sid = m.get("live_session_id")
     if sid:
         await db.live_sessions.update_one({"id": sid}, {"$set": {"goal_coins": goal}})
-        # Broadcast to viewers so progress bar re-renders
         sess = await db.live_sessions.find_one({"id": sid}, {"_id": 0})
         payload = {
             "type": "live_goal_progress",
@@ -1492,6 +1493,8 @@ async def model_set_live_goal(body: dict, m=Depends(current_model)):
             "goal_coins": goal,
             "goal_progress": (sess or {}).get("goal_progress", 0),
         }
+        # Push to model's own channel so her dashboard reflects immediately
+        await manager.send_to_model(m["id"], payload)
         for vid in (sess or {}).get("viewers", []):
             await manager.send_to_user(vid, payload)
     return {"goal_coins": goal}
