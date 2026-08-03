@@ -99,12 +99,57 @@ export async function joinAgoraAsAudience({ appId, channel, token, uid, onRemote
 /**
  * Create a NEW camera video track with a given facingMode ("user" or "environment").
  * Used to switch between front and back cameras during a call.
+ *
+ * Strategy:
+ *   1. Try facingMode constraint first (best on mobile browsers)
+ *   2. If that fails or returns the same camera, enumerate devices and pick
+ *      a different videoInput deviceId explicitly.
  */
 export async function createCameraTrack(facingMode = "user") {
-  return AgoraRTC.createCameraVideoTrack({
-    encoderConfig: "480p_1",
-    facingMode,
-  });
+  // Try facingMode-based selection first
+  try {
+    return await AgoraRTC.createCameraVideoTrack({
+      encoderConfig: "480p_1",
+      facingMode,
+    });
+  } catch (e) {
+    // Fall through to deviceId enumeration
+  }
+
+  // Enumerate cameras and pick one that isn't the currently active one
+  try {
+    const cams = await AgoraRTC.getCameras();
+    if (!cams || cams.length === 0) throw new Error("No cameras available");
+    if (cams.length === 1) {
+      // Only one physical camera — just re-open it
+      return await AgoraRTC.createCameraVideoTrack({
+        encoderConfig: "480p_1",
+        cameraId: cams[0].deviceId,
+      });
+    }
+    // Prefer a camera whose label hints back/front
+    const preferBack = facingMode === "environment";
+    const target = cams.find((c) => {
+      const lbl = (c.label || "").toLowerCase();
+      return preferBack
+        ? /back|rear|environment/.test(lbl)
+        : /front|user|face/.test(lbl);
+    }) || cams[cams.length - 1]; // fallback: pick the OTHER camera
+    return await AgoraRTC.createCameraVideoTrack({
+      encoderConfig: "480p_1",
+      cameraId: target.deviceId,
+    });
+  } catch (e) {
+    throw e;
+  }
+}
+
+/**
+ * Return the list of available cameras. Used by the UI to hide the flip button
+ * when only one camera is present.
+ */
+export async function listCameras() {
+  try { return await AgoraRTC.getCameras(); } catch { return []; }
 }
 
 /**

@@ -713,9 +713,14 @@ async def login(body: LoginIn, request: Request):
     return {"token": token, "user": user}
 
 @api.post("/auth/google")
-async def google_login(body: GoogleIn):
+async def google_login(body: GoogleIn, request: Request):
     # For MVP: trust supplied email/profile from frontend Google Sign-in.
     # If GOOGLE_CLIENT_ID env is set, verify id_token via google-auth library.
+    ip = client_ip(request)
+    geo = geolocate_ip(ip)
+    block = await is_ip_blocked(ip, geo.get("asn"))
+    if block:
+        raise HTTPException(403, f"Access denied · IP blocked ({block.get('reason') or 'security policy'})")
     email = body.email
     if GOOGLE_CLIENT_ID and body.id_token:
         try:
@@ -735,9 +740,26 @@ async def google_login(body: GoogleIn):
             "avatar_url": body.picture or f"https://api.dicebear.com/7.x/avataaars/svg?seed={email}",
             "coins": SIGNUP_BONUS,
             "provider": "google",
+            "signup_ip": geo["ip"],
+            "last_ip": geo["ip"],
+            "last_seen_at": now_iso(),
+            "country": geo["country"],
+            "country_code": geo["country_code"],
+            "city": geo["city"],
+            "signup_asn": geo.get("asn"),
+            "signup_isp": geo.get("isp"),
             "created_at": now_iso(),
         }
         await db.users.insert_one(user)
+    else:
+        # Refresh IP + country on subsequent Google logins (backfill missing country_code)
+        updates = {"last_ip": geo["ip"], "last_seen_at": now_iso()}
+        if geo["country_code"] and not user.get("country_code"):
+            updates.update({"country": geo["country"], "country_code": geo["country_code"], "city": geo["city"]})
+        await db.users.update_one({"id": user["id"]}, {"$set": updates})
+        user.update(updates)
+    if user.get("is_disabled"):
+        raise HTTPException(403, user.get("disabled_reason") or "Your account has been disabled. Please contact support.")
     token = sign_token({"sub": user["id"], "role": user.get("role", "user")})
     user.pop("password_hash", None); user.pop("_id", None)
     return {"token": token, "user": user}
@@ -1232,6 +1254,42 @@ async def friend_status(model_id: str, user=Depends(current_user)):
     f = await db.friends.find_one({"user_id": user["id"], "model_id": model_id})
     return {"is_friend": bool(f)}
 
+# ---------- Model-side friend request (mirrors /friends but for model→user) ----------
+@api.get("/model/friends/{user_id}/status")
+async def model_friend_status(user_id: str, m=Depends(current_model)):
+    """Model checks whether she's already friended with a specific user."""
+    f = await db.friends.find_one({"user_id": user_id, "model_id": m["id"]})
+    return {"is_friend": bool(f)}
+
+@api.post("/model/friends/{user_id}")
+async def model_add_friend(user_id: str, m=Depends(current_model)):
+    """Model sends a friend request to a user (creates the same record used for user→model friending)."""
+    u = await db.users.find_one({"id": user_id})
+    if not u:
+        raise HTTPException(404, "User not found")
+    existing = await db.friends.find_one({"user_id": user_id, "model_id": m["id"]})
+    if existing:
+        return {"added": False, "already_friend": True}
+    await db.friends.insert_one({
+        "id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "model_id": m["id"],
+        "initiated_by": "model",
+        "created_at": now_iso(),
+    })
+    # Notify the user so they can see "You're now connected"
+    await manager.send_to_user(user_id, {
+        "type": "friend_added",
+        "model_id": m["id"],
+        "model_name": m.get("name"),
+    })
+    return {"added": True}
+
+@api.delete("/model/friends/{user_id}")
+async def model_remove_friend(user_id: str, m=Depends(current_model)):
+    r = await db.friends.delete_one({"user_id": user_id, "model_id": m["id"]})
+    return {"removed": r.deleted_count}
+
 # ---------- Model Auth & Dashboard ----------
 @api.post("/model/auth/login")
 async def model_login(body: ModelLoginIn, request: Request):
@@ -1499,6 +1557,38 @@ async def model_set_live_goal(body: dict, m=Depends(current_model)):
             await manager.send_to_user(vid, payload)
     return {"goal_coins": goal}
 
+@api.get("/model/live/state")
+async def model_live_state(m=Depends(current_model)):
+    """Return the model's current live session so the broadcast UI can sync after
+    a soft reload (goal_progress, viewers, earnings-so-far, etc.)."""
+    sid = m.get("live_session_id")
+    if not sid:
+        return {"is_live": False}
+    sess = await db.live_sessions.find_one({"id": sid}, {"_id": 0})
+    if not sess:
+        return {"is_live": False}
+    # Earnings-so-far for THIS session: sum of entry fees + gift coins from viewers in this session
+    entry_earnings = int(sess.get("entry_price", 0)) * len(sess.get("viewers", []))
+    gift_docs = await db.gifts.find({
+        "model_id": m["id"],
+        "context": "live",
+        "created_at": {"$gte": sess.get("started_at", "")},
+    }, {"_id": 0}).to_list(1000)
+    gift_earnings = sum(int(g.get("coins", 0)) for g in gift_docs)
+    # Model earns MODEL_SHARE of every coin
+    session_earnings = int((entry_earnings + gift_earnings) * MODEL_SHARE)
+    return {
+        "is_live": True,
+        "session_id": sid,
+        "channel": sess["channel"],
+        "started_at": sess.get("started_at"),
+        "viewer_count": len(sess.get("viewers", [])),
+        "goal_coins": sess.get("goal_coins", 0),
+        "goal_progress": sess.get("goal_progress", 0),
+        "session_earnings": session_earnings,
+        "entry_price": sess.get("entry_price", LIVE_ENTRY_PRICE_DEFAULT),
+    }
+
 @api.post("/model/live/ban_user/{user_id}")
 async def model_ban_user_in_live(user_id: str, m=Depends(current_model)):
     """Ban a viewer from the current live session — kicks them + adds to banlist."""
@@ -1548,7 +1638,23 @@ async def model_toggle_online(m=Depends(current_model)):
     # If going offline, also turn off live and stop showing in discover
     if not new_status:
         updates["is_live"] = False
+        # If she was broadcasting, tell all viewers the show is ending
+        sid = m.get("live_session_id")
+        if sid:
+            sess = await db.live_sessions.find_one({"id": sid}, {"_id": 0})
+            for vid in (sess or {}).get("viewers", []):
+                await manager.send_to_user(vid, {"type": "live_ended", "model_id": m["id"]})
+            await db.live_sessions.update_one({"id": sid}, {"$set": {"status": "ended", "ended_at": now_iso()}})
+            updates["live_session_id"] = None
+            updates["live_channel"] = None
     await db.models.update_one({"id": m["id"]}, {"$set": updates})
+    # Fan out presence change so every open chat / discover / live page updates instantly
+    await manager.broadcast_users({
+        "type": "presence",
+        "model_id": m["id"],
+        "is_online": new_status,
+        "is_live": updates.get("is_live", m.get("is_live", False)),
+    })
     return {"is_online": new_status, "is_live": updates.get("is_live", m.get("is_live", False))}
 
 @api.get("/model/earnings")
@@ -2044,6 +2150,23 @@ async def get_call(call_id: str, user=Depends(current_user)):
         "token": build_agora_token(call["channel"], uid),
         "uid": uid,
         "channel": call["channel"],
+    }
+    return call
+
+@api.get("/model/calls/{call_id}")
+async def model_get_call(call_id: str, m=Depends(current_model)):
+    """Model fetches a specific call by id (used by ModelCallRoom to populate caller details)."""
+    call = await db.calls.find_one({"id": call_id}, {"_id": 0})
+    if not call or call["model_id"] != m["id"]:
+        raise HTTPException(404, "Not found")
+    u = await db.users.find_one({"id": call["user_id"]}, {"_id": 0, "password_hash": 0})
+    call["caller"] = {
+        "id": u.get("id") if u else None,
+        "display_name": u.get("display_name") if u else "User",
+        "avatar_url": u.get("avatar_url") if u else None,
+        "country": u.get("country") if u else None,
+        "country_code": u.get("country_code") if u else None,
+        "city": u.get("city") if u else None,
     }
     return call
 

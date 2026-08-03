@@ -178,9 +178,10 @@ export default function CallRoom() {
         newTrack.play(localVideoRef.current);
       }
       setFacingMode(next);
-      toast.success(next === "environment" ? "Back camera" : "Front camera");
+      toast.success(next === "environment" ? "📷 Back camera" : "📷 Front camera");
     } catch (e) {
-      toast.error("Couldn't switch camera — device may only have one");
+      console.warn("camera flip failed", e);
+      toast.error(e?.message || "Couldn't switch camera");
     } finally {
       setFlipping(false);
     }

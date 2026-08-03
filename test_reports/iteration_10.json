@@ -1,0 +1,37 @@
+{
+  "summary": "Iteration 10 backend regression PASS 16/16 in ~23s. Verified every review-request item on the preview backend (https://live-model-connect.preview.emergentagent.com). Notable results: (1) POST /api/auth/google with a brand-new email creates user with provider='google', signup_ip populated, and country/country_code keys present (values from ip-api.com — set for public egress IP). Re-login with same email returns the SAME user id (no dup). (2) POST /api/model/online/toggle broadcasts a WS event {type:'presence', model_id, is_online:false, is_live:false} to all connected users — confirmed by opening a wss:// /api/ws?token=<user_jwt> and asserting the fan-out arrives; both offline→online and online→offline transitions fire. (3) When the model is LIVE and toggled offline via /api/model/online/toggle, the model doc flips is_live=false, live_session_id=null, live_sessions row is $set status='ended' + ended_at, and any current viewers receive {type:'live_ended', model_id}. (4) GET /api/model/live/state returns {is_live:false} when not live; when live, returns full shape {is_live, session_id, channel, viewer_count, goal_coins, goal_progress, session_earnings, entry_price, started_at}. (5) GET/POST/DELETE /api/model/friends/{user_id}(/status) — status false→add returns {added:true}→add again returns {already_friend:true}→status true→delete returns {removed:1}→status false. Adding to a non-existent user id returns 404. (6) GET /api/model/calls/{call_id}: 404 for unknown call id; 200 for the model's own call with caller.{id,display_name,country,country_code,city}; model2 (mally) fetching isil's call id → 404 (ownership enforced). (7) Regressions: /api/models list OK; /api/live/{model_id}/session returns session data during live; /api/live/{model_id}/join+/message with gift_id='g1' emits live_goal_progress WS to viewer within 5s; user-side /api/friends/{model_id} POST/DELETE/status flow OK; /api/auth/register + /api/auth/login + /api/model/auth/login + /api/auth/admin/login all still 200 with proper token. All 3 pre-existing test_credentials.md accounts login clean.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration10.py",
+    "/app/test_reports/pytest/iteration_10.xml"
+  ],
+  "action_items": [
+    "None. All 9 items in the review request pass. Frontend was not tested per main-agent request (agent_to_agent_context_note explicitly said skip Playwright for the singleton WS hook)."
+  ],
+  "critical_code_review_comments": [
+    "server.py L1634-1658 /model/online/toggle: when going offline while live, it iterates session.viewers and sends live_ended individually, then also fires broadcast_users presence. If broadcast_users had come first it would be cleaner — but current order is fine because the receiving client handles both. Note: viewers-list iteration happens synchronously inside the request; if a session has 500+ viewers this could add latency to the toggle response. Consider fire-and-forget with asyncio.create_task or use broadcast_users for live_ended too (viewers are a subset, but WS delivery is a no-op if user not connected).",
+    "server.py /model/friends/{user_id} (POST) — no self-friend check (model could add herself if user_id happened to be her own model id — mismatch anyway since friends collection joins user_id↔model_id, so this is safe). Ok.",
+    "server.py /model/live/state — session_earnings computed from gifts collection filtered by created_at >= session.started_at; if two sessions overlap by ms (impossible in practice since model_id-scoped), gift attribution could bleed. Not a real issue but noting.",
+    "server.py /model/calls/{call_id} L2156-2171 does NOT include agora token in the response, unlike GET /calls/{call_id} for users. If the model needs to (re)join Agora using this endpoint she has no token — currently the model gets her token from /model/incoming_calls (which does include agora). Confirm ModelCallRoom.jsx only uses this endpoint to hydrate caller info (matches the review-request wording: 'to populate caller if not in incoming_calls yet'). If it ever needs to also drive Agora join, add agora block to this endpoint.",
+    "server.py auth/google: the geolocate_ip call happens twice for existing users would be wasteful — currently only once (good). ok.",
+    "manager.broadcast_users iterates self.user_conns synchronously; for large N (~10k) this could block the event loop briefly. Consider batched fan-out with asyncio.gather in chunks."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration10.py (new — 16 pytest cases, all pass ~23s)"
+  ],
+  "success_rate": {"backend": "100% (16/16 iter-10)", "frontend": "not tested this iteration per main-agent instruction"},
+  "test_credentials": "admin@gomeet.com/Admin@123, demo@gomeet.com/Demo@123, isil@gomeet.com/Model@123, mally@gomeet.com/Model@123",
+  "seed_data_creation": "New google user TEST_iter10_gauth_<ms>@example.com per run (harmless), new registered user TEST_iter10_reg_<ms>@example.com per run. Ephemeral call from demo→isil created and ended within test_shape_when_call_exists. Live sessions started+ended cleanly during TestModelOnlineTogglePresence — verified is_live=false after teardown of each test method. Friend records created and immediately deleted (both user-side and model-side).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "test_iteration10.py runs in ~23s under pytest -n 2 --dist loadscope. Key design: ALL model live/online state-mutating tests are consolidated into ONE class (TestModelOnlineTogglePresence, methods test_a..test_e) so they serialize on a single xdist worker — do NOT split them out. WS fan-out is verified by opening wss:// /api/ws?token=<user_jwt> in an asyncio task, then hitting the mutating endpoint from a thread executor. If future iterations add more model-mutating endpoints, add them as further test_x_ methods to that same class.",
+  "rca of the issue": "No bugs found. Two of the 3 initial failures on the very first run were purely test-race artifacts (parallel xdist workers running two tests that each toggle the same isil@gomeet.com is_live/is_online state). Fixed by merging the racy tests into one class so LoadScopeScheduling pins them to one worker. No server-side code change required."
+}

@@ -9,56 +9,83 @@ import {
 } from "@phosphor-icons/react";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import { joinAgoraChannel } from "@/lib/agora";
+import { useAuth } from "@/context/AuthContext";
 
 /**
- * Model's live broadcasting page. Opens camera + mic, publishes as host on the
- * Agora channel created by /model/live/toggle. Receives live_message events and
- * shows the live chat feed + viewer count.
- *
- * Reached from ModelDashboard "Go Live" button, which passes agora config via
- * router state to avoid a second toggle.
+ * Model's live broadcasting page.
+ * Reactivity strategy:
+ *   - Primary: WebSocket events (live_message, live_viewer_joined/left, live_goal_progress)
+ *   - Safety net: periodic /model/live/state poll every 10s so nothing goes stale
+ *   - On mount: hydrate state from /model/live/state so refresh works too
  */
 export default function BroadcastRoom() {
   const nav = useNavigate();
   const location = useLocation();
   const passed = location.state || {};
+  const { user } = useAuth();
+  const myModelId = user?.id;
 
   const [session, setSession] = useState(passed);
   const [feed, setFeed] = useState([]);
-  const [viewers, setViewers] = useState({ count: 0, viewers: [] });
+  const [viewerCount, setViewerCount] = useState(0);
+  const [viewers, setViewers] = useState([]);
   const [text, setText] = useState("");
   const [flying, setFlying] = useState(null);
   const [earnings, setEarnings] = useState(0);
   const [muted, setMuted] = useState(false);
-  const [goalCoins, setGoalCoins] = useState(passed?.goal_coins || 0);
+  const [goalCoins, setGoalCoins] = useState(0);
   const [goalProgress, setGoalProgress] = useState(0);
   const [showViewerMenu, setShowViewerMenu] = useState(null);
-  const remoteRef = useRef(null); // not used, but keep ref for API symmetry
+  const [showGoalEditor, setShowGoalEditor] = useState(false);
+  const [goalDraft, setGoalDraft] = useState("");
+
   const localRef = useRef(null);
   const agoraRef = useRef(null);
   const feedRef = useRef(null);
   const startedAtRef = useRef(Date.now());
   const endingRef = useRef(false);
 
+  const hydrateState = async () => {
+    try {
+      const { data } = await api.get("/model/live/state");
+      if (!data.is_live) return null;
+      setViewerCount(data.viewer_count);
+      setGoalCoins(data.goal_coins);
+      setGoalProgress(data.goal_progress);
+      setEarnings(data.session_earnings);
+      if (data.started_at) {
+        startedAtRef.current = new Date(data.started_at).getTime();
+      }
+      return data;
+    } catch { return null; }
+  };
+
+  const loadViewers = async () => {
+    if (!myModelId) return;
+    try {
+      const { data } = await api.get(`/live/${myModelId}/viewers`);
+      setViewers(data.viewers || []);
+      setViewerCount(data.count || 0);
+    } catch {}
+  };
+
+  // Boot: publish camera, hydrate state, start polling safety net
   useEffect(() => {
     (async () => {
       let s = passed?.session_id ? passed : null;
       if (!s) {
-        // Fallback: user landed on this page directly — toggle live now
-        try {
-          const { data } = await api.post("/model/live/toggle");
-          if (!data.is_live) {
-            toast.error("Couldn't start broadcast");
-            nav("/model/dashboard");
-            return;
-          }
-          s = data;
-          setSession(data);
-        } catch (e) {
-          toast.error(e.response?.data?.detail || "Live broadcast failed to start");
+        // Direct-land case: pull the current live session from backend
+        const live = await hydrateState();
+        if (!live) {
+          toast.error("You're not broadcasting");
           nav("/model/dashboard");
           return;
         }
+        s = { ...live, model_id: myModelId };
+        setSession(s);
+      } else {
+        // Even when navigated from dashboard, hydrate to sync earnings/goal
+        await hydrateState();
       }
       // Publish camera to Agora
       if (s.agora?.app_id) {
@@ -81,7 +108,6 @@ export default function BroadcastRoom() {
       loadViewers();
     })();
     return () => {
-      // Fire-and-forget: cleanup Agora + end broadcast on unmount
       try { agoraRef.current?.cleanup?.(); } catch {}
       if (!endingRef.current) {
         api.post("/model/live/toggle").catch(() => {});
@@ -90,33 +116,41 @@ export default function BroadcastRoom() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const loadViewers = async () => {
-    try {
-      const { data } = await api.get(`/live/${passed.model_id || ""}/viewers`);
-      setViewers(data);
-    } catch {}
-  };
+  // Safety-net polling: every 10s reconcile viewers/earnings/goal from source of truth
+  useEffect(() => {
+    const t = setInterval(() => { hydrateState(); loadViewers(); }, 10000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myModelId]);
 
+  // WebSocket real-time updates (primary path)
   useAppWebSocket((event) => {
     if (!event) return;
+    // Only care about events for OUR model (or events without a model_id field)
+    if (event.model_id && myModelId && event.model_id !== myModelId) return;
+
     if (event.type === "live_message") {
       setFeed((f) => [...f, event].slice(-100));
       if (event.gift) {
         setFlying({ emoji: event.gift.emoji, id: Date.now() });
-        setEarnings((e) => e + Math.floor(event.gift.cost / 2));
-        setTimeout(() => setFlying(null), 2000);
+        setEarnings((e) => e + Math.floor((event.gift.cost || 0) / 2));
+        setTimeout(() => setFlying(null), 2200);
       }
     } else if (event.type === "live_viewer_joined") {
-      setViewers((v) => ({ ...v, count: v.count + 1 }));
+      setViewerCount((c) => c + 1);
       setEarnings((e) => e + Math.floor((event.coins || 0) / 2));
       setFeed((f) => [...f, { system: true, text: `${event.user_name} entered the room 💫`, created_at: new Date().toISOString() }].slice(-100));
       loadViewers();
     } else if (event.type === "live_viewer_left") {
-      setViewers((v) => ({ ...v, count: Math.max(0, v.count - 1) }));
+      setViewerCount((c) => Math.max(0, c - 1));
       loadViewers();
-    } else if (event.type === "live_goal_progress" && event.model_id === passed.model_id) {
+    } else if (event.type === "live_goal_progress") {
       setGoalCoins(event.goal_coins);
       setGoalProgress(event.goal_progress);
+    } else if (event.type === "__ws_open__") {
+      // On reconnect, force a hard sync
+      hydrateState();
+      loadViewers();
     }
   });
 
@@ -127,17 +161,20 @@ export default function BroadcastRoom() {
     toast.info(next ? "🔇 Mic muted" : "🎙️ Mic on");
   };
 
-  const setGoal = async () => {
-    const raw = window.prompt(`Set your tipping goal for this stream (coins). Current: ${goalCoins}`, String(goalCoins || 5000));
-    const g = parseInt(raw);
+  const openGoalEditor = () => {
+    setGoalDraft(String(goalCoins || 5000));
+    setShowGoalEditor(true);
+  };
+
+  const saveGoal = async () => {
+    const g = parseInt(goalDraft);
     if (isNaN(g) || g < 0) return;
     try {
       await api.post("/model/live/goal", { goal_coins: g });
       setGoalCoins(g);
+      setShowGoalEditor(false);
       toast.success(`🎯 Goal set to ${g.toLocaleString()} coins`);
-    } catch (e) {
-      toast.error("Failed");
-    }
+    } catch (e) { toast.error("Failed"); }
   };
 
   const banViewer = async (uid, name) => {
@@ -161,19 +198,14 @@ export default function BroadcastRoom() {
   const endBroadcast = async () => {
     if (endingRef.current) return;
     endingRef.current = true;
-    try {
-      await agoraRef.current?.cleanup?.();
-    } catch {}
-    try {
-      await api.post("/model/live/toggle");
-    } catch {}
+    try { await agoraRef.current?.cleanup?.(); } catch {}
+    try { await api.post("/model/live/toggle"); } catch {}
     toast.success(`Broadcast ended · +${earnings} coins earned`);
     nav("/model/dashboard");
   };
 
   const sendText = async () => {
     if (!text.trim()) return;
-    // Model's own chat in the live room broadcasts as a system-styled message
     setFeed((f) => [...f, {
       user_name: "You",
       isHost: true,
@@ -194,6 +226,8 @@ export default function BroadcastRoom() {
     const i = setInterval(() => force((n) => n + 1), 1000);
     return () => clearInterval(i);
   }, []);
+
+  const goalPct = goalCoins > 0 ? Math.min(100, (goalProgress / goalCoins) * 100) : 0;
 
   return (
     <div className="fixed inset-0 max-w-[480px] mx-auto bg-black overflow-hidden">
@@ -217,7 +251,7 @@ export default function BroadcastRoom() {
           </div>
           <div data-testid="broadcast-viewer-count" className="glass px-3 py-1.5 rounded-full flex items-center gap-1.5">
             <Users size={14} weight="fill" className="text-white" />
-            <span className="text-xs font-bold text-white">{viewers.count}</span>
+            <span className="text-xs font-bold text-white">{viewerCount}</span>
           </div>
           <div className="glass px-3 py-1.5 rounded-full flex items-center gap-1.5">
             <span className="text-[10px] text-white/50 font-mono">{uptime()}</span>
@@ -225,7 +259,7 @@ export default function BroadcastRoom() {
         </div>
       </div>
 
-      {/* Earnings pill */}
+      {/* Earnings pill (top-left, under close btn) */}
       <div className="absolute top-20 left-4 z-10 glass rounded-2xl px-3 py-2 flex items-center gap-2">
         <Coins size={16} weight="fill" className="text-[#F59E0B]" />
         <div>
@@ -233,6 +267,29 @@ export default function BroadcastRoom() {
           <p className="font-mono font-black text-[#F59E0B]" data-testid="broadcast-earnings">{earnings} 🪙</p>
         </div>
       </div>
+
+      {/* Compact tipping goal — top RIGHT so it doesn't cover chat */}
+      <button
+        data-testid="broadcast-goal"
+        onClick={openGoalEditor}
+        className="absolute top-[74px] right-3 z-10 w-[130px] glass rounded-xl px-2.5 py-2 active:scale-95 text-left"
+        title={goalCoins > 0 ? "Tap to change goal" : "Set tipping goal"}
+      >
+        <div className="flex items-center justify-between mb-1">
+          <span className="text-[9px] uppercase tracking-widest font-black text-white/70 flex items-center gap-1">
+            <Target size={10} weight="fill" className="text-[#F59E0B]" /> Goal
+          </span>
+          <span className="text-[9px] text-[#F59E0B] font-mono font-black">{Math.round(goalPct)}%</span>
+        </div>
+        <div className="h-1 rounded-full bg-white/10 overflow-hidden">
+          <div className="h-full brand-gradient transition-all" style={{ width: `${goalPct}%` }} />
+        </div>
+        <p className="text-[9px] text-white/60 mt-1 font-mono truncate">
+          {goalCoins > 0
+            ? <><span className="text-[#F59E0B] font-black">{goalProgress}</span>/{goalCoins} 🪙</>
+            : "Tap to set 🪙 goal"}
+        </p>
+      </button>
 
       {/* Flying gift */}
       <AnimatePresence>
@@ -312,54 +369,24 @@ export default function BroadcastRoom() {
         >END</button>
       </div>
 
-      {/* Goal progress bar */}
-      {goalCoins > 0 && (
-        <div data-testid="broadcast-goal" className="absolute bottom-20 left-4 right-4 z-10 glass rounded-2xl p-3">
-          <div className="flex items-center justify-between mb-1.5">
-            <p className="text-white/70 text-[10px] uppercase tracking-widest font-black flex items-center gap-1">
-              <Target size={12} weight="fill" className="text-[#F59E0B]" /> Tipping goal
-            </p>
-            <p className="text-white text-xs font-mono">
-              <span className="text-[#F59E0B] font-black">{goalProgress.toLocaleString()}</span>
-              <span className="text-white/50"> / {goalCoins.toLocaleString()} 🪙</span>
-            </p>
-          </div>
-          <div className="h-2 rounded-full bg-white/10 overflow-hidden">
-            <div
-              className="h-full brand-gradient transition-all"
-              style={{ width: `${Math.min(100, (goalProgress / goalCoins) * 100)}%` }}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Viewer moderation menu (tapping the count opens it) */}
-      <button
-        data-testid="broadcast-set-goal"
-        onClick={setGoal}
-        className="absolute top-36 left-4 z-10 glass rounded-2xl px-3 py-2 flex items-center gap-2 active:scale-95"
-        title="Set tipping goal"
-      >
-        <Target size={16} weight="fill" className="text-[#F59E0B]" />
-        <span className="text-white text-xs font-bold">Set goal</span>
-      </button>
+      {/* Manage viewers button */}
       <button
         data-testid="broadcast-manage-viewers"
         onClick={() => setShowViewerMenu(showViewerMenu ? null : "list")}
-        className="absolute top-52 left-4 z-10 glass rounded-2xl px-3 py-2 flex items-center gap-2 active:scale-95"
+        className="absolute top-40 left-4 z-10 glass rounded-2xl px-3 py-2 flex items-center gap-2 active:scale-95"
       >
         <Prohibit size={16} weight="fill" className="text-red-400" />
         <span className="text-white text-xs font-bold">Manage viewers</span>
       </button>
 
       {showViewerMenu === "list" && (
-        <div data-testid="viewer-moderation-list" className="absolute top-64 left-4 right-4 z-30 rounded-2xl bg-[#121217] border border-white/10 max-h-[45vh] overflow-y-auto shadow-2xl">
+        <div data-testid="viewer-moderation-list" className="absolute top-52 left-4 right-4 z-30 rounded-2xl bg-[#121217] border border-white/10 max-h-[45vh] overflow-y-auto shadow-2xl">
           <div className="p-3 border-b border-white/10 flex items-center justify-between">
-            <p className="font-bold text-white text-sm">Viewers ({viewers.count})</p>
+            <p className="font-bold text-white text-sm">Viewers ({viewerCount})</p>
             <button onClick={() => setShowViewerMenu(null)} className="w-7 h-7 rounded-full bg-white/10 grid place-items-center"><X size={14} className="text-white" /></button>
           </div>
-          {viewers.viewers?.length === 0 && <p className="text-white/50 text-center py-4 text-xs">No viewers yet</p>}
-          {(viewers.viewers || []).map((v) => (
+          {viewers.length === 0 && <p className="text-white/50 text-center py-4 text-xs">No viewers yet</p>}
+          {viewers.map((v) => (
             <div key={v.id} className="flex items-center gap-2 p-2 border-b border-white/5 last:border-0">
               <img src={v.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.email}`} className="w-8 h-8 rounded-full" alt="" />
               <p className="text-white text-sm flex-1 truncate">{v.display_name || v.email}</p>
@@ -375,6 +402,33 @@ export default function BroadcastRoom() {
               ><Prohibit size={11} weight="bold" /> Ban</button>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Goal editor dialog */}
+      {showGoalEditor && (
+        <div className="absolute inset-0 z-40 grid place-items-center bg-black/70 backdrop-blur-sm" onClick={() => setShowGoalEditor(false)}>
+          <div className="w-[85%] max-w-[360px] bg-[#121217] border border-white/10 rounded-3xl p-5" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-2 mb-3">
+              <Target size={22} weight="fill" className="text-[#F59E0B]" />
+              <h3 className="font-display font-black text-white text-lg">Set tipping goal</h3>
+            </div>
+            <p className="text-white/60 text-xs mb-3">How many coins do you want your fans to tip together this stream?</p>
+            <input
+              autoFocus
+              data-testid="broadcast-goal-input"
+              type="number"
+              value={goalDraft}
+              onChange={(e) => setGoalDraft(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && saveGoal()}
+              className="w-full h-12 bg-black/50 border border-white/20 rounded-2xl px-4 text-white font-mono text-lg outline-none focus:border-[#FF2A9D]"
+              placeholder="5000"
+            />
+            <div className="flex gap-2 mt-4">
+              <button onClick={() => setShowGoalEditor(false)} className="flex-1 h-11 rounded-full bg-white/10 text-white font-bold text-sm">Cancel</button>
+              <button data-testid="broadcast-goal-save" onClick={saveGoal} className="flex-1 h-11 rounded-full brand-gradient text-white font-black text-sm">Set goal</button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -50,6 +50,13 @@ export default function ModelCallRoom() {
         const { data } = await api.get("/model/incoming_calls");
         callData = data.find((c) => c.id === callId) || null;
       } catch {}
+      // Fallback: fetch the call directly (needed for caller.country_code + user_id)
+      if (!callData) {
+        try {
+          const { data } = await api.get(`/model/calls/${callId}`);
+          callData = data;
+        } catch {}
+      }
       setCall(callData || { id: callId, kind: "standard", rate_per_min: 120, caller: {}, model_id: user?.id });
 
       try {
@@ -149,32 +156,37 @@ export default function ModelCallRoom() {
       await agoraRef.current.replaceVideoTrack(newTrack);
       if (localVideoRef.current) { localVideoRef.current.innerHTML = ""; newTrack.play(localVideoRef.current); }
       setFacingMode(next);
-      toast.success(next === "environment" ? "Back camera" : "Front camera");
-    } catch { toast.error("Couldn't switch camera"); }
+      toast.success(next === "environment" ? "📷 Back camera" : "📷 Front camera");
+    } catch (e) {
+      console.warn("camera flip failed", e);
+      toast.error(e?.message || "Couldn't switch camera");
+    }
     finally { setFlipping(false); }
   };
 
   const applyFilter = (k) => { setActiveFilter(k); setShowFilters(false); };
 
-  // Friend request (model → user)
+  // Friend request (model → user) — uses dedicated model-side endpoints
   useEffect(() => {
     if (!call?.user_id) return;
-    api.get(`/friends/${call.user_id}/status`).then((r) => setIsFriend(!!r.data?.is_friend)).catch(() => {});
+    api.get(`/model/friends/${call.user_id}/status`).then((r) => setIsFriend(!!r.data?.is_friend)).catch(() => {});
   }, [call?.user_id]);
 
   const toggleFriend = async () => {
     if (!call?.user_id) return;
     try {
       if (isFriend) {
-        await api.delete(`/friends/${call.user_id}`);
+        await api.delete(`/model/friends/${call.user_id}`);
         setIsFriend(false);
         toast.info("Removed from friends");
       } else {
-        await api.post(`/friends/${call.user_id}`);
+        await api.post(`/model/friends/${call.user_id}`);
         setIsFriend(true);
         toast.success(`Sent friend request 💕`);
       }
-    } catch { toast.error("Failed"); }
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Failed");
+    }
   };
 
   const min = Math.floor(seconds / 60);

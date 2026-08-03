@@ -108,7 +108,12 @@ export default function LiveRoom() {
       setTimeout(() => nav("/app/live"), 1500);
     } else if (event.type === "live_kicked" && event.model_id === modelId) {
       toast.error(`You were removed by the model: ${event.reason || ""}`);
-      setTimeout(() => nav("/app/live"), 1200);
+      // Immediately kill the Agora session so the user can't keep watching
+      try { agoraRef.current?.cleanup?.(); } catch {}
+      agoraRef.current = null;
+      setRemoteConnected(false);
+      setEntered(false);
+      nav("/app/live", { replace: true });
     } else if (event.type === "live_muted" && event.model_id === modelId) {
       setMuted(true);
       toast.warning("You've been muted by the model — gifts still work");
@@ -256,9 +261,28 @@ export default function LiveRoom() {
       </div>
 
       {/* Model name label */}
-      <div className="absolute top-20 left-4 right-4 z-10">
-        <p className="font-display font-black text-white text-2xl drop-shadow-2xl">{session.model.name}</p>
-        <p className="text-white/70 text-xs">{session.model.country}</p>
+      <div className="absolute top-20 left-4 right-4 z-10 flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="font-display font-black text-white text-2xl drop-shadow-2xl truncate">{session.model.name}</p>
+          <p className="text-white/70 text-xs">{session.model.country}</p>
+        </div>
+        {/* Compact tipping goal on the right — doesn't cover the model name */}
+        {goalCoins > 0 && (
+          <div data-testid="live-goal-bar" className="w-[120px] glass rounded-xl px-2.5 py-1.5 shrink-0">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-[9px] uppercase tracking-widest font-black text-white/70">🎯 Goal</span>
+              <span className="text-[9px] text-[#F59E0B] font-mono font-black">
+                {Math.round(Math.min(100, (goalProgress / goalCoins) * 100))}%
+              </span>
+            </div>
+            <div className="h-1 rounded-full bg-white/10 overflow-hidden">
+              <div className="h-full brand-gradient transition-all" style={{ width: `${Math.min(100, (goalProgress / goalCoins) * 100)}%` }} />
+            </div>
+            <p className="text-[9px] text-white/60 mt-1 font-mono truncate">
+              <span className="text-[#F59E0B] font-black">{goalProgress}</span>/{goalCoins} 🪙
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Flying gift */}
@@ -319,22 +343,6 @@ export default function LiveRoom() {
           </div>
         ))}
       </div>
-
-      {/* Tipping goal progress */}
-      {goalCoins > 0 && (
-        <div data-testid="live-goal-bar" className="absolute top-20 right-4 left-4 z-10 glass rounded-2xl px-3 py-2">
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[10px] uppercase tracking-widest font-black text-white/70">🎯 Goal</span>
-            <span className="text-white text-xs font-mono">
-              <span className="text-[#F59E0B] font-black">{goalProgress.toLocaleString()}</span>
-              <span className="text-white/50"> / {goalCoins.toLocaleString()}</span>
-            </span>
-          </div>
-          <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
-            <div className="h-full brand-gradient transition-all" style={{ width: `${Math.min(100, (goalProgress / goalCoins) * 100)}%` }} />
-          </div>
-        </div>
-      )}
 
       {muted && (
         <div className="absolute top-32 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-full bg-red-500/80 text-white text-xs font-bold">
