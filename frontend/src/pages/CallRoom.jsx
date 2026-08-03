@@ -171,7 +171,9 @@ export default function CallRoom() {
     setFlipping(true);
     const next = facingMode === "user" ? "environment" : "user";
     try {
-      const newTrack = await createCameraTrack(next);
+      // Grab the currently-active camera deviceId so we can force a DIFFERENT one
+      const curDev = agoraRef.current?.camTrack?.getMediaStreamTrack?.().getSettings?.().deviceId;
+      const newTrack = await createCameraTrack(next, curDev);
       await agoraRef.current.replaceVideoTrack(newTrack);
       if (localVideoRef.current) {
         localVideoRef.current.innerHTML = "";
@@ -260,10 +262,23 @@ export default function CallRoom() {
   const sendCallMessage = async () => {
     if (!chatText.trim() || !call) return;
     const t = chatText; setChatText("");
+    // Optimistic append so the caller sees their message instantly
+    const optimistic = {
+      id: `tmp-${Date.now()}`,
+      sender: "user",
+      text: t,
+      created_at: new Date().toISOString(),
+      _pending: true,
+    };
+    setCallChat((prev) => [...prev, optimistic]);
     try {
       await api.post(`/messages/${call.model_id}`, { text: t });
       loadCallChat();
-    } catch (e) { toast.error("Send failed"); }
+    } catch (e) {
+      setCallChat((prev) => prev.filter((m) => m.id !== optimistic.id));
+      setChatText(t);
+      toast.error("Send failed");
+    }
   };
 
   const min = Math.floor(seconds / 60);

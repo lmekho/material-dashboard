@@ -56,11 +56,25 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
   const send = async () => {
     if (!text.trim() || !active) return;
     const message = text; setText("");
+    // Optimistic append
+    const optimistic = {
+      id: `tmp-${Date.now()}`,
+      sender: "model",
+      text: message,
+      created_at: new Date().toISOString(),
+      _pending: true,
+    };
+    setThread((prev) => ({ ...prev, messages: [...prev.messages, optimistic] }));
+    setTimeout(() => scrollRef.current?.scrollTo(0, scrollRef.current?.scrollHeight || 0), 60);
     try {
       await api.post(`/model/messages/${active.user_id}`, { text: message });
-      await loadThread(active.user_id);
-      await loadConversations();
-    } catch (e) { toast.error("Send failed"); }
+      loadThread(active.user_id);
+      loadConversations();
+    } catch (e) {
+      setThread((prev) => ({ ...prev, messages: prev.messages.filter((m) => m.id !== optimistic.id) }));
+      setText(message);
+      toast.error("Send failed");
+    }
   };
 
   const startFreeCall = async () => {

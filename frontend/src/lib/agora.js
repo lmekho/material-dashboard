@@ -101,47 +101,57 @@ export async function joinAgoraAsAudience({ appId, channel, token, uid, onRemote
  * Used to switch between front and back cameras during a call.
  *
  * Strategy:
- *   1. Try facingMode constraint first (best on mobile browsers)
- *   2. If that fails or returns the same camera, enumerate devices and pick
- *      a different videoInput deviceId explicitly.
+ *   1. First check what cameras are available. If only one exists → throw a real error.
+ *   2. Try facingMode constraint (best on mobile browsers).
+ *   3. If that fails or returns the same camera, enumerate devices and pick a
+ *      different videoInput deviceId explicitly (by label heuristics).
+ *   4. Last resort: pick any camera that is NOT the currently-active one.
  */
-export async function createCameraTrack(facingMode = "user") {
-  // Try facingMode-based selection first
-  try {
-    return await AgoraRTC.createCameraVideoTrack({
-      encoderConfig: "480p_1",
-      facingMode,
-    });
-  } catch (e) {
-    // Fall through to deviceId enumeration
+export async function createCameraTrack(facingMode = "user", currentDeviceId = null) {
+  // ---- Step 1: enumerate cameras up front ----
+  let cams = [];
+  try { cams = await AgoraRTC.getCameras(); } catch {}
+  if (!cams || cams.length === 0) {
+    // Might be an empty list because permission hasn't been granted yet.
+    // Just try facingMode — if that fails the real error surfaces.
+    try {
+      return await AgoraRTC.createCameraVideoTrack({ encoderConfig: "480p_1", facingMode });
+    } catch (e) {
+      throw new Error("No cameras available on this device");
+    }
+  }
+  if (cams.length === 1) {
+    throw new Error("This device only has one camera");
   }
 
-  // Enumerate cameras and pick one that isn't the currently active one
+  // ---- Step 2: try facingMode first ----
   try {
-    const cams = await AgoraRTC.getCameras();
-    if (!cams || cams.length === 0) throw new Error("No cameras available");
-    if (cams.length === 1) {
-      // Only one physical camera — just re-open it
-      return await AgoraRTC.createCameraVideoTrack({
-        encoderConfig: "480p_1",
-        cameraId: cams[0].deviceId,
-      });
+    const t = await AgoraRTC.createCameraVideoTrack({ encoderConfig: "480p_1", facingMode });
+    // Confirm the resulting camera is not the currently-active one; if it is, fall through
+    const gotDeviceId = t.getMediaStreamTrack?.().getSettings?.().deviceId;
+    if (gotDeviceId && currentDeviceId && gotDeviceId === currentDeviceId) {
+      try { t.close(); } catch {}
+    } else {
+      return t;
     }
-    // Prefer a camera whose label hints back/front
-    const preferBack = facingMode === "environment";
-    const target = cams.find((c) => {
-      const lbl = (c.label || "").toLowerCase();
-      return preferBack
-        ? /back|rear|environment/.test(lbl)
-        : /front|user|face/.test(lbl);
-    }) || cams[cams.length - 1]; // fallback: pick the OTHER camera
-    return await AgoraRTC.createCameraVideoTrack({
-      encoderConfig: "480p_1",
-      cameraId: target.deviceId,
-    });
-  } catch (e) {
-    throw e;
+  } catch {
+    // continue to explicit deviceId path
   }
+
+  // ---- Step 3: label-hint match ----
+  const preferBack = facingMode === "environment";
+  const target = cams.find((c) => {
+    const lbl = (c.label || "").toLowerCase();
+    return preferBack
+      ? /back|rear|environment/.test(lbl)
+      : /front|user|face/.test(lbl);
+  }) || cams.find((c) => c.deviceId !== currentDeviceId) // fallback: pick a DIFFERENT camera
+     || cams[cams.length - 1];
+
+  return await AgoraRTC.createCameraVideoTrack({
+    encoderConfig: "480p_1",
+    cameraId: target.deviceId,
+  });
 }
 
 /**

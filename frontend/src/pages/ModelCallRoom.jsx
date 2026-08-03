@@ -138,10 +138,23 @@ export default function ModelCallRoom() {
   const sendCallMessage = async () => {
     if (!chatText.trim() || !call) return;
     const t = chatText; setChatText("");
+    // Optimistic append so the model sees her message instantly
+    const optimistic = {
+      id: `tmp-${Date.now()}`,
+      sender: "model",
+      text: t,
+      created_at: new Date().toISOString(),
+      _pending: true,
+    };
+    setCallChat((prev) => [...prev, optimistic]);
     try {
       await api.post(`/model/messages/${call.user_id}`, { text: t });
       loadCallChat();
-    } catch (e) { toast.error("Send failed"); }
+    } catch (e) {
+      setCallChat((prev) => prev.filter((m) => m.id !== optimistic.id));
+      setChatText(t);
+      toast.error("Send failed");
+    }
   };
 
   const toggleMute = async () => { const n = !muted; setMuted(n); await agoraRef.current?.micTrack?.setEnabled(!n); };
@@ -152,7 +165,8 @@ export default function ModelCallRoom() {
     setFlipping(true);
     const next = facingMode === "user" ? "environment" : "user";
     try {
-      const newTrack = await createCameraTrack(next);
+      const curDev = agoraRef.current?.camTrack?.getMediaStreamTrack?.().getSettings?.().deviceId;
+      const newTrack = await createCameraTrack(next, curDev);
       await agoraRef.current.replaceVideoTrack(newTrack);
       if (localVideoRef.current) { localVideoRef.current.innerHTML = ""; newTrack.play(localVideoRef.current); }
       setFacingMode(next);

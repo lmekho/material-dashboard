@@ -70,6 +70,12 @@ function ProtectedShell({ hideChrome = false }) {
       if (document.hidden) {
         showOsNotification("🎫 Support replied", (event.message || "").slice(0, 120));
       }
+    } else if (event.type === "session_killed") {
+      toast.error(`⛔ ${event.reason || "Your session was terminated"}`);
+      setTimeout(() => {
+        localStorage.removeItem("gm_token");
+        window.location.href = "/login";
+      }, 1500);
     }
   });
 

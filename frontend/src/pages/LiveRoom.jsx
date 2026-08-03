@@ -96,6 +96,9 @@ export default function LiveRoom() {
     if (!event) return;
     if (event.model_id && event.model_id !== modelId) return;
     if (event.type === "live_message") {
+      // Skip echoing our own text messages back (we already added them optimistically)
+      // Still receive our OWN gift events (server needs to render the flying animation).
+      if (event.user_id && user?.id && event.user_id === user.id && !event.gift) return;
       setFeed((f) => [...f, event].slice(-100));
       if (event.gift) triggerFlyingGift(event.gift.emoji);
     } else if (event.type === "live_viewer_joined") {
@@ -135,9 +138,21 @@ export default function LiveRoom() {
   const sendText = async () => {
     if (!text.trim()) return;
     const t = text; setText("");
+    // Optimistically append so the sender sees their own message immediately
+    const optimistic = {
+      _id: `tmp-${Date.now()}`,
+      user_id: user?.id,
+      user_name: user?.display_name || (user?.email || "").split("@")[0] || "You",
+      text: t,
+      created_at: new Date().toISOString(),
+      _pending: true,
+    };
+    setFeed((f) => [...f, optimistic].slice(-100));
     try {
       await api.post(`/live/${modelId}/message`, { text: t });
     } catch (e) {
+      setFeed((f) => f.filter((m) => m._id !== optimistic._id));
+      setText(t);
       toast.error(e.response?.data?.detail || "Send failed");
     }
   };

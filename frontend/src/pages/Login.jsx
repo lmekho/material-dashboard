@@ -35,16 +35,31 @@ export default function Login() {
 
   const handleGoogle = async () => {
     setLoading(true);
-    // MOCK Google auth — in production, integrate Google Identity Services
-    const fakeEmail = `google_user_${Math.floor(Math.random() * 100000)}@gmail.com`;
+    // MOCK Google auth — in production, integrate Google Identity Services.
+    // Persist a fake identity per browser so the same person keeps the same account
+    // (fixes "everyone shows up as Google User" in live-room chat).
+    let mockedEmail = localStorage.getItem("gm_mock_google_email");
+    let mockedName = localStorage.getItem("gm_mock_google_name");
+    if (!mockedEmail) {
+      const seed = Math.floor(Math.random() * 900000) + 100000; // 6-digit
+      const funNames = [
+        "Alex", "Jordan", "Taylor", "Casey", "Riley", "Morgan",
+        "Sam", "Jamie", "Sky", "Quinn", "River", "Reese",
+      ];
+      const nick = funNames[Math.floor(Math.random() * funNames.length)];
+      mockedEmail = `${nick.toLowerCase()}.${seed}@gmail.com`;
+      mockedName = `${nick} ${seed.toString().slice(-3)}`;
+      localStorage.setItem("gm_mock_google_email", mockedEmail);
+      localStorage.setItem("gm_mock_google_name", mockedName);
+    }
     try {
       const { data } = await api.post("/auth/google", {
-        email: fakeEmail,
-        name: "Google User",
-        picture: `https://api.dicebear.com/7.x/avataaars/svg?seed=${fakeEmail}`,
+        email: mockedEmail,
+        name: mockedName,
+        picture: `https://api.dicebear.com/7.x/avataaars/svg?seed=${mockedEmail}`,
       });
       setSession(data.token, data.user);
-      toast.success("Signed in with Google");
+      toast.success(`Signed in as ${mockedName}`);
       nav("/app/discover");
     } catch (err) {
       toast.error("Google sign-in failed");

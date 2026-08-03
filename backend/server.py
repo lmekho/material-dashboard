@@ -152,13 +152,38 @@ def decode_token(token: str) -> dict:
     except Exception as e:
         raise HTTPException(401, f"Invalid token: {e}")
 
-async def current_user(authorization: Optional[str] = Header(None)) -> dict:
+async def current_user(request: Request, authorization: Optional[str] = Header(None)) -> dict:
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(401, "Missing token")
     data = decode_token(authorization.split(" ", 1)[1])
     user = await db.users.find_one({"id": data["sub"]}, {"_id": 0})
     if not user:
         raise HTTPException(401, "User not found")
+    # Re-check IP blacklist on every request so an admin block kicks live sessions
+    ip = client_ip(request)
+    if ip and ip != user.get("last_ip"):
+        # New IP → refresh last_ip and check
+        geo = geolocate_ip(ip)
+        block = await is_ip_blocked(ip, geo.get("asn"))
+        if block:
+            # Also tear down their WS so they lose real-time
+            try:
+                for ws in list(manager.user_conns.get(user["id"], [])):
+                    try: await ws.close(code=4403)
+                    except Exception: pass
+            except Exception: pass
+            raise HTTPException(403, f"Access denied · IP blocked ({block.get('reason') or 'security policy'})")
+        await db.users.update_one({"id": user["id"]}, {"$set": {"last_ip": ip, "last_seen_at": now_iso()}})
+    elif ip:
+        # Same IP as last time — still check the blacklist (in case it was added since login)
+        block = await is_ip_blocked(ip, user.get("last_asn"))
+        if block:
+            try:
+                for ws in list(manager.user_conns.get(user["id"], [])):
+                    try: await ws.close(code=4403)
+                    except Exception: pass
+            except Exception: pass
+            raise HTTPException(403, f"Access denied · IP blocked ({block.get('reason') or 'security policy'})")
     return user
 
 async def require_admin(user=Depends(current_user)):
@@ -1065,6 +1090,25 @@ async def create_ip_block(body: dict, _=Depends(require_admin)):
         "created_at": now_iso(),
     }
     await db.ip_blocks.insert_one(doc); doc.pop("_id", None)
+    # Immediately kick any active sessions whose last_ip now matches the block
+    try:
+        cursor = db.users.find({"last_ip": {"$exists": True}}, {"_id": 0, "id": 1, "last_ip": 1, "signup_asn": 1, "last_asn": 1})
+        affected_ids = []
+        async for u in cursor:
+            u_ip = u.get("last_ip"); u_asn = u.get("last_asn") or u.get("signup_asn")
+            b = await is_ip_blocked(u_ip, u_asn)
+            if b:
+                affected_ids.append(u["id"])
+        for uid in affected_ids:
+            # Notify then close WebSockets so the client immediately loses real-time
+            for ws in list(manager.user_conns.get(uid, [])):
+                try: await ws.send_json({"type": "session_killed", "reason": "IP blocked by admin"})
+                except Exception: pass
+                try: await ws.close(code=4403)
+                except Exception: pass
+        doc["sessions_killed"] = len(affected_ids)
+    except Exception as e:
+        logger.warning(f"IP block session sweep failed: {e}")
     return doc
 
 @api.delete("/admin/ip_blocks/{block_id}")

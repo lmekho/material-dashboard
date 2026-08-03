@@ -59,10 +59,24 @@ export default function Chat() {
   const send = async () => {
     if (!text.trim()) return;
     const t = text; setText("");
+    // Optimistically append the message so it's visible instantly
+    const optimistic = {
+      id: `tmp-${Date.now()}`,
+      sender: "user",
+      text: t,
+      created_at: new Date().toISOString(),
+      _pending: true,
+    };
+    setThread((prev) => ({ ...prev, messages: [...prev.messages, optimistic] }));
+    scrollToBottom();
     try {
       await api.post(`/messages/${modelId}`, { text: t });
-      await load();
+      // Silently reconcile with server (removes the _pending flag)
+      load();
     } catch (e) {
+      // Roll back the optimistic message
+      setThread((prev) => ({ ...prev, messages: prev.messages.filter((m) => m.id !== optimistic.id) }));
+      setText(t);
       toast.error(e.response?.data?.detail || "Could not send");
     }
   };
