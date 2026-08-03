@@ -30,6 +30,9 @@ export default function LiveRoom() {
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [flying, setFlying] = useState(null);
   const [hearts, setHearts] = useState([]);
+  const [muted, setMuted] = useState(false);
+  const [goalCoins, setGoalCoins] = useState(0);
+  const [goalProgress, setGoalProgress] = useState(0);
 
   const remoteRef = useRef(null);
   const agoraRef = useRef(null);
@@ -63,6 +66,8 @@ export default function LiveRoom() {
       if (!skipCharge) await refreshWallet();
       setEntered(true);
       setViewerCount(data.viewer_count);
+      setGoalCoins(session?.goal_coins || 0);
+      setGoalProgress(session?.goal_progress || 0);
       if (data.charged > 0) toast.success(`Joined · −${data.charged} coins`);
       // Join Agora as audience
       if (data.agora?.app_id) {
@@ -101,6 +106,15 @@ export default function LiveRoom() {
     } else if (event.type === "live_ended") {
       toast.info("The model ended the broadcast");
       setTimeout(() => nav("/app/live"), 1500);
+    } else if (event.type === "live_kicked" && event.model_id === modelId) {
+      toast.error(`You were removed by the model: ${event.reason || ""}`);
+      setTimeout(() => nav("/app/live"), 1200);
+    } else if (event.type === "live_muted" && event.model_id === modelId) {
+      setMuted(true);
+      toast.warning("You've been muted by the model — gifts still work");
+    } else if (event.type === "live_goal_progress" && event.model_id === modelId) {
+      setGoalCoins(event.goal_coins);
+      setGoalProgress(event.goal_progress);
     }
   });
 
@@ -305,6 +319,28 @@ export default function LiveRoom() {
           </div>
         ))}
       </div>
+
+      {/* Tipping goal progress */}
+      {goalCoins > 0 && (
+        <div data-testid="live-goal-bar" className="absolute top-20 right-4 left-4 z-10 glass rounded-2xl px-3 py-2">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[10px] uppercase tracking-widest font-black text-white/70">🎯 Goal</span>
+            <span className="text-white text-xs font-mono">
+              <span className="text-[#F59E0B] font-black">{goalProgress.toLocaleString()}</span>
+              <span className="text-white/50"> / {goalCoins.toLocaleString()}</span>
+            </span>
+          </div>
+          <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+            <div className="h-full brand-gradient transition-all" style={{ width: `${Math.min(100, (goalProgress / goalCoins) * 100)}%` }} />
+          </div>
+        </div>
+      )}
+
+      {muted && (
+        <div className="absolute top-32 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-full bg-red-500/80 text-white text-xs font-bold">
+          🔇 You are muted by the model — you can still send gifts
+        </div>
+      )}
 
       {/* Composer + gift */}
       <div className="absolute bottom-4 left-3 right-3 z-20 flex items-center gap-2">

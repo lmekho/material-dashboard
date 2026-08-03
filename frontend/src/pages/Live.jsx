@@ -1,19 +1,35 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { Broadcast, VideoCamera, Lock } from "@phosphor-icons/react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
+import { useAppWebSocket } from "@/lib/useAppWebSocket";
 
 export default function Live() {
   const [models, setModels] = useState([]);
   const nav = useNavigate();
   const { refreshWallet } = useAuth();
 
-  useEffect(() => {
-    api.get("/live/sessions").then((r) => setModels(r.data));
+  const load = useCallback(() => {
+    api.get("/live/sessions").then((r) => setModels(r.data)).catch(() => {});
   }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  // Real-time refresh: any model going live/offline updates this list without a manual refresh
+  useAppWebSocket((event) => {
+    if (!event) return;
+    if (
+      event.type === "live_started" ||
+      event.type === "live_ended" ||
+      event.type === "busy_state" ||
+      event.type === "presence"
+    ) {
+      load();
+    }
+  });
 
   const requestPrivate = async (modelId) => {
     try {

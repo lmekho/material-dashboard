@@ -8,7 +8,7 @@ import {
   Broadcast, Coins, VideoCamera, Gift, ChatCircleDots,
   SignOut, Star, Lock, Phone, Sparkle, Bank, CurrencyBtc, ArrowRight,
   ShieldCheck, Warning, Camera, Trash, ImageSquare, CreditCard, UploadSimple,
-  Power,
+  Power, Ticket,
 } from "@phosphor-icons/react";
 import { API } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -287,6 +287,14 @@ export default function ModelDashboard() {
           >
             <Broadcast size={16} weight={me.is_live ? "fill" : "regular"} />
             {me.is_live ? "LIVE" : "Go Live"}
+          </button>
+          <button
+            data-testid="model-support"
+            onClick={() => nav("/model/support")}
+            className="w-10 h-10 grid place-items-center rounded-full bg-white/5 border border-white/10"
+            title="Support"
+          >
+            <Ticket size={18} className="text-white/70" />
           </button>
           <button
             data-testid="model-logout"

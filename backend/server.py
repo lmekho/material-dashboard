@@ -657,7 +657,12 @@ async def startup():
 async def register(body: RegisterIn, request: Request):
     if await db.users.find_one({"email": body.email}):
         raise HTTPException(400, "Email already registered")
-    geo = geolocate_ip(client_ip(request))
+    ip = client_ip(request)
+    geo = geolocate_ip(ip)
+    # IP blacklist gate — same rules as login
+    block = await is_ip_blocked(ip, geo.get("asn"))
+    if block:
+        raise HTTPException(403, f"Access denied · IP blocked ({block.get('reason') or 'security policy'})")
     user = {
         "id": str(uuid.uuid4()),
         "email": body.email,
@@ -668,9 +673,13 @@ async def register(body: RegisterIn, request: Request):
         "coins": SIGNUP_BONUS,
         "provider": "email",
         "signup_ip": geo["ip"],
+        "last_ip": geo["ip"],
+        "last_seen_at": now_iso(),
         "country": geo["country"],
         "country_code": geo["country_code"],
         "city": geo["city"],
+        "signup_asn": geo.get("asn"),
+        "signup_isp": geo.get("isp"),
         "created_at": now_iso(),
     }
     await db.users.insert_one(user)
@@ -813,10 +822,33 @@ async def list_models(filter: Optional[str] = None, q: Optional[str] = None, inc
     return docs
 
 @api.get("/models/{model_id}")
-async def get_model(model_id: str):
+async def get_model(model_id: str, lang: Optional[str] = None):
     m = await db.models.find_one({"id": model_id}, {"_id": 0, "password_hash": 0})
     if not m:
         raise HTTPException(404, "Model not found")
+    # Auto-translate the bio (+ any photo captions) into `lang` when it differs from the model's primary lang
+    if lang:
+        tgt = _norm_lang(lang)
+        src = _norm_lang(m.get("primary_language") or _model_primary_lang(m))
+        if tgt != src and m.get("bio"):
+            tr = await translate_text(m["bio"], src, tgt)
+            if tr.get("translated") and tr["translated"] != m["bio"]:
+                m["bio_original"] = m["bio"]
+                m["bio"] = tr["translated"]
+                m["bio_source_lang"] = src
+                m["bio_target_lang"] = tgt
+        # Translate photo gallery captions (skip if gallery is just an array of URL strings)
+        gallery = m.get("gallery") or []
+        for photo in gallery:
+            if not isinstance(photo, dict):
+                continue
+            cap = photo.get("caption")
+            if cap and tgt != src:
+                tr = await translate_text(cap, src, tgt)
+                if tr.get("translated") and tr["translated"] != cap:
+                    photo["caption_original"] = cap
+                    photo["caption"] = tr["translated"]
+        m["gallery"] = gallery
     return m
 
 @api.get("/models/live/all")
@@ -1254,6 +1286,10 @@ async def model_toggle_live(m=Depends(current_model)):
             "model_id": m["id"],
             "channel": f"live-{uuid.uuid4().hex[:12]}",
             "entry_price": int(m.get("live_entry_price") or LIVE_ENTRY_PRICE_DEFAULT),
+            "goal_coins": int(m.get("live_goal_coins") or 0),
+            "goal_progress": 0,
+            "banned_users": [],
+            "muted_users": [],
             "started_at": now_iso(),
             "viewers": [],
             "status": "live",
@@ -1262,24 +1298,29 @@ async def model_toggle_live(m=Depends(current_model)):
         updates["live_session_id"] = session["id"]
         updates["live_channel"] = session["channel"]
     else:
-        # End the current session
         sid = m.get("live_session_id")
         if sid:
             await db.live_sessions.update_one({"id": sid}, {"$set": {"status": "ended", "ended_at": now_iso()}})
-            # Notify all viewers the stream ended
             sess = await db.live_sessions.find_one({"id": sid}, {"_id": 0})
             for vid in (sess or {}).get("viewers", []):
                 await manager.send_to_user(vid, {"type": "live_ended", "model_id": m["id"]})
         updates["live_session_id"] = None
         updates["live_channel"] = None
     await db.models.update_one({"id": m["id"]}, {"$set": updates})
-    # Return Agora publisher token when going live so the model can broadcast
+    # Broadcast to ALL users so the Live page + Discover refresh in real time
+    await manager.broadcast_users({
+        "type": "live_started" if new_status else "live_ended",
+        "model_id": m["id"],
+        "model_name": m.get("name"),
+        "photo_url": m.get("photo_url"),
+    })
     resp = {"is_live": new_status, "is_online": updates.get("is_online", m.get("is_online", True))}
     if new_status:
         uid = int(str(uuid.uuid4().int)[:9])
         resp["session_id"] = updates["live_session_id"]
         resp["channel"] = updates["live_channel"]
         resp["entry_price"] = int(m.get("live_entry_price") or LIVE_ENTRY_PRICE_DEFAULT)
+        resp["goal_coins"] = int(m.get("live_goal_coins") or 0)
         resp["agora"] = {
             "app_id": os.environ.get("AGORA_APP_ID", ""),
             "token": build_agora_token(updates["live_channel"], uid),
@@ -1305,6 +1346,8 @@ async def get_live_session(model_id: str, user=Depends(current_user)):
         "session_id": session["id"],
         "entry_price": session.get("entry_price", LIVE_ENTRY_PRICE_DEFAULT),
         "viewer_count": len(session.get("viewers", [])),
+        "goal_coins": session.get("goal_coins", 0),
+        "goal_progress": session.get("goal_progress", 0),
         "already_in": already_in,
         "user_coins": user.get("coins", 0),
     }
@@ -1374,6 +1417,10 @@ async def live_room_message(model_id: str, body: LiveMessageIn, user=Depends(cur
     session = await db.live_sessions.find_one({"id": sid}) if sid else None
     if not session or user["id"] not in session.get("viewers", []):
         raise HTTPException(403, "Join the live room first")
+    if user["id"] in session.get("banned_users", []):
+        raise HTTPException(403, "You have been banned from this live room")
+    if user["id"] in session.get("muted_users", []) and body.text and not body.gift_id:
+        raise HTTPException(403, "You are muted in this room — gifts still work")
 
     gift_meta = None
     if body.gift_id:
@@ -1385,6 +1432,8 @@ async def live_room_message(model_id: str, body: LiveMessageIn, user=Depends(cur
             raise HTTPException(402, "Insufficient coins")
         await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -gift["cost"]}})
         await db.models.update_one({"id": model_id}, {"$inc": {"total_earnings_coins": int(gift["cost"] * MODEL_SHARE)}})
+        # Bump tipping-goal progress for this session
+        await db.live_sessions.update_one({"id": sid}, {"$inc": {"goal_progress": gift["cost"]}})
         gift_meta = gift
         await db.gifts.insert_one({
             "id": str(uuid.uuid4()),
@@ -1413,7 +1462,69 @@ async def live_room_message(model_id: str, body: LiveMessageIn, user=Depends(cur
     await manager.send_to_model(model_id, payload)
     for vid in session.get("viewers", []):
         await manager.send_to_user(vid, payload)
+    if gift_meta:
+        # Refresh goal progress reactively
+        fresh = await db.live_sessions.find_one({"id": sid}, {"_id": 0})
+        goal_evt = {
+            "type": "live_goal_progress",
+            "model_id": model_id,
+            "goal_coins": fresh.get("goal_coins", 0),
+            "goal_progress": fresh.get("goal_progress", 0),
+        }
+        await manager.send_to_model(model_id, goal_evt)
+        for vid in session.get("viewers", []):
+            await manager.send_to_user(vid, goal_evt)
     return {"sent": True}
+
+@api.post("/model/live/goal")
+async def model_set_live_goal(body: dict, m=Depends(current_model)):
+    """Model updates her tipping goal for the CURRENT live session AND default for future sessions."""
+    goal = max(0, int(body.get("goal_coins") or 0))
+    await db.models.update_one({"id": m["id"]}, {"$set": {"live_goal_coins": goal}})
+    sid = m.get("live_session_id")
+    if sid:
+        await db.live_sessions.update_one({"id": sid}, {"$set": {"goal_coins": goal}})
+        # Broadcast to viewers so progress bar re-renders
+        sess = await db.live_sessions.find_one({"id": sid}, {"_id": 0})
+        payload = {
+            "type": "live_goal_progress",
+            "model_id": m["id"],
+            "goal_coins": goal,
+            "goal_progress": (sess or {}).get("goal_progress", 0),
+        }
+        for vid in (sess or {}).get("viewers", []):
+            await manager.send_to_user(vid, payload)
+    return {"goal_coins": goal}
+
+@api.post("/model/live/ban_user/{user_id}")
+async def model_ban_user_in_live(user_id: str, m=Depends(current_model)):
+    """Ban a viewer from the current live session — kicks them + adds to banlist."""
+    sid = m.get("live_session_id")
+    if not sid:
+        raise HTTPException(400, "Not currently live")
+    await db.live_sessions.update_one({"id": sid}, {
+        "$addToSet": {"banned_users": user_id},
+        "$pull": {"viewers": user_id},
+    })
+    await manager.send_to_user(user_id, {"type": "live_kicked", "model_id": m["id"], "reason": "banned"})
+    return {"banned": user_id}
+
+@api.post("/model/live/mute_user/{user_id}")
+async def model_mute_user_in_live(user_id: str, m=Depends(current_model)):
+    sid = m.get("live_session_id")
+    if not sid:
+        raise HTTPException(400, "Not currently live")
+    await db.live_sessions.update_one({"id": sid}, {"$addToSet": {"muted_users": user_id}})
+    await manager.send_to_user(user_id, {"type": "live_muted", "model_id": m["id"]})
+    return {"muted": user_id}
+
+@api.post("/model/live/unmute_user/{user_id}")
+async def model_unmute_user_in_live(user_id: str, m=Depends(current_model)):
+    sid = m.get("live_session_id")
+    if not sid:
+        raise HTTPException(400, "Not currently live")
+    await db.live_sessions.update_one({"id": sid}, {"$pull": {"muted_users": user_id}})
+    return {"unmuted": user_id}
 
 @api.get("/live/{model_id}/viewers")
 async def list_live_viewers(model_id: str, m=Depends(current_model)):
@@ -1462,7 +1573,14 @@ async def model_incoming_calls(m=Depends(current_model)):
     out = []
     for c in calls:
         u = await db.users.find_one({"id": c["user_id"]}, {"_id": 0, "password_hash": 0})
-        c["caller"] = {"display_name": u.get("display_name") if u else "User", "avatar_url": u.get("avatar_url") if u else None}
+        c["caller"] = {
+            "id": u.get("id") if u else None,
+            "display_name": u.get("display_name") if u else "User",
+            "avatar_url": u.get("avatar_url") if u else None,
+            "country": u.get("country") if u else None,
+            "country_code": u.get("country_code") if u else None,
+            "city": u.get("city") if u else None,
+        }
         # Agora token for the model to join
         uid = int(str(uuid.uuid4().int)[:9])
         c["agora"] = {
@@ -2602,6 +2720,56 @@ async def model_admin_message_read(msg_id: str, m=Depends(current_model)):
     return {"ok": True}
 
 # ---------- Support Tickets ----------
+@api.post("/model/tickets")
+async def model_create_ticket(body: TicketIn, m=Depends(current_model)):
+    """Model raises a support ticket (parallel to user's /tickets endpoint)."""
+    ticket = {
+        "id": str(uuid.uuid4()),
+        "user_id": m["id"],  # store under user_id (unified index); flag as model source
+        "user_email": m.get("login_email"),
+        "user_name": m.get("name"),
+        "user_role": "model",
+        "subject": body.subject,
+        "category": body.category,
+        "status": "open",
+        "created_at": now_iso(),
+        "updated_at": now_iso(),
+        "messages": [{
+            "id": str(uuid.uuid4()),
+            "sender": "model",
+            "sender_id": m["id"],
+            "sender_name": m.get("name"),
+            "text": body.body,
+            "created_at": now_iso(),
+        }],
+    }
+    await db.tickets.insert_one(ticket); ticket.pop("_id", None)
+    return ticket
+
+@api.get("/model/tickets")
+async def model_list_tickets(m=Depends(current_model)):
+    docs = await db.tickets.find({"user_id": m["id"], "user_role": "model"}, {"_id": 0}).sort("updated_at", -1).to_list(100)
+    return docs
+
+@api.post("/model/tickets/{ticket_id}/reply")
+async def model_reply_ticket(ticket_id: str, body: TicketReplyIn, m=Depends(current_model)):
+    t = await db.tickets.find_one({"id": ticket_id})
+    if not t or t.get("user_id") != m["id"]:
+        raise HTTPException(404, "Not found")
+    msg = {
+        "id": str(uuid.uuid4()),
+        "sender": "model",
+        "sender_id": m["id"],
+        "sender_name": m.get("name"),
+        "text": body.message,
+        "created_at": now_iso(),
+    }
+    await db.tickets.update_one(
+        {"id": ticket_id},
+        {"$push": {"messages": msg}, "$set": {"status": "open", "updated_at": now_iso()}}
+    )
+    return {"ok": True}
+
 @api.post("/tickets")
 async def create_ticket(body: TicketIn, user=Depends(current_user)):
     ticket = {

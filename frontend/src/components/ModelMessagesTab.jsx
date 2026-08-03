@@ -232,17 +232,27 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
           onClick={() => openThread(c)}
           className="w-full flex items-center gap-3 px-4 py-3 hover:bg-white/[0.03] border-b border-white/[0.03] last:border-0"
         >
-          <img
-            src={c.user.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${c.user.email}`}
-            className="w-12 h-12 rounded-full object-cover"
-            alt=""
-          />
+          <div className="relative shrink-0">
+            <img
+              src={c.user.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${c.user.email}`}
+              className={`w-12 h-12 rounded-full object-cover ring-2 ${c.user.is_online ? "ring-[#00E676]/70" : "ring-white/15"}`}
+              alt=""
+            />
+            {c.user.is_online && (
+              <span data-testid={`user-online-dot-${c.user.id}`} className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#00E676] ring-2 ring-[#050507] animate-pulse" />
+            )}
+          </div>
           <div className="flex-1 min-w-0 text-left">
             <div className="flex justify-between">
               <p className="font-bold text-white truncate flex items-center gap-1">
                 {c.user.display_name || c.user.email}
                 {c.user.country_code && (
                   <img src={`https://flagcdn.com/w20/${c.user.country_code}.png`} alt="" className="w-3.5 h-2.5 ml-1" />
+                )}
+                {c.user.is_online ? (
+                  <span data-testid={`user-online-label-${c.user.id}`} className="text-[9px] font-bold text-[#00E676] uppercase ml-1">Online</span>
+                ) : (
+                  <span data-testid={`user-offline-label-${c.user.id}`} className="text-[9px] font-bold text-white/40 uppercase ml-1">Offline</span>
                 )}
               </p>
               <p className="text-white/40 text-xs">{new Date(c.last_at).toLocaleDateString()}</p>

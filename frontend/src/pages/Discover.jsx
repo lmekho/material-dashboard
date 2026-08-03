@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import ModelCard from "@/components/ModelCard";
 import { Trophy } from "@phosphor-icons/react";
+import { useAppWebSocket } from "@/lib/useAppWebSocket";
 
 const FILTERS = [
   { id: "for_you", label: "For You" },
@@ -24,6 +25,17 @@ export default function Discover() {
     setLoading(true);
     api.get(`/models?filter=${filter}`).then((r) => setModels(r.data)).finally(() => setLoading(false));
   }, [filter]);
+
+  const refreshList = useCallback(() => {
+    api.get(`/models?filter=${filter}`).then((r) => setModels(r.data)).catch(() => {});
+  }, [filter]);
+
+  useAppWebSocket((event) => {
+    if (!event) return;
+    if (event.type === "live_started" || event.type === "live_ended" || event.type === "busy_state" || event.type === "presence") {
+      refreshList();
+    }
+  });
 
   return (
     <div className="pb-24">

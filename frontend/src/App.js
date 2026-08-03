@@ -14,6 +14,7 @@ import Live from "@/pages/Live";
 import LiveRoom from "@/pages/LiveRoom";
 import BroadcastRoom from "@/pages/BroadcastRoom";
 import Leaderboard from "@/pages/Leaderboard";
+import GiftSoundPlayer from "@/components/GiftSoundPlayer";
 import FirstImpressions from "@/pages/FirstImpressions";
 import Messages from "@/pages/Messages";
 import Chat from "@/pages/Chat";
@@ -90,6 +91,7 @@ function ProtectedShell({ hideChrome = false }) {
       {!hideChrome && <TopBar />}
       <Outlet />
       {!hideChrome && <BottomNav />}
+      <GiftSoundPlayer />
       <IncomingCallModal
         call={modelCall ? {
           call_id: modelCall.call_id,
@@ -181,6 +183,7 @@ function App() {
             <Route path="/model/onboarding" element={<ModelOnboarding />} />
             <Route path="/model/call/:callId" element={<ModelCallRoom />} />
             <Route path="/model/broadcast" element={<BroadcastRoom />} />
+            <Route path="/model/support" element={<Support />} />
           </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />

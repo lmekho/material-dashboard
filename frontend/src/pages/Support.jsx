@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { useAuth } from "@/context/AuthContext";
 
 const CATEGORIES = [
   { id: "general", label: "General" },
@@ -16,8 +17,20 @@ const CATEGORIES = [
   { id: "abuse", label: "Abuse" },
 ];
 
+const MODEL_CATEGORIES = [
+  { id: "general", label: "General" },
+  { id: "payout", label: "Payout" },
+  { id: "technical", label: "Technical" },
+  { id: "kyc", label: "KYC / verification" },
+  { id: "user_report", label: "Report a user" },
+];
+
 export default function Support() {
   const nav = useNavigate();
+  const { user } = useAuth();
+  const isModel = user?.role === "model";
+  const base = isModel ? "/model/tickets" : "/tickets";
+  const cats = isModel ? MODEL_CATEGORIES : CATEGORIES;
   const [tickets, setTickets] = useState([]);
   const [active, setActive] = useState(null);
   const [newSubject, setNewSubject] = useState("");
@@ -27,7 +40,7 @@ export default function Support() {
   const [reply, setReply] = useState("");
 
   const load = async () => {
-    const { data } = await api.get("/tickets");
+    const { data } = await api.get(base);
     setTickets(data);
     if (active) {
       const fresh = data.find((t) => t.id === active.id);
@@ -43,7 +56,7 @@ export default function Support() {
       return;
     }
     setCreating(false);
-    const { data } = await api.post("/tickets", {
+    const { data } = await api.post(base, {
       subject: newSubject, body: newBody, category: newCategory,
     });
     toast.success("Ticket created");
@@ -54,7 +67,7 @@ export default function Support() {
 
   const send = async () => {
     if (!reply.trim() || !active) return;
-    await api.post(`/tickets/${active.id}/reply`, { message: reply });
+    await api.post(`${base}/${active.id}/reply`, { message: reply });
     setReply("");
     await load();
   };
@@ -138,7 +151,7 @@ export default function Support() {
           <div>
             <label className="text-white/50 text-[11px] uppercase tracking-widest font-bold">Category</label>
             <div className="flex gap-2 flex-wrap mt-1">
-              {CATEGORIES.map((c) => (
+              {cats.map((c) => (
                 <button
                   key={c.id}
                   data-testid={`cat-${c.id}`}

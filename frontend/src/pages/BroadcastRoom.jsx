@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 import {
   X, Broadcast, Users, Coins, Heart, PaperPlaneRight, Sparkle,
+  Microphone, MicrophoneSlash, Prohibit, SpeakerSimpleSlash, Target,
 } from "@phosphor-icons/react";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import { joinAgoraChannel } from "@/lib/agora";
@@ -22,12 +23,16 @@ export default function BroadcastRoom() {
   const location = useLocation();
   const passed = location.state || {};
 
-  const [session, setSession] = useState(passed); // { session_id, channel, agora, entry_price }
+  const [session, setSession] = useState(passed);
   const [feed, setFeed] = useState([]);
   const [viewers, setViewers] = useState({ count: 0, viewers: [] });
   const [text, setText] = useState("");
   const [flying, setFlying] = useState(null);
   const [earnings, setEarnings] = useState(0);
+  const [muted, setMuted] = useState(false);
+  const [goalCoins, setGoalCoins] = useState(passed?.goal_coins || 0);
+  const [goalProgress, setGoalProgress] = useState(0);
+  const [showViewerMenu, setShowViewerMenu] = useState(null);
   const remoteRef = useRef(null); // not used, but keep ref for API symmetry
   const localRef = useRef(null);
   const agoraRef = useRef(null);
@@ -105,10 +110,49 @@ export default function BroadcastRoom() {
       setViewers((v) => ({ ...v, count: v.count + 1 }));
       setEarnings((e) => e + Math.floor((event.coins || 0) / 2));
       setFeed((f) => [...f, { system: true, text: `${event.user_name} entered the room 💫`, created_at: new Date().toISOString() }].slice(-100));
+      loadViewers();
     } else if (event.type === "live_viewer_left") {
       setViewers((v) => ({ ...v, count: Math.max(0, v.count - 1) }));
+      loadViewers();
+    } else if (event.type === "live_goal_progress" && event.model_id === passed.model_id) {
+      setGoalCoins(event.goal_coins);
+      setGoalProgress(event.goal_progress);
     }
   });
+
+  const toggleMute = async () => {
+    const next = !muted;
+    setMuted(next);
+    await agoraRef.current?.micTrack?.setEnabled(!next);
+    toast.info(next ? "🔇 Mic muted" : "🎙️ Mic on");
+  };
+
+  const setGoal = async () => {
+    const raw = window.prompt(`Set your tipping goal for this stream (coins). Current: ${goalCoins}`, String(goalCoins || 5000));
+    const g = parseInt(raw);
+    if (isNaN(g) || g < 0) return;
+    try {
+      await api.post("/model/live/goal", { goal_coins: g });
+      setGoalCoins(g);
+      toast.success(`🎯 Goal set to ${g.toLocaleString()} coins`);
+    } catch (e) {
+      toast.error("Failed");
+    }
+  };
+
+  const banViewer = async (uid, name) => {
+    if (!window.confirm(`Ban ${name} from this live show?`)) return;
+    await api.post(`/model/live/ban_user/${uid}`);
+    toast.success(`Banned ${name}`);
+    loadViewers();
+    setShowViewerMenu(null);
+  };
+
+  const muteViewer = async (uid, name) => {
+    await api.post(`/model/live/mute_user/${uid}`);
+    toast.info(`Muted ${name}`);
+    setShowViewerMenu(null);
+  };
 
   useEffect(() => {
     if (feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight;
@@ -237,6 +281,16 @@ export default function BroadcastRoom() {
       </div>
 
       <div className="absolute bottom-4 left-3 right-3 z-20 flex items-center gap-2">
+        <button
+          data-testid="broadcast-mute"
+          onClick={toggleMute}
+          className={`w-12 h-12 rounded-full grid place-items-center backdrop-blur-md border shadow-lg ${
+            muted ? "bg-red-600 border-red-500 text-white" : "bg-black/40 border-white/20 text-white"
+          }`}
+          title={muted ? "Unmute mic" : "Mute mic"}
+        >
+          {muted ? <MicrophoneSlash size={20} weight="fill" /> : <Microphone size={20} weight="fill" />}
+        </button>
         <input
           data-testid="broadcast-chat-input"
           value={text} onChange={(e) => setText(e.target.value)}
@@ -257,6 +311,72 @@ export default function BroadcastRoom() {
           className="h-12 px-4 rounded-full bg-red-600 text-white font-black text-xs shadow-lg"
         >END</button>
       </div>
+
+      {/* Goal progress bar */}
+      {goalCoins > 0 && (
+        <div data-testid="broadcast-goal" className="absolute bottom-20 left-4 right-4 z-10 glass rounded-2xl p-3">
+          <div className="flex items-center justify-between mb-1.5">
+            <p className="text-white/70 text-[10px] uppercase tracking-widest font-black flex items-center gap-1">
+              <Target size={12} weight="fill" className="text-[#F59E0B]" /> Tipping goal
+            </p>
+            <p className="text-white text-xs font-mono">
+              <span className="text-[#F59E0B] font-black">{goalProgress.toLocaleString()}</span>
+              <span className="text-white/50"> / {goalCoins.toLocaleString()} 🪙</span>
+            </p>
+          </div>
+          <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+            <div
+              className="h-full brand-gradient transition-all"
+              style={{ width: `${Math.min(100, (goalProgress / goalCoins) * 100)}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Viewer moderation menu (tapping the count opens it) */}
+      <button
+        data-testid="broadcast-set-goal"
+        onClick={setGoal}
+        className="absolute top-36 left-4 z-10 glass rounded-2xl px-3 py-2 flex items-center gap-2 active:scale-95"
+        title="Set tipping goal"
+      >
+        <Target size={16} weight="fill" className="text-[#F59E0B]" />
+        <span className="text-white text-xs font-bold">Set goal</span>
+      </button>
+      <button
+        data-testid="broadcast-manage-viewers"
+        onClick={() => setShowViewerMenu(showViewerMenu ? null : "list")}
+        className="absolute top-52 left-4 z-10 glass rounded-2xl px-3 py-2 flex items-center gap-2 active:scale-95"
+      >
+        <Prohibit size={16} weight="fill" className="text-red-400" />
+        <span className="text-white text-xs font-bold">Manage viewers</span>
+      </button>
+
+      {showViewerMenu === "list" && (
+        <div data-testid="viewer-moderation-list" className="absolute top-64 left-4 right-4 z-30 rounded-2xl bg-[#121217] border border-white/10 max-h-[45vh] overflow-y-auto shadow-2xl">
+          <div className="p-3 border-b border-white/10 flex items-center justify-between">
+            <p className="font-bold text-white text-sm">Viewers ({viewers.count})</p>
+            <button onClick={() => setShowViewerMenu(null)} className="w-7 h-7 rounded-full bg-white/10 grid place-items-center"><X size={14} className="text-white" /></button>
+          </div>
+          {viewers.viewers?.length === 0 && <p className="text-white/50 text-center py-4 text-xs">No viewers yet</p>}
+          {(viewers.viewers || []).map((v) => (
+            <div key={v.id} className="flex items-center gap-2 p-2 border-b border-white/5 last:border-0">
+              <img src={v.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.email}`} className="w-8 h-8 rounded-full" alt="" />
+              <p className="text-white text-sm flex-1 truncate">{v.display_name || v.email}</p>
+              <button
+                data-testid={`mute-viewer-${v.id}`}
+                onClick={() => muteViewer(v.id, v.display_name || v.email)}
+                className="h-7 px-2 rounded-full bg-white/10 text-white/80 text-[10px] font-bold inline-flex items-center gap-1"
+              ><SpeakerSimpleSlash size={11} weight="fill" /> Mute</button>
+              <button
+                data-testid={`ban-viewer-${v.id}`}
+                onClick={() => banViewer(v.id, v.display_name || v.email)}
+                className="h-7 px-2 rounded-full bg-red-500/20 border border-red-500/30 text-red-300 text-[10px] font-bold inline-flex items-center gap-1"
+              ><Prohibit size={11} weight="bold" /> Ban</button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

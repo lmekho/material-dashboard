@@ -20,7 +20,9 @@ export default function ModelProfile() {
   const [showReport, setShowReport] = useState(false);
 
   useEffect(() => {
-    api.get(`/models/${modelId}`).then((r) => setModel(r.data));
+    // Pass the viewer's UI language so the backend auto-translates bio + captions
+    const lang = (typeof navigator !== "undefined" && (navigator.language || "en")).split("-")[0];
+    api.get(`/models/${modelId}?lang=${lang}`).then((r) => setModel(r.data));
     api.get("/gifts").then((r) => setGifts(r.data));
     api.get(`/friends/${modelId}/status`).then((r) => setIsFriend(r.data.is_friend));
   }, [modelId]);
@@ -96,7 +98,15 @@ export default function ModelProfile() {
       </div>
 
       <div className="px-5 mt-4">
-        <p className="text-white/70 leading-relaxed">{model.bio}</p>
+        <p data-testid="model-bio" className="text-white/70 leading-relaxed">{model.bio}</p>
+        {model.bio_original && (
+          <details className="mt-1 group">
+            <summary data-testid="model-bio-translated" className="text-[10px] text-white/40 font-semibold cursor-pointer list-none inline-flex items-center gap-1 hover:text-white/70">
+              🌐 Translated from {model.bio_source_lang?.toUpperCase() || "auto"} · Tap for original
+            </summary>
+            <p className="text-white/50 text-sm mt-1 italic border-l-2 border-white/10 pl-3">{model.bio_original}</p>
+          </details>
+        )}
 
         <div className="mt-4 flex flex-wrap gap-2">
           {model.languages?.map((l) => (
