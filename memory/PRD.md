@@ -8,6 +8,13 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 4 (heart-anim + host-chat + private-call fixes) — DONE
+- **NEW** `POST /api/live/{model_id}/heart` — fires an animation-only `live_heart` event to model + other viewers. Sender excluded to avoid duplicate. No chat entry generated.
+- **NEW** `POST /api/model/live/message` — model can now type into her own broadcast and viewers receive it. Payload includes `is_host:true` + `user_name:<model name>`. LiveRoom feed styles host messages with a purple gradient bubble + "· Host" tag.
+- **Private call black-screen** — removed a duplicate `<div ref={remoteVideoRef}>` in CallRoom.jsx that was overlaying the top bar + covering the actual video feed.
+- **Private call chat** — moved feed + input to LEFT half only (`w-[65%] max-w-[280px]`), and `loadCallChat` now filters messages by `call.started_at` so the private call starts clean (no chat history leak).
+- BroadcastRoom hearts — added floating `<Heart>` animation on model's own side when viewers tap the heart button.
+
 ## Feb-2026 iteration 3 (mobile ban + presence reactivity + call chat UX) — DONE
 - **NEW** `GET /api/live/{model_id}/check` — polling safety-net for mobile viewers whose WS drops; returns `{allowed, banned, active}`. LiveRoom polls every 4s while in the room and force-kicks banned users on mobile Chrome even when `live_kicked` WS event never arrives.
 - **ConnectionManager** now emits `user_presence` to all connected models when a user opens/closes their FIRST/LAST socket. ModelMessagesTab refreshes the conversation list on this event so the online-dot flips instantly (no more "offline in list / online in chat" mismatch).
