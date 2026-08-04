@@ -1,0 +1,37 @@
+{
+  "summary": "Iter-15 is a frontend-only change to BroadcastRoom.jsx (listen for incoming_call WS + call decline API). Re-verified iter-14 backend contract (9/9 tests) and added 4 new tests for POST /api/model/calls/{call_id}/decline + GET /api/model/incoming_calls. Total 13/13 backend tests pass. Backend contract remains intact.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration14.py",
+    "/app/backend/tests/test_iteration15.py",
+    "/app/test_reports/pytest/iter15_regression.xml",
+    "/app/test_reports/pytest/iter15.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is 3332 lines — should be split into routers (calls, live, model, users) per code-review guideline (>700 lines).",
+    "Iter-15 is a pure frontend fix so backend testing here is regression only; recommend main agent run a manual E2E: viewer→BroadcastRoom accept/decline in a real browser session to fully validate.",
+    "Decline endpoint at server.py:2260 subtracts int(refund*MODEL_SHARE) from model.total_earnings_coins on decline — verified end==before after private_request+decline; bookkeeping is correct."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration15.py"
+  ],
+  "success_rate": {
+    "backend": "100% (13/13 tests: 9 iter-14 regression + 4 iter-15 decline/incoming_calls)",
+    "frontend": "N/A (skipped per request — frontend-only change but caller asked backend only)"
+  },
+  "test_credentials": "demo@gomeet.com / Demo@123 (user, 10000 coins forced via DB), isil@gomeet.com / Model@123 (approved model).",
+  "seed_data_creation": "Test resets model busy/live state + refills demo user coins to 10000 before each test class run.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Iter-14 test suite (test_iteration14.py) covers private_request + incoming_call WS. Iter-15 adds test_iteration15.py covering the decline refund flow that BroadcastRoom now uses. If iter-16 touches call lifecycle, run both files. WS reader helper + fixture pattern is reusable.",
+  "rca of the issue": "Iter-15 root cause (per problem statement): IncomingCallModal was only rendered on ModelDashboard route. Model was on /model/broadcast (BroadcastRoom) while broadcasting live, so incoming_call WS event was received on WS but no UI reacted → model never joined the priv-* Agora channel → viewer sat alone → BLACK SCREEN. Frontend fix mounts IncomingCallModal + WS listener inside BroadcastRoom; accept navigates to /model/call/{id} after Agora cleanup; decline hits /api/model/calls/{call_id}/decline (verified refunds user + fires call_declined WS + clears busy)."
+}

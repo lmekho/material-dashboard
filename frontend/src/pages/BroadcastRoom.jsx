@@ -10,6 +10,8 @@ import {
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import { joinAgoraChannel } from "@/lib/agora";
 import { useAuth } from "@/context/AuthContext";
+import IncomingCallModal from "@/components/IncomingCallModal";
+import { playRingtone } from "@/lib/ringtone";
 
 /**
  * Model's live broadcasting page.
@@ -39,6 +41,8 @@ export default function BroadcastRoom() {
   const [showViewerMenu, setShowViewerMenu] = useState(null);
   const [showGoalEditor, setShowGoalEditor] = useState(false);
   const [goalDraft, setGoalDraft] = useState("");
+  const [incoming, setIncoming] = useState(null);        // pending private-show request
+  const ringStopRef = useRef(null);
 
   const localRef = useRef(null);
   const agoraRef = useRef(null);
@@ -159,8 +163,49 @@ export default function BroadcastRoom() {
       // On reconnect, force a hard sync
       hydrateState();
       loadViewers();
+    } else if (event.type === "incoming_call") {
+      // A viewer requested a private show while we're broadcasting → show accept modal
+      setIncoming(event);
+      try { ringStopRef.current?.(); } catch {}
+      ringStopRef.current = playRingtone();
+    } else if (event.type === "call_cancelled" || event.type === "call_ended") {
+      if (incoming && event.call_id === incoming.call_id) {
+        try { ringStopRef.current?.(); } catch {}
+        setIncoming(null);
+        toast.info("Viewer cancelled the private show request");
+      }
     }
   });
+
+  const acceptIncoming = async () => {
+    if (!incoming) return;
+    try { ringStopRef.current?.(); } catch {}
+    try {
+      // Fetch fresh Agora creds for THIS call before leaving the broadcast
+      const { data: calls } = await api.get("/model/incoming_calls");
+      const c = calls.find((x) => x.id === incoming.call_id);
+      if (!c) { toast.error("Call no longer active"); setIncoming(null); return; }
+      sessionStorage.setItem(`gm_agora_${c.id}`, JSON.stringify(c.agora));
+      // Prevent BroadcastRoom's default cleanup from toggling live off — we're going to
+      // /model/call/ which needs the broadcast to be gracefully torn down.
+      endingRef.current = true;
+      try { await agoraRef.current?.cleanup?.(); } catch {}
+      // Explicitly end the live session so viewers get live_ended
+      await api.post("/model/live/toggle").catch(() => {});
+      setIncoming(null);
+      nav(`/model/call/${c.id}`);
+    } catch (e) {
+      toast.error("Failed to join private show");
+      setIncoming(null);
+    }
+  };
+
+  const declineIncoming = async () => {
+    if (!incoming) return;
+    try { ringStopRef.current?.(); } catch {}
+    try { await api.post(`/model/calls/${incoming.call_id}/decline`); } catch {}
+    setIncoming(null);
+  };
 
   const toggleMute = async () => {
     const next = !muted;
@@ -468,6 +513,9 @@ export default function BroadcastRoom() {
           </div>
         </div>
       )}
+
+      {/* Incoming private-show request modal (from viewers while we're broadcasting) */}
+      <IncomingCallModal call={incoming} onAccept={acceptIncoming} onDecline={declineIncoming} />
     </div>
   );
 }
