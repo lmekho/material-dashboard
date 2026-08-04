@@ -1610,6 +1610,51 @@ async def live_room_message(model_id: str, body: LiveMessageIn, user=Depends(cur
             await manager.send_to_user(vid, goal_evt)
     return {"sent": True}
 
+@api.post("/live/{model_id}/heart")
+async def live_heart(model_id: str, user=Depends(current_user)):
+    """Fire an animation-only heart event to model + all other viewers.
+    Does NOT create a chat message — the client renders a floating heart."""
+    m = await db.models.find_one({"id": model_id}, {"_id": 0, "live_session_id": 1, "is_live": 1})
+    if not m or not m.get("is_live") or not m.get("live_session_id"):
+        return {"sent": False}
+    sess = await db.live_sessions.find_one({"id": m["live_session_id"]}, {"_id": 0, "viewers": 1})
+    payload = {"type": "live_heart", "model_id": model_id, "user_id": user["id"]}
+    await manager.send_to_model(model_id, payload)
+    for vid in (sess or {}).get("viewers", []):
+        if vid != user["id"]:
+            await manager.send_to_user(vid, payload)
+    return {"sent": True}
+
+class ModelLiveMessageIn(BaseModel):
+    text: str
+
+@api.post("/model/live/message")
+async def model_live_message(body: ModelLiveMessageIn, m=Depends(current_model)):
+    """Model sends a text message into her OWN live broadcast (host chat entry).
+    Fans out to model's own WS AND every viewer."""
+    if not body.text or not body.text.strip():
+        raise HTTPException(400, "Empty message")
+    sid = m.get("live_session_id")
+    if not sid:
+        raise HTTPException(400, "Not currently live")
+    sess = await db.live_sessions.find_one({"id": sid}, {"_id": 0, "viewers": 1})
+    payload = {
+        "type": "live_message",
+        "model_id": m["id"],
+        "user_id": m["id"],
+        "user_name": m.get("name", "Host"),
+        "avatar_url": m.get("photo_url"),
+        "text": body.text,
+        "is_host": True,
+        "created_at": now_iso(),
+    }
+    await manager.send_to_model(m["id"], payload)
+    for vid in (sess or {}).get("viewers", []):
+        await manager.send_to_user(vid, payload)
+    return {"sent": True}
+
+
+
 @api.post("/model/live/goal")
 async def model_set_live_goal(body: dict, m=Depends(current_model)):
     """Model updates her tipping goal for the CURRENT live session AND default for future sessions."""

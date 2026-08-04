@@ -96,8 +96,14 @@ export default function ModelCallRoom() {
   const loadCallChat = async () => {
     if (!call) return;
     try {
+      const startedAt = new Date(call.started_at || Date.now()).getTime();
       const { data } = await api.get(`/model/messages/${call.user_id}`);
-      setChatMessages(data.messages || []);
+      // Only show messages from THIS call session — no history leak
+      const fresh = (data.messages || []).filter((m) => {
+        const t = new Date(m.created_at).getTime();
+        return t >= startedAt - 2000;
+      });
+      setChatMessages(fresh);
     } catch {}
   };
   useEffect(() => { if (call) loadCallChat(); /* eslint-disable-next-line */ }, [call?.id]);
@@ -324,17 +330,17 @@ export default function ModelCallRoom() {
         ><PhoneDisconnect size={26} weight="fill" className="text-white" /></button>
       </div>
 
-      {/* ---------- Live-broadcast style chat overlay ---------- */}
+      {/* ---------- Live-broadcast style chat overlay (LEFT SIDE only) ---------- */}
       <div
         data-testid="model-call-chat-feed"
-        className="absolute left-3 right-3 bottom-[148px] z-10 max-h-[38vh] overflow-y-auto space-y-1 pr-1"
+        className="absolute left-3 bottom-[148px] z-10 w-[65%] max-w-[280px] max-h-[38vh] overflow-y-auto space-y-1 pr-1"
         style={{ WebkitMaskImage: "linear-gradient(to bottom, transparent, black 30%)", maskImage: "linear-gradient(to bottom, transparent, black 30%)" }}
       >
         {chatMessages.slice(-25).map((m) => {
           const isMine = m.sender === "model";
           const showTranslation = !isMine && m.translated_text && m.translated_text !== m.text;
           return (
-            <div key={m.id} className={`text-xs ${isMine ? "text-right" : "text-left"}`}>
+            <div key={m.id} className="text-xs text-left">
               {m.gift_emoji ? (
                 <span className="inline-flex items-center gap-1.5 bg-gradient-to-r from-[#FF2A9D]/70 to-[#F59E0B]/70 rounded-full px-2 py-0.5 backdrop-blur-sm">
                   <span className="text-base">{m.gift_emoji}</span>
@@ -344,7 +350,7 @@ export default function ModelCallRoom() {
                 </span>
               ) : (
                 <span
-                  className={`rounded-full px-2.5 py-1 backdrop-blur-sm inline-block max-w-[90%] break-words ${
+                  className={`rounded-full px-2.5 py-1 backdrop-blur-sm inline-block max-w-full break-words ${
                     isMine ? "bg-[#7C3AED]/60 text-white" : "bg-black/45 text-white"
                   }`}
                 >
@@ -362,7 +368,7 @@ export default function ModelCallRoom() {
         })}
       </div>
 
-      <div className="absolute left-3 right-3 bottom-[92px] z-20 flex items-center gap-2">
+      <div className="absolute left-3 bottom-[92px] z-20 w-[65%] max-w-[280px] flex items-center gap-2">
         <input
           data-testid="model-call-chat-input"
           value={chatText} onChange={(e) => setChatText(e.target.value)}
@@ -373,12 +379,12 @@ export default function ModelCallRoom() {
         <button
           data-testid="model-call-chat-send"
           onClick={sendCallMessage}
-          className="w-11 h-11 rounded-full brand-gradient grid place-items-center active:scale-95"
+          className="w-11 h-11 rounded-full brand-gradient grid place-items-center active:scale-95 shrink-0"
         >
           <PaperPlaneRight size={16} weight="fill" className="text-white" />
         </button>
       </div>
-      {/* ------------------------------------------------------ */}
+      {/* ---------------------------------------------------------------------- */}
       <FilterPicker
         open={showFilters}
         active={activeFilter}

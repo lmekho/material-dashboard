@@ -1,0 +1,35 @@
+{
+  "summary": "Iteration 13 backend tests for GoMeet 3-bug fix pass. Verified 2 new endpoints (POST /api/live/{model_id}/heart, POST /api/model/live/message) and regressions (POST /api/live/{model_id}/message, POST /api/calls/start private + GET /api/model/incoming_calls, GET /api/live/{model_id}/check baseline). All 10 pytest tests pass when run serially. Frontend was intentionally skipped per request (pure UI/UX fixes).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration13.py",
+    "/app/test_reports/pytest/iteration13.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "POST /api/model/live/message returns 400 for both 'not live' and 'empty text'. Semantically 'not live' is closer to a 409 (conflict / state) but 400 is acceptable and matches the spec in the review request.",
+    "POST /api/live/{model_id}/heart intentionally returns HTTP 200 with {sent:false} when model is offline (silent no-op) so the client heart animation can safely fire-and-forget. Confirmed matches spec.",
+    "manager.send_to_model followed by loop over session.viewers is the same fan-out pattern used elsewhere; consider extracting a helper `broadcast_to_live(model_id, payload, exclude_user_id=None)` to DRY the /message, /heart, /model/live/message and goal_progress paths.",
+    "server.py is 3312 lines — well over the 700-line guideline. Should be split into routers (live/, calls/, wallet/, admin/) in a future iteration.",
+    "Parallel test execution (pytest-xdist LoadScope in /app/backend/pytest.ini) causes flakiness for tests that mutate shared model live-state. iteration13 tests are stable when run serially (`-n 0`). Recommend either serialising these test classes with a filelock/xdist_group marker or giving each test its own dedicated model account."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration13.py",
+    "/app/test_reports/pytest/iteration13.xml"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "not tested (per request)"},
+  "test_credentials": "demo@gomeet.com/Demo@123, isil@gomeet.com/Model@123 (verified working)",
+  "seed_data_creation": "Temporary TEST_iter13_* users registered per test class and deleted at teardown. No persistent seed data created.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Run backend tests with `pytest backend/tests/test_iteration13.py -n 0` (serial) to avoid xdist race on shared model live-state. The parallel default in pytest.ini causes /live/{model_id}/message regression to fail because another worker's TestLiveHeart.test_heart_when_model_not_live toggles model offline mid-flight. Frontend changes for iter13 (CallRoom duplicate remote video div removed, left-side chat overlay, start-fresh-per-call filter, floating heart animation on LiveRoom/BroadcastRoom) were NOT Playwright-tested — main agent should self-verify these UI changes visually.",
+  "rca of the issue": "N/A — all functional tests passed. Only observation: xdist parallel run flakes on shared-state tests (documented above)."
+}

@@ -31,6 +31,7 @@ export default function BroadcastRoom() {
   const [viewers, setViewers] = useState([]);
   const [text, setText] = useState("");
   const [flying, setFlying] = useState(null);
+  const [hearts, setHearts] = useState([]);
   const [earnings, setEarnings] = useState(0);
   const [muted, setMuted] = useState(false);
   const [goalCoins, setGoalCoins] = useState(0);
@@ -130,12 +131,19 @@ export default function BroadcastRoom() {
     if (event.model_id && myModelId && event.model_id !== myModelId) return;
 
     if (event.type === "live_message") {
+      // Skip echo of our own text messages (already appended optimistically)
+      if (event.user_id === myModelId && !event.gift) return;
       setFeed((f) => [...f, event].slice(-100));
       if (event.gift) {
         setFlying({ emoji: event.gift.emoji, id: Date.now() });
         setEarnings((e) => e + Math.floor((event.gift.cost || 0) / 2));
         setTimeout(() => setFlying(null), 2200);
       }
+    } else if (event.type === "live_heart") {
+      // Show a floating heart on the model's side too so she sees the love
+      const id = Date.now() + Math.random();
+      setHearts((h) => [...h, { id, x: 40 + Math.random() * 20 }].slice(-40));
+      setTimeout(() => setHearts((h) => h.filter((x) => x.id !== id)), 2400);
     } else if (event.type === "live_viewer_joined") {
       setViewerCount((c) => c + 1);
       setEarnings((e) => e + Math.floor((event.coins || 0) / 2));
@@ -206,13 +214,26 @@ export default function BroadcastRoom() {
 
   const sendText = async () => {
     if (!text.trim()) return;
-    setFeed((f) => [...f, {
+    const t = text; setText("");
+    // Optimistic append so the model sees her message instantly
+    const optimistic = {
+      _id: `tmp-${Date.now()}`,
       user_name: "You",
       isHost: true,
-      text,
+      is_host: true,
+      user_id: myModelId,
+      text: t,
       created_at: new Date().toISOString(),
-    }]);
-    setText("");
+      _pending: true,
+    };
+    setFeed((f) => [...f, optimistic].slice(-100));
+    try {
+      await api.post(`/model/live/message`, { text: t });
+    } catch (e) {
+      setFeed((f) => f.filter((m) => m._id !== optimistic._id));
+      setText(t);
+      toast.error(e.response?.data?.detail || "Send failed");
+    }
   };
 
   const uptime = () => {
@@ -307,6 +328,22 @@ export default function BroadcastRoom() {
         )}
       </AnimatePresence>
 
+      {/* Floating hearts from viewers */}
+      <div className="absolute inset-0 pointer-events-none z-20">
+        {hearts.map((h) => (
+          <motion.div
+            key={h.id}
+            initial={{ opacity: 0, scale: 0.6, y: 40 }}
+            animate={{ opacity: [0.9, 1, 0], scale: [0.9, 1.2, 1], y: -320 }}
+            transition={{ duration: 2.4, ease: "easeOut" }}
+            style={{ right: `${h.x}%`, bottom: "10%" }}
+            className="absolute"
+          >
+            <Heart size={26} weight="fill" className="text-[#FF2A9D]" />
+          </motion.div>
+        ))}
+      </div>
+
       {/* Chat feed */}
       <div
         ref={feedRef}
@@ -328,8 +365,8 @@ export default function BroadcastRoom() {
                 <span className="font-black">{f.gift.name}</span>
               </span>
             ) : (
-              <span className={`rounded-full px-2 py-0.5 backdrop-blur-sm inline-block max-w-full ${f.isHost ? "bg-[#7C3AED]/60" : "bg-black/40"}`}>
-                <span className={`font-bold ${f.isHost ? "text-white" : "text-[#F59E0B]"}`}>{f.user_name}</span>
+              <span className={`rounded-full px-2 py-0.5 backdrop-blur-sm inline-block max-w-full ${(f.isHost || f.is_host) ? "bg-[#7C3AED]/60" : "bg-black/40"}`}>
+                <span className={`font-bold ${(f.isHost || f.is_host) ? "text-white" : "text-[#F59E0B]"}`}>{f.user_name}</span>
                 <span className="ml-2">{f.text}</span>
               </span>
             )}

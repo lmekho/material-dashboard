@@ -231,14 +231,21 @@ export default function CallRoom() {
     setTimeout(() => setFlying(null), 2000);
   };
 
-  // In-call chat
+  // In-call chat — only show messages sent DURING this call session (no history leak)
   const loadCallChat = async () => {
     if (!call) return;
     try {
+      const startedAt = new Date(call.started_at || Date.now()).getTime();
       const { data } = await api.get(`/messages/${call.model_id}`);
-      setChatMessages(data.messages || []);
+      const fresh = (data.messages || []).filter((m) => {
+        const t = new Date(m.created_at).getTime();
+        return t >= startedAt - 2000; // 2s tolerance for clock skew
+      });
+      setChatMessages(fresh);
     } catch {}
   };
+
+  // Only load once on mount (server messages sent DURING this call)
   useEffect(() => { if (call) loadCallChat(); /* eslint-disable-next-line */ }, [call?.id]);
 
   useAppWebSocket((event) => {
@@ -370,8 +377,6 @@ export default function CallRoom() {
         )}
       </div>
 
-      <div ref={remoteVideoRef} className="absolute inset-0 w-full h-full bg-black" />
-
       {/* Secondary action row (friend + filter) */}
       <div className="absolute top-16 left-4 z-10 flex flex-col gap-2">
         <button
@@ -446,20 +451,19 @@ export default function CallRoom() {
         </button>
       </div>
 
-      {/* ---------- Live-broadcast style chat overlay ---------- */}
+      {/* ---------- Live-broadcast style chat overlay (LEFT SIDE only) ---------- */}
       {/* Feed sits above the input bar, faded at the top so it doesn't fight
-          the model's face. Messages auto-translate: if translated_text exists
-          and differs from text, we show the translation to the non-sender. */}
+          the model's face. Messages auto-translate via translated_text. */}
       <div
         data-testid="call-chat-feed"
-        className="absolute left-3 right-3 bottom-[148px] z-10 max-h-[38vh] overflow-y-auto space-y-1 pr-1"
+        className="absolute left-3 bottom-[148px] z-10 w-[65%] max-w-[280px] max-h-[38vh] overflow-y-auto space-y-1 pr-1"
         style={{ WebkitMaskImage: "linear-gradient(to bottom, transparent, black 30%)", maskImage: "linear-gradient(to bottom, transparent, black 30%)" }}
       >
         {chatMessages.slice(-25).map((m) => {
           const isMine = m.sender === "user";
           const showTranslation = !isMine && m.translated_text && m.translated_text !== m.text;
           return (
-            <div key={m.id} className={`text-xs ${isMine ? "text-right" : "text-left"}`}>
+            <div key={m.id} className="text-xs text-left">
               {m.gift_emoji ? (
                 <span className="inline-flex items-center gap-1.5 bg-gradient-to-r from-[#FF2A9D]/70 to-[#F59E0B]/70 rounded-full px-2 py-0.5 backdrop-blur-sm">
                   <span className="text-base">{m.gift_emoji}</span>
@@ -469,7 +473,7 @@ export default function CallRoom() {
                 </span>
               ) : (
                 <span
-                  className={`rounded-full px-2.5 py-1 backdrop-blur-sm inline-block max-w-[90%] break-words ${
+                  className={`rounded-full px-2.5 py-1 backdrop-blur-sm inline-block max-w-full break-words ${
                     isMine ? "bg-[#7C3AED]/60 text-white" : "bg-black/45 text-white"
                   }`}
                 >
@@ -487,8 +491,8 @@ export default function CallRoom() {
         })}
       </div>
 
-      {/* Chat input pill — always visible above the action bar */}
-      <div className="absolute left-3 right-3 bottom-[92px] z-20 flex items-center gap-2">
+      {/* Chat input pill on the left half only — leaves room for the self-view */}
+      <div className="absolute left-3 bottom-[92px] z-20 w-[65%] max-w-[280px] flex items-center gap-2">
         <input
           data-testid="call-chat-input"
           value={chatText} onChange={(e) => setChatText(e.target.value)}
@@ -499,12 +503,12 @@ export default function CallRoom() {
         <button
           data-testid="call-chat-send"
           onClick={sendCallMessage}
-          className="w-11 h-11 rounded-full brand-gradient grid place-items-center active:scale-95"
+          className="w-11 h-11 rounded-full brand-gradient grid place-items-center active:scale-95 shrink-0"
         >
           <PaperPlaneRight size={16} weight="fill" className="text-white" />
         </button>
       </div>
-      {/* ----------------------------------------------------- */}
+      {/* ---------------------------------------------------------------------- */}
 
       <GiftDrawer
         open={showGift}

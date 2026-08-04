@@ -123,6 +123,11 @@ export default function LiveRoom() {
     } else if (event.type === "live_goal_progress" && event.model_id === modelId) {
       setGoalCoins(event.goal_coins);
       setGoalProgress(event.goal_progress);
+    } else if (event.type === "live_heart") {
+      // Another viewer sent a heart — echo the floating animation on our side too
+      const id = Date.now() + Math.random();
+      setHearts((h) => [...h, { id, x: 40 + Math.random() * 20 }].slice(-40));
+      setTimeout(() => setHearts((h) => h.filter((x) => x.id !== id)), 2400);
     }
   });
 
@@ -190,8 +195,8 @@ export default function LiveRoom() {
     const id = Date.now() + Math.random();
     setHearts((h) => [...h, { id, x: 40 + Math.random() * 20 }].slice(-40));
     setTimeout(() => setHearts((h) => h.filter((x) => x.id !== id)), 2400);
-    // Fire a lightweight "heart" text so viewers see it too
-    api.post(`/live/${modelId}/message`, { text: "❤️" }).catch(() => {});
+    // Broadcast animation-only heart to model + other viewers (no chat entry)
+    api.post(`/live/${modelId}/heart`).catch(() => {});
   };
 
   if (!session) {
@@ -379,8 +384,8 @@ export default function LiveRoom() {
                 <span className="font-black">{f.gift.name}</span>
               </span>
             ) : (
-              <span className="bg-black/40 rounded-full px-2 py-0.5 backdrop-blur-sm inline-block max-w-full">
-                <span className="font-bold text-[#F59E0B]">{f.user_name}</span>
+              <span className={`rounded-full px-2 py-0.5 backdrop-blur-sm inline-block max-w-full ${f.is_host ? "bg-[#7C3AED]/60 border border-[#FF2A9D]/60" : "bg-black/40"}`}>
+                <span className={`font-bold ${f.is_host ? "text-white" : "text-[#F59E0B]"}`}>{f.user_name}{f.is_host ? " · Host" : ""}</span>
                 <span className="ml-2">{f.text}</span>
               </span>
             )}
