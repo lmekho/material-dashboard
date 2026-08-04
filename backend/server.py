@@ -91,7 +91,11 @@ class ConnectionManager:
     async def connect(self, ws: WebSocket, kind: str, ident: str):
         await ws.accept()
         bucket = self.model_conns if kind == "model" else self.user_conns
+        first_conn = not bucket.get(ident)
         bucket.setdefault(ident, []).append(ws)
+        # When a user opens their FIRST socket, tell all models so message lists refresh
+        if kind == "user" and first_conn:
+            await self.broadcast_models({"type": "user_presence", "user_id": ident, "is_online": True})
 
     def disconnect(self, ws: WebSocket, kind: str, ident: str):
         bucket = self.model_conns if kind == "model" else self.user_conns
@@ -100,6 +104,12 @@ class ConnectionManager:
             conns.remove(ws)
         if not conns and ident in bucket:
             del bucket[ident]
+        # Fire-and-forget presence-offline broadcast when the LAST socket for a user closes
+        if kind == "user" and ident not in bucket:
+            try:
+                asyncio.create_task(self.broadcast_models({"type": "user_presence", "user_id": ident, "is_online": False}))
+            except Exception:
+                pass
 
     async def send_to_model(self, model_id: str, event: dict):
         for ws in list(self.model_conns.get(model_id, [])):
@@ -118,6 +128,15 @@ class ConnectionManager:
     async def broadcast_users(self, event: dict):
         """Fan-out to every connected user. Used for model presence updates so open chats refresh."""
         for uid, conns in list(self.user_conns.items()):
+            for ws in list(conns):
+                try:
+                    await ws.send_json(event)
+                except Exception:
+                    pass
+
+    async def broadcast_models(self, event: dict):
+        """Fan-out to every connected model. Used for user presence updates so message lists refresh."""
+        for mid, conns in list(self.model_conns.items()):
             for ws in list(conns):
                 try:
                     await ws.send_json(event)
@@ -346,25 +365,34 @@ def _ip_to_subnet24(ip: str) -> Optional[str]:
         return None
 
 async def is_ip_blocked(ip: str, asn: Optional[str] = None) -> Optional[dict]:
-    """Return the matching block entry (or None) if the IP/subnet/ASN is blacklisted."""
+    """Return the matching block entry (or None) if the IP/subnet/ASN is blacklisted.
+    Uses a 60-second TTL cache so hot paths (current_user runs on every authenticated
+    request) don't hammer mongo. Cache is invalidated when create_ip_block runs.
+    """
     if not ip:
         return None
+    cache_key = f"{ip}|{asn or ''}"
+    now = time.time()
+    cached = _ip_block_cache.get(cache_key)
+    if cached and cached[1] > now:
+        return cached[0]
     # Direct IP hit
     b = await db.ip_blocks.find_one({"kind": "ip", "value": ip}, {"_id": 0})
-    if b:
-        return b
-    # /24 subnet hit
-    subnet = _ip_to_subnet24(ip)
-    if subnet:
-        b = await db.ip_blocks.find_one({"kind": "subnet", "value": subnet}, {"_id": 0})
-        if b:
-            return b
-    # ASN hit
-    if asn:
-        b = await db.ip_blocks.find_one({"kind": "asn", "value": asn}, {"_id": 0})
-        if b:
-            return b
-    return None
+    if not b:
+        # /24 subnet hit
+        subnet = _ip_to_subnet24(ip)
+        if subnet:
+            b = await db.ip_blocks.find_one({"kind": "subnet", "value": subnet}, {"_id": 0})
+        # ASN hit
+        if not b and asn:
+            b = await db.ip_blocks.find_one({"kind": "asn", "value": asn}, {"_id": 0})
+    _ip_block_cache[cache_key] = (b, now + 60)  # cache for 60s (both hits AND misses)
+    return b
+
+def _invalidate_ip_block_cache():
+    _ip_block_cache.clear()
+
+_ip_block_cache: Dict[str, tuple] = {}
 
 async def guard_ip(request: Request):
     """FastAPI dependency: rejects requests from blacklisted IPs / subnets / ASNs."""
@@ -1090,6 +1118,7 @@ async def create_ip_block(body: dict, _=Depends(require_admin)):
         "created_at": now_iso(),
     }
     await db.ip_blocks.insert_one(doc); doc.pop("_id", None)
+    _invalidate_ip_block_cache()  # so is_ip_blocked() picks up the new rule immediately
     # Immediately kick any active sessions whose last_ip now matches the block
     try:
         cursor = db.users.find({"last_ip": {"$exists": True}}, {"_id": 0, "id": 1, "last_ip": 1, "signup_asn": 1, "last_asn": 1})
@@ -1116,6 +1145,7 @@ async def delete_ip_block(block_id: str, _=Depends(require_admin)):
     r = await db.ip_blocks.delete_one({"id": block_id})
     if r.deleted_count == 0:
         raise HTTPException(404, "Block not found")
+    _invalidate_ip_block_cache()
     return {"deleted": True}
 
 @api.get("/admin/ip_lookup")
@@ -1662,6 +1692,24 @@ async def model_unmute_user_in_live(user_id: str, m=Depends(current_model)):
         raise HTTPException(400, "Not currently live")
     await db.live_sessions.update_one({"id": sid}, {"$pull": {"muted_users": user_id}})
     return {"unmuted": user_id}
+
+@api.get("/live/{model_id}/check")
+async def live_check(model_id: str, user=Depends(current_user)):
+    """Lightweight polling endpoint used by viewers on mobile to detect bans / end
+    when the WebSocket drops. Returns {allowed, banned, active}."""
+    m = await db.models.find_one({"id": model_id}, {"_id": 0, "id": 1, "live_session_id": 1, "is_live": 1})
+    if not m or not m.get("is_live") or not m.get("live_session_id"):
+        return {"allowed": False, "banned": False, "active": False}
+    sess = await db.live_sessions.find_one({"id": m["live_session_id"]}, {"_id": 0, "banned_users": 1, "viewers": 1, "status": 1})
+    if not sess or sess.get("status") != "live":
+        return {"allowed": False, "banned": False, "active": False}
+    banned = user["id"] in (sess.get("banned_users") or [])
+    return {
+        "allowed": (not banned) and user["id"] in (sess.get("viewers") or []),
+        "banned": banned,
+        "active": True,
+    }
+
 
 @api.get("/live/{model_id}/viewers")
 async def list_live_viewers(model_id: str, m=Depends(current_model)):

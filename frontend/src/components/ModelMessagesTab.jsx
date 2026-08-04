@@ -36,13 +36,22 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
 
   useEffect(() => { loadConversations(); }, []);
 
-  // React to incoming user→model messages from WebSocket
+  // React to incoming user→model messages OR user presence changes from WebSocket
   useEffect(() => {
     if (!wsEvent) return;
     if (wsEvent.type === "new_message") {
       loadConversations();
       if (active && active.user_id === wsEvent.from_user_id) {
         loadThread(active.user_id);
+      }
+    } else if (wsEvent.type === "user_presence") {
+      // A user just went online/offline — refresh the list so dots update instantly.
+      // Also patch the currently-open thread's user online flag to match.
+      loadConversations();
+      if (active && active.user_id === wsEvent.user_id) {
+        setThread((prev) => prev.user
+          ? { ...prev, user: { ...prev.user, is_online: !!wsEvent.is_online } }
+          : prev);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

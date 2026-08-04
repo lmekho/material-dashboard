@@ -130,6 +130,35 @@ export default function LiveRoom() {
     if (feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight;
   }, [feed]);
 
+  // ---------- Mobile safety net ----------
+  // On mobile Chrome the WS often drops silently when the tab is briefly
+  // backgrounded. Poll every 4s while we're in the room so a ban / broadcast-end
+  // ALWAYS kicks the user out even when live_kicked never arrives.
+  useEffect(() => {
+    if (!entered) return undefined;
+    const forceKick = (reason) => {
+      try { agoraRef.current?.cleanup?.(); } catch {}
+      agoraRef.current = null;
+      setRemoteConnected(false);
+      setEntered(false);
+      toast.error(reason);
+      nav("/app/live", { replace: true });
+    };
+    const t = setInterval(async () => {
+      try {
+        const { data } = await api.get(`/live/${modelId}/check`);
+        if (data.banned) return forceKick("You were removed by the model");
+        if (!data.active) return forceKick("The broadcast has ended");
+        // Not banned & session still active but we're no longer in viewers?
+        // Treat as a ghost session — leave silently.
+        if (!data.allowed) return forceKick("You are no longer in this live show");
+      } catch (e) {
+        // Ignore transient network errors — next tick will retry
+      }
+    }, 4000);
+    return () => clearInterval(t);
+  }, [entered, modelId, nav]);
+
   const triggerFlyingGift = (emoji) => {
     setFlying({ emoji, id: Date.now() });
     setTimeout(() => setFlying(null), 2200);

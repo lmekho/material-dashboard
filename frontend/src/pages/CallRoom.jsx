@@ -4,7 +4,7 @@ import { api } from "@/lib/api";
 import {
   PhoneDisconnect, Gift, MicrophoneSlash, Microphone,
   VideoCamera, VideoCameraSlash, Lock, Sparkle, ArrowsClockwise,
-  ChatCircleDots, X, PaperPlaneRight, UserPlus, UserMinus,
+  PaperPlaneRight, UserPlus, UserMinus,
 } from "@phosphor-icons/react";
 import { motion, AnimatePresence } from "framer-motion";
 import GiftDrawer from "@/components/GiftDrawer";
@@ -24,7 +24,6 @@ export default function CallRoom() {
   const [muted, setMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
   const [showGift, setShowGift] = useState(false);
-  const [showChat, setShowChat] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [activeFilter, setActiveFilter] = useState("none");
   const [facingMode, setFacingMode] = useState("user");
@@ -240,7 +239,7 @@ export default function CallRoom() {
       setChatMessages(data.messages || []);
     } catch {}
   };
-  useEffect(() => { if (call && showChat) loadCallChat(); /* eslint-disable-next-line */ }, [call?.id, showChat]);
+  useEffect(() => { if (call) loadCallChat(); /* eslint-disable-next-line */ }, [call?.id]);
 
   useAppWebSocket((event) => {
     if (event?.type === "new_message" && call && event.from_model_id === call.model_id) {
@@ -270,12 +269,12 @@ export default function CallRoom() {
       created_at: new Date().toISOString(),
       _pending: true,
     };
-    setCallChat((prev) => [...prev, optimistic]);
+    setChatMessages((prev) => [...prev, optimistic]);
     try {
       await api.post(`/messages/${call.model_id}`, { text: t });
       loadCallChat();
     } catch (e) {
-      setCallChat((prev) => prev.filter((m) => m.id !== optimistic.id));
+      setChatMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
       setChatText(t);
       toast.error("Send failed");
     }
@@ -439,13 +438,6 @@ export default function CallRoom() {
           <PhoneDisconnect size={26} weight="fill" className="text-white" />
         </button>
         <button
-          data-testid="call-chat"
-          onClick={() => setShowChat(true)}
-          className="w-14 h-14 rounded-full bg-white/10 border border-white/20 text-white grid place-items-center"
-        >
-          <ChatCircleDots size={22} weight="fill" />
-        </button>
-        <button
           data-testid="call-gift"
           onClick={() => setShowGift(true)}
           className="w-14 h-14 rounded-full brand-gradient grid place-items-center"
@@ -454,47 +446,65 @@ export default function CallRoom() {
         </button>
       </div>
 
-      {showChat && (
-        <motion.div
-          initial={{ x: 320, opacity: 0 }} animate={{ x: 0, opacity: 1 }}
-          transition={{ type: "spring", damping: 25 }}
-          data-testid="call-chat-drawer"
-          className="absolute right-0 top-32 bottom-28 z-30 flex flex-col rounded-l-2xl w-[75%] max-w-[300px] bg-black/25 backdrop-blur-md border border-white/10"
+      {/* ---------- Live-broadcast style chat overlay ---------- */}
+      {/* Feed sits above the input bar, faded at the top so it doesn't fight
+          the model's face. Messages auto-translate: if translated_text exists
+          and differs from text, we show the translation to the non-sender. */}
+      <div
+        data-testid="call-chat-feed"
+        className="absolute left-3 right-3 bottom-[148px] z-10 max-h-[38vh] overflow-y-auto space-y-1 pr-1"
+        style={{ WebkitMaskImage: "linear-gradient(to bottom, transparent, black 30%)", maskImage: "linear-gradient(to bottom, transparent, black 30%)" }}
+      >
+        {chatMessages.slice(-25).map((m) => {
+          const isMine = m.sender === "user";
+          const showTranslation = !isMine && m.translated_text && m.translated_text !== m.text;
+          return (
+            <div key={m.id} className={`text-xs ${isMine ? "text-right" : "text-left"}`}>
+              {m.gift_emoji ? (
+                <span className="inline-flex items-center gap-1.5 bg-gradient-to-r from-[#FF2A9D]/70 to-[#F59E0B]/70 rounded-full px-2 py-0.5 backdrop-blur-sm">
+                  <span className="text-base">{m.gift_emoji}</span>
+                  <span className="font-bold text-white">{isMine ? "You" : (call.model?.name || "Model")}</span>
+                  <span className="text-white/80">sent</span>
+                  <span className="font-black text-white">{m.gift_name}</span>
+                </span>
+              ) : (
+                <span
+                  className={`rounded-full px-2.5 py-1 backdrop-blur-sm inline-block max-w-[90%] break-words ${
+                    isMine ? "bg-[#7C3AED]/60 text-white" : "bg-black/45 text-white"
+                  }`}
+                >
+                  <span className={`font-bold mr-1.5 ${isMine ? "text-white" : "text-[#F59E0B]"}`}>
+                    {isMine ? "You" : (call.model?.name || "Model")}
+                  </span>
+                  {showTranslation ? m.translated_text : m.text}
+                  {showTranslation && (
+                    <span className="ml-1.5 text-[9px] text-white/50 italic">· translated</span>
+                  )}
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Chat input pill — always visible above the action bar */}
+      <div className="absolute left-3 right-3 bottom-[92px] z-20 flex items-center gap-2">
+        <input
+          data-testid="call-chat-input"
+          value={chatText} onChange={(e) => setChatText(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && sendCallMessage()}
+          placeholder={`Message ${call.model?.name || "her"}…`}
+          className="flex-1 h-11 bg-black/50 backdrop-blur-md border border-white/20 rounded-full px-4 text-white text-sm outline-none focus:border-[#FF2A9D]"
+        />
+        <button
+          data-testid="call-chat-send"
+          onClick={sendCallMessage}
+          className="w-11 h-11 rounded-full brand-gradient grid place-items-center active:scale-95"
         >
-          <div className="flex items-center justify-between px-3 py-2 border-b border-white/10">
-            <p className="font-display font-bold text-white text-sm">Chat</p>
-            <button data-testid="call-chat-close" onClick={() => setShowChat(false)} className="w-7 h-7 grid place-items-center rounded-full bg-white/10">
-              <X size={14} className="text-white" />
-            </button>
-          </div>
-          <div className="flex-1 overflow-y-auto px-2 py-2 space-y-1.5">
-            {chatMessages.slice(-30).map((m) => (
-              <div key={m.id} className={`flex ${m.sender === "user" ? "justify-end" : "justify-start"}`}>
-                <div className={`max-w-[85%] px-3 py-1.5 rounded-2xl text-xs ${
-                  m.sender === "user"
-                    ? "bg-[#FF2A9D]/70 text-white"
-                    : "bg-white/15 text-white"
-                }`}>
-                  {m.gift_emoji ? <><span className="text-base mr-1">{m.gift_emoji}</span>{m.gift_name}</> : m.text}
-                </div>
-              </div>
-            ))}
-            {chatMessages.length === 0 && <p className="text-white/40 text-center py-2 text-xs">Say hi</p>}
-          </div>
-          <div className="px-2 py-2 flex items-center gap-1.5 border-t border-white/10">
-            <input
-              data-testid="call-chat-input"
-              value={chatText} onChange={(e) => setChatText(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && sendCallMessage()}
-              placeholder="Message…"
-              className="flex-1 h-9 bg-white/10 border border-white/10 rounded-full px-3 text-white text-xs outline-none focus:border-[#FF2A9D]"
-            />
-            <button data-testid="call-chat-send" onClick={sendCallMessage} className="w-9 h-9 rounded-full brand-gradient grid place-items-center">
-              <PaperPlaneRight size={14} weight="fill" className="text-white" />
-            </button>
-          </div>
-        </motion.div>
-      )}
+          <PaperPlaneRight size={16} weight="fill" className="text-white" />
+        </button>
+      </div>
+      {/* ----------------------------------------------------- */}
 
       <GiftDrawer
         open={showGift}
