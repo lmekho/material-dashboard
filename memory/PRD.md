@@ -8,7 +8,20 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
-## Feb-2026 iteration (reactivity + polish) — DONE
+## Feb-2026 iteration 3 (mobile ban + presence reactivity + call chat UX) — DONE
+- **NEW** `GET /api/live/{model_id}/check` — polling safety-net for mobile viewers whose WS drops; returns `{allowed, banned, active}`. LiveRoom polls every 4s while in the room and force-kicks banned users on mobile Chrome even when `live_kicked` WS event never arrives.
+- **ConnectionManager** now emits `user_presence` to all connected models when a user opens/closes their FIRST/LAST socket. ModelMessagesTab refreshes the conversation list on this event so the online-dot flips instantly (no more "offline in list / online in chat" mismatch).
+- **Video-call chat redesign** — replaced the popup Sheet drawer in CallRoom + ModelCallRoom with a live-broadcast-style ALWAYS-VISIBLE overlay: fade-masked feed above the video controls, persistent input pill, translation via existing `translated_text` field with a "· translated" hint.
+- Fixed a latent `setCallChat is not defined` bug I introduced in iteration 11 (state variable was actually `chatMessages`).
+
+## Feb-2026 iteration 2 (production bugs) — DONE
+- Google mock now assigns a UNIQUE per-browser identity in localStorage (fixes "everyone shows as Google User" in live chat)
+- IP block now sweeps active WS sessions with `session_killed` WS event + closes WS with code 4403; `current_user` dependency re-checks IP block on every request (60s TTL cache); frontend auto-logout on 403 "blocked"
+- Optimistic-append message sending in Chat.jsx, LiveRoom.jsx, CallRoom.jsx, ModelCallRoom.jsx, ModelMessagesTab.jsx — messages never "disappear" on send anymore
+- `agora.js createCameraTrack` now enumerates cameras up-front, throws real "only one camera" error when applicable, avoids re-opening the same camera via `currentDeviceId`
+- Live message WS handler in LiveRoom dedupes own-user echoes (sender optimistic + backend echo = no more duplicate messages)
+
+## Feb-2026 iteration 1 (reactivity + polish) — DONE
 - Shared-singleton WebSocket (one socket per tab, keepalive, visibility-aware reconnect) → app instantly reflects online/offline, tips, joins, live start/end
 - `/api/model/live/state` new endpoint — BroadcastRoom hydrates on mount + polls every 10s (safety-net)
 - `/api/model/online/toggle` now broadcasts `presence` WS event + ends live session cleanly with `live_ended` fan-out to viewers
