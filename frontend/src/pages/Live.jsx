@@ -35,7 +35,7 @@ export default function Live() {
     try {
       const { data } = await api.post(`/live/${modelId}/private_request`);
       await refreshWallet();
-      toast.success("Model accepted — entering private show 🔒");
+      toast.success("Private show requested 🔒 — connecting…");
       nav(`/app/call/${data.id}`);
     } catch (e) {
       toast.error(e.response?.data?.detail || "Could not start private show");

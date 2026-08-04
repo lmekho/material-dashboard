@@ -1,0 +1,24 @@
+{
+  "summary": "Backend-only iter14 verification of the private-call BLACK SCREEN fix. POST /api/live/{model_id}/private_request now (a) creates db.calls doc with kind='private', (b) marks model busy, (c) charges the user, (d) fires WS incoming_call event to the model with kind/call_id/channel/rate_per_min/caller. Regressions verified for /model/incoming_calls (includes private call w/ valid agora creds for the priv-* channel), /calls/start standard flow still fires incoming_call, and iter12+iter13 endpoints (/live/{id}/heart, /model/live/message, /live/{id}/check).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_iteration14.py",
+    "/app/test_reports/pytest/iteration_14.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is ~3332 lines — should be split into routers (calls, live, model, uploads) for maintainability.",
+    "private_request and calls/start duplicate a lot of code (agora token gen + incoming_call payload + busy set + billing). Extract a helper to avoid drift — the black-screen bug was caused precisely by this duplication (only one path fired the WS event).",
+    "GET /model/incoming_calls generates a fresh Agora uid each call — repeated GETs will yield different uids. Not a bug (uid only needs to be unique per join), but worth noting for debugging.",
+    "private_request does not check model.is_online (unlike /calls/start which returns 400 for offline models). If a user hits private_request while the model is offline+not-busy, the call still starts. Consider requiring is_online for parity."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "not tested (backend-only per request)"},
+  "test_credentials": "demo@gomeet.com/Demo@123 (coins bumped to 10000 via pymongo), isil@gomeet.com/Model@123",
+  "seed_data_creation": "No new seeds. Only bumped demo user coins to 10000 and reset model state (is_online=true, is_busy=false, is_live=false) around each test.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "iter14 fixed the private-call black screen. test_iteration14.py covers primary WS incoming_call event + regressions and passes serially (-n 0). Note pytest.ini enforces -n 2 --dist loadscope; the WS-based tests in this suite can hit races across xdist workers because they touch shared model state (isil@gomeet.com is_busy/is_live). If parallelizing, ensure each worker uses a distinct model. Recommended: run with `-n 0` or add class-level serial locks if adding more tests here.",
+  "rca of the issue": "ROOT CAUSE: /live/{model_id}/private_request created the call + charged + generated Agora creds + marked model busy but never called manager.send_to_model(model_id, {type:'incoming_call', ...}). The user client joined the priv-* Agora channel alone → no remote peer publisher → black remote video. FIX (verified): endpoint now issues the incoming_call WS event with kind='private', call_id, channel, rate_per_min and caller info + a push-notification fallback when the model has no live WS. Model client's IncomingCallModal picks it up, ModelCallRoom.acceptCall() fetches its Agora creds via /model/incoming_calls, joins the same channel → both peers publish → video renders."
+}

@@ -2472,6 +2472,26 @@ async def private_request(model_id: str, user=Depends(current_user)):
         "uid": uid,
         "channel": call["channel"],
     }
+    # 🔔 CRITICAL: notify the model so she leaves her broadcast + joins the private channel.
+    # Without this the user's Agora session sits alone in the priv-* channel → BLACK SCREEN.
+    await manager.send_to_model(model_id, {
+        "type": "incoming_call",
+        "call_id": call["id"],
+        "channel": call["channel"],
+        "kind": "private",
+        "rate_per_min": price,
+        "caller": {
+            "id": user["id"],
+            "display_name": user.get("display_name"),
+            "avatar_url": user.get("avatar_url"),
+        },
+    })
+    if not manager.model_conns.get(model_id):
+        await send_push_to_user(model_id,
+            title=f"🔒 Private show request · {user.get('display_name') or 'A viewer'}",
+            body=f"{price} coins/min · Tap to accept",
+            data={"type": "incoming_call", "call_id": call["id"]},
+        )
     return call
 
 # ---------- First Impressions ----------
