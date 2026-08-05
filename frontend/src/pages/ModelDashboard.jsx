@@ -71,6 +71,47 @@ export default function ModelDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Polling safety net for missed incoming calls (WS may drop when tab is
+  // backgrounded / screen off on mobile). Every 5s, check for any live call
+  // targeting me that we haven't surfaced yet.
+  useEffect(() => {
+    const t = setInterval(async () => {
+      if (incoming) return; // already ringing — don't stack
+      try {
+        const { data } = await api.get("/model/incoming_calls");
+        // Only pick "just started" calls (started in last 45s) so we don't
+        // re-ring a call the model already declined & the caller hasn't hung up yet.
+        const now = Date.now();
+        const fresh = (data || []).find((c) => {
+          const started = new Date(c.started_at).getTime();
+          return now - started < 45000;
+        });
+        if (fresh) {
+          setIncoming({
+            type: "incoming_call",
+            call_id: fresh.id,
+            channel: fresh.channel,
+            kind: fresh.kind,
+            rate_per_min: fresh.rate_per_min,
+            caller: fresh.caller,
+          });
+          ringStopRef.current?.();
+          ringStopRef.current = playRingtone();
+          if ("Notification" in window && Notification.permission === "granted") {
+            try {
+              const n = new Notification("📞 Incoming call", {
+                body: `${fresh.caller?.display_name || "Someone"} · ${fresh.rate_per_min} coins/min`,
+                tag: "incoming-call",
+              });
+              n.onclick = () => { window.focus(); n.close(); };
+            } catch {}
+          }
+        }
+      } catch {}
+    }, 5000);
+    return () => clearInterval(t);
+  }, [incoming]);
+
   // WebSocket → ring on incoming_call
   useAppWebSocket((event) => {
     setWsEvent({ ...event, _ts: Date.now() });

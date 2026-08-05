@@ -128,6 +128,35 @@ export default function BroadcastRoom() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [myModelId]);
 
+  // Polling safety net for missed incoming_call events while broadcasting
+  // (mobile Chrome may drop the WS silently when the tab is briefly backgrounded).
+  useEffect(() => {
+    const t = setInterval(async () => {
+      if (incoming) return;
+      try {
+        const { data } = await api.get("/model/incoming_calls");
+        const now = Date.now();
+        const fresh = (data || []).find((c) => {
+          const started = new Date(c.started_at).getTime();
+          return now - started < 45000;
+        });
+        if (fresh) {
+          setIncoming({
+            type: "incoming_call",
+            call_id: fresh.id,
+            channel: fresh.channel,
+            kind: fresh.kind,
+            rate_per_min: fresh.rate_per_min,
+            caller: fresh.caller,
+          });
+          try { ringStopRef.current?.(); } catch {}
+          ringStopRef.current = playRingtone();
+        }
+      } catch {}
+    }, 5000);
+    return () => clearInterval(t);
+  }, [incoming]);
+
   // WebSocket real-time updates (primary path)
   useAppWebSocket((event) => {
     if (!event) return;

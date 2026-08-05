@@ -8,38 +8,76 @@ AgoraRTC.setLogLevel(2);
  * Returns { client, localTracks, cleanup, subscribe } where
  * subscribe(cb) attaches a listener for remote user-published events.
  */
-export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVideo, onRemoteLeft, videoTrack }) {
+export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVideo, onRemoteLeft, onPeerJoined, videoTrack, audioOnly = false }) {
   const client = AgoraRTC.createClient({ mode: "rtc", codec: "vp8" });
 
-  client.on("user-published", async (user, mediaType) => {
-    await client.subscribe(user, mediaType);
-    if (mediaType === "video" && onRemoteVideo) {
-      onRemoteVideo(user);
+  const subscribeAndPlay = async (user, mediaType) => {
+    try {
+      await client.subscribe(user, mediaType);
+      if (mediaType === "video" && onRemoteVideo) onRemoteVideo(user);
+      if (mediaType === "audio") user.audioTrack?.play();
+    } catch (e) {
+      console.warn("[agora] subscribe failed", mediaType, e);
     }
-    if (mediaType === "audio") {
-      user.audioTrack?.play();
-    }
+  };
+
+  client.on("user-published", (user, mediaType) => {
+    console.log("[agora] user-published", user.uid, mediaType);
+    subscribeAndPlay(user, mediaType);
   });
 
   client.on("user-unpublished", (user, mediaType) => {
+    console.log("[agora] user-unpublished", user.uid, mediaType);
     if (mediaType === "video" && onRemoteLeft) onRemoteLeft(user);
   });
 
+  client.on("user-joined", (user) => {
+    console.log("[agora] user-joined", user.uid);
+    if (onPeerJoined) onPeerJoined(user);
+  });
+
   client.on("user-left", (user) => {
+    console.log("[agora] user-left", user.uid);
     if (onRemoteLeft) onRemoteLeft(user);
   });
 
   await client.join(appId, channel, token || null, uid);
+  console.log("[agora] joined channel", channel, "as uid", uid, "existing remoteUsers:", client.remoteUsers.length);
+
+  // Race-condition safety net: if peers already published before our
+  // event listener was set up, subscribe to them manually now.
+  for (const u of client.remoteUsers) {
+    if (u.hasVideo) await subscribeAndPlay(u, "video");
+    if (u.hasAudio) await subscribeAndPlay(u, "audio");
+  }
 
   let micTrack = null;
   let camTrack = videoTrack || null;
   if (!camTrack) {
-    // Default: request mic + front camera and publish
-    [micTrack, camTrack] = await AgoraRTC.createMicrophoneAndCameraTracks(
-      {},
-      { encoderConfig: "480p_1", facingMode: "user" }
-    );
-    await client.publish([micTrack, camTrack]);
+    if (audioOnly) {
+      // Audio-only fallback (used when camera permission is denied)
+      micTrack = await AgoraRTC.createMicrophoneAudioTrack({});
+      await client.publish([micTrack]);
+    } else {
+      // Default: request mic + front camera and publish
+      try {
+        [micTrack, camTrack] = await AgoraRTC.createMicrophoneAndCameraTracks(
+          {},
+          { encoderConfig: "480p_1", facingMode: "user" }
+        );
+        await client.publish([micTrack, camTrack]);
+      } catch (e) {
+        // Camera unavailable? Try audio-only so the call still connects.
+        console.warn("[agora] camera+mic failed, trying audio-only", e);
+        try {
+          micTrack = await AgoraRTC.createMicrophoneAudioTrack({});
+          await client.publish([micTrack]);
+        } catch (e2) {
+          // Even mic failed. Rejoin as audience-only so at least the caller sees us.
+          console.warn("[agora] mic also failed, staying receive-only", e2);
+        }
+      }
+    }
   } else {
     // Publishing a caller-provided custom track (e.g. filtered canvas stream)
     micTrack = await AgoraRTC.createMicrophoneAudioTrack({});

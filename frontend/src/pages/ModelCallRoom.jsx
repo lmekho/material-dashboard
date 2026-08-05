@@ -23,6 +23,7 @@ export default function ModelCallRoom() {
   const [muted, setMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
   const [remoteConnected, setRemoteConnected] = useState(false);
+  const [peerJoined, setPeerJoined] = useState(false);
   const [flying, setFlying] = useState(null);
   const [connectError, setConnectError] = useState(null);
   const [chatText, setChatText] = useState("");
@@ -68,6 +69,7 @@ export default function ModelCallRoom() {
           appId: agora.app_id, channel: agora.channel, token: agora.token, uid: agora.uid,
           onRemoteVideo: (u) => {
             setRemoteConnected(true);
+            setPeerJoined(true);
             if (remoteVideoRef.current) {
               remoteVideoRef.current.innerHTML = "";
               u.videoTrack?.play(remoteVideoRef.current);
@@ -77,6 +79,7 @@ export default function ModelCallRoom() {
             setRemoteConnected(false);
             if (remoteVideoRef.current) remoteVideoRef.current.innerHTML = "";
           },
+          onPeerJoined: () => setPeerJoined(true),
         });
         agoraRef.current = session;
         if (localVideoRef.current) {
@@ -246,10 +249,14 @@ export default function ModelCallRoom() {
             )}
             <div className="w-14 h-14 rounded-full border-2 border-white/20 border-t-[#FF2A9D] animate-spin mb-3" />
             <p className="text-white font-black text-lg text-center">
-              Connecting {call?.caller?.display_name || "your fan"}…
+              {peerJoined
+                ? `${call?.caller?.display_name || "Your fan"} joined · waiting for their camera…`
+                : `Connecting ${call?.caller?.display_name || "your fan"}…`}
             </p>
             <p className="text-white/70 text-xs mt-1 text-center">
-              Your camera is live · they'll see you shortly
+              {peerJoined
+                ? "Their camera may still be loading or off"
+                : "Your camera is live · they'll see you shortly"}
             </p>
             {connectError && (
               <div className="mt-4 mx-2 px-4 py-3 rounded-2xl bg-red-500/20 border border-red-500/60 pointer-events-auto">
