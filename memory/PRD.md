@@ -8,6 +8,18 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 8 (settings + password reset + filters shared + banner suppression) — DONE
+- **Blue banner during private calls suppressed** — App.js `new_message` toast now checks `location.pathname.startsWith('/app/call/')` and skips the toast + OS-notification while the user is in a call (message still lands in the in-call chat).
+- **Face filters visible to the remote peer** — `agora.js` `joinAgoraChannel` session now exposes `setPublishedFilter(cssFilter)`. It builds a `<canvas>` capture pipeline of the raw camera at 24 fps, applies `ctx.filter = cssFilter`, wraps the canvas MediaStreamTrack in `AgoraRTC.createCustomVideoTrack`, and swaps the published track. Toggling filter → "none" restores the raw camera track without stopping it. Wired into both `CallRoom.jsx::applyFilter` and `ModelCallRoom.jsx::applyFilter`.
+- **New Settings page for users** at `/app/settings` (Profile → Settings). Sub-pages:
+  - `/app/settings/blocked` — list + unblock (backed by new `POST/DELETE /api/me/block/{model_id}` + `GET /api/me/blocks`).
+  - `/legal/privacy | /legal/terms | /legal/community` — custom long-form policy content written for a live-video-chat platform.
+  - Danger-zone: Delete my account (with confirm) → new `DELETE /api/auth/me` endpoint cascades to messages/calls/transactions/friends/blocks/fcm_tokens + `manager.kill_user_sessions` to force-close WS on all replicas.
+  - `data-testid`s on every actionable element.
+- **Password reset for both roles** — `POST /api/auth/forgot { email, role }` (200 always to prevent enumeration) + `POST /api/auth/reset { token, new_password }` (single-use tokens, 2-hour TTL). Email delivery via Resend when `RESEND_API_KEY` is set, otherwise gracefully logs the reset URL. Frontend: `/forgot-password`, `/reset-password?token=…&role=…`. "Forgot password?" links added to `/login` (user) and `/model/login` (model).
+- **Block model from profile** — new Prohibit button on `ModelProfile.jsx` (`profile-block`).
+- Testing: `/app/test_reports/iteration_19.json` — 100 % pass (7 backend + 7 frontend).
+
 ## Feb-2026 iteration 7 (multi-replica WebSocket fan-out) — DONE
 - **Real-time now works across replicas.** Full rewrite of `ConnectionManager` (server.py L85-345). Every send goes through a `ws_events` capped collection (16 MB / 200k docs) that every backend replica tails via a MongoDB change stream. Origin replica dispatches locally BEFORE inserting so single-replica / offline-cs latency is unchanged; other replicas dispatch when the insert fans out to them. Source-replica id in each doc prevents duplicate delivery.
 - **Standalone-Mongo dev fallback**: change-stream open catches `40573 (replica sets only)` and switches to a 300 ms polling tailer of `ws_events`. Boot log shows either `[ws] change-stream tailer started (rep-…)` or `[ws] polling fan-out tailer started (rep-…)`.
