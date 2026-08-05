@@ -351,17 +351,6 @@ export default function ModelCallRoom() {
             {connectError ? "Camera denied" : <VideoCameraSlash size={22} weight="duotone" />}
           </div>
         )}
-        <button
-          data-testid="model-call-flip"
-          onClick={flipCamera}
-          disabled={flipping}
-          className={`absolute rounded-full bg-black/60 backdrop-blur-sm grid place-items-center border border-white/20 disabled:opacity-40 ${
-            remoteConnected ? "top-1.5 left-1.5 w-7 h-7" : "top-4 left-4 w-10 h-10"
-          }`}
-          title="Flip camera"
-        >
-          <ArrowsClockwise size={remoteConnected ? 12 : 16} weight="bold" className="text-white" />
-        </button>
         {activeFilter !== "none" && remoteConnected && (
           <div className="absolute bottom-1.5 left-1.5 right-1.5 text-center text-[9px] text-white font-bold bg-black/60 rounded-full px-1 py-0.5">
             {CSS_FILTERS.find((f) => f.key === activeFilter)?.label}
@@ -382,22 +371,44 @@ export default function ModelCallRoom() {
         )}
       </AnimatePresence>
 
-      <div className="absolute bottom-6 left-4 right-4 flex items-center justify-center gap-3 z-10">
-        <button data-testid="model-call-mute" onClick={toggleMute}
-          className={`w-14 h-14 rounded-full grid place-items-center ${muted ? "bg-white text-black" : "bg-white/10 border border-white/20 text-white"}`}
-        >{muted ? <MicrophoneSlash size={22} weight="fill" /> : <Microphone size={22} weight="fill" />}</button>
-        <button data-testid="model-call-cam" onClick={toggleCam}
-          className={`w-14 h-14 rounded-full grid place-items-center ${camOff ? "bg-white text-black" : "bg-white/10 border border-white/20 text-white"}`}
-        >{camOff ? <VideoCameraSlash size={22} weight="fill" /> : <VideoCamera size={22} weight="fill" />}</button>
-        <button data-testid="model-call-end" onClick={() => endCall(false)}
-          className="w-16 h-16 rounded-full bg-red-600 grid place-items-center shadow-2xl active:scale-95"
-        ><PhoneDisconnect size={26} weight="fill" className="text-white" /></button>
+      <div className="absolute left-3 right-3 bottom-6 z-20 flex items-center gap-2">
+        <input
+          data-testid="model-call-chat-input"
+          value={chatText} onChange={(e) => setChatText(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && sendCallMessage()}
+          placeholder={`Reply to ${call?.caller?.display_name || "your fan"}…`}
+          className="flex-1 min-w-0 h-11 bg-black/50 backdrop-blur-md border border-white/20 rounded-full px-4 text-white text-sm outline-none focus:border-[#FF2A9D]"
+        />
+        <button
+          data-testid="model-call-chat-send"
+          onClick={sendCallMessage}
+          className="w-11 h-11 rounded-full brand-gradient grid place-items-center active:scale-95 shrink-0"
+          title="Send"
+        >
+          <PaperPlaneRight size={16} weight="fill" className="text-white" />
+        </button>
+        <button
+          data-testid="model-call-mute"
+          onClick={toggleMute}
+          className={`w-9 h-9 rounded-full grid place-items-center shrink-0 backdrop-blur-md border ${muted ? "bg-white text-black border-white" : "bg-black/50 border-white/20 text-white"}`}
+          title={muted ? "Unmute" : "Mute"}
+        >
+          {muted ? <MicrophoneSlash size={16} weight="fill" /> : <Microphone size={16} weight="fill" />}
+        </button>
+        <button
+          data-testid="model-call-end"
+          onClick={() => endCall(false)}
+          className="w-9 h-9 rounded-full bg-red-600 grid place-items-center shadow-2xl active:scale-95 shrink-0"
+          title="End call"
+        >
+          <PhoneDisconnect size={16} weight="fill" className="text-white" />
+        </button>
       </div>
 
       {/* ---------- Live-broadcast style chat overlay (LEFT SIDE only) ---------- */}
       <div
         data-testid="model-call-chat-feed"
-        className="absolute left-3 bottom-[148px] z-10 w-[65%] max-w-[280px] max-h-[38vh] overflow-y-auto space-y-1 pr-1"
+        className="absolute left-3 bottom-[92px] z-10 w-[65%] max-w-[280px] max-h-[38vh] overflow-y-auto space-y-1 pr-1"
         style={{ WebkitMaskImage: "linear-gradient(to bottom, transparent, black 30%)", maskImage: "linear-gradient(to bottom, transparent, black 30%)" }}
       >
         {chatMessages.slice(-25).map((m) => {
@@ -432,22 +443,6 @@ export default function ModelCallRoom() {
         })}
       </div>
 
-      <div className="absolute left-3 bottom-[92px] z-20 w-[65%] max-w-[280px] flex items-center gap-2">
-        <input
-          data-testid="model-call-chat-input"
-          value={chatText} onChange={(e) => setChatText(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && sendCallMessage()}
-          placeholder={`Reply to ${call?.caller?.display_name || "your fan"}…`}
-          className="flex-1 h-11 bg-black/50 backdrop-blur-md border border-white/20 rounded-full px-4 text-white text-sm outline-none focus:border-[#FF2A9D]"
-        />
-        <button
-          data-testid="model-call-chat-send"
-          onClick={sendCallMessage}
-          className="w-11 h-11 rounded-full brand-gradient grid place-items-center active:scale-95 shrink-0"
-        >
-          <PaperPlaneRight size={16} weight="fill" className="text-white" />
-        </button>
-      </div>
       {/* ---------------------------------------------------------------------- */}
       <FilterPicker
         open={showFilters}

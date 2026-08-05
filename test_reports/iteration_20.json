@@ -1,0 +1,19 @@
+{
+  "summary": "Iteration 20 tested end-to-end. Backend: 5/5 pytest cases passed - /api/model/auth/logout sets is_online/is_live=false; /api/model/messages returns per-conversation unread; mark-as-read endpoint clears it; unread_count aggregates across users; iter-19 endpoints (/auth/forgot, /me/blocks) still healthy. Frontend: 6/6 UI flows passed on preview URL - Messages avatar click navigates to /app/model/{id} (row click still goes to /app/chat/{id}); Messages tab label shows count '(N)'; per-conversation pink unread badge (data-testid=model-conv-unread-{user_id}) visible; opening a thread clears unread via POST /model/messages/{user_id}/read; model-logout button leaves model offline (is_online=false, is_live=false); Discover ModelCard name positioned bottom-3 (screenshot confirmed, no overlap with Online/LIVE top-left badge); ModelDashboard header at 380x900 viewport shows all controls without overlap. Code-review items verified: no call-flip-camera/model-call-flip/call-cam-toggle/model-call-cam testids remain in CallRoom.jsx/ModelCallRoom.jsx; applyFilter does not call toast.success/info; lib/agora.js setPublishedFilter awaits video.loadeddata w/ 800ms safety, primes canvas 80ms, publishes filtered BEFORE unpublishing raw and reverses order on restore.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_iteration20.py", "/app/test_reports/pytest/iter20.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py has grown to ~3766 lines — consider splitting model/messages/live/auth routers into separate files for maintainability (non-blocking).",
+    "Filter pipeline in agora.js should also fall back gracefully if canvas.captureStream is unsupported (older browsers) — currently just crashes silently."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration20.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "test_credentials": "demo@gomeet.com/Demo@123, isil@gomeet.com/Model@123 (model login uses /api/model/auth/login, token stored in localStorage as gm_token)",
+  "seed_data_creation": "Test created 3 messages demo->isil and 2 from throwaway user (auto-registered) for unread tests. Tests are idempotent.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend login returns {token, user|model}. User id retrieval via /api/me is 404 - use login response user.id instead. Token localStorage key is 'gm_token' and role decoded from JWT. Isil model id: c251ba2a-7eac-426b-a092-9f1b18664af0. All iter-20 endpoints and UI flows are working correctly.",
+  "rca of the issue": "N/A - no bugs found"
+}

@@ -51,9 +51,9 @@ export default function ModelCard({ model, idx = 0 }) {
         </div>
       )}
 
-      {/* Name + country */}
-      <div className="absolute top-3 left-3 pr-16">
-        <h3 className="font-display font-bold text-white text-lg leading-tight drop-shadow-lg">
+      {/* Name + country — bottom-left so the top row is free for status badges */}
+      <div className="absolute bottom-3 left-3 pr-16">
+        <h3 className="font-display font-bold text-white text-lg leading-tight drop-shadow-lg truncate">
           {model.name}
         </h3>
         <div className="flex items-center gap-1.5 mt-1">

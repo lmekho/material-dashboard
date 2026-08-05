@@ -120,22 +120,28 @@ export default function Messages() {
           {convs.map((c, i) => {
             const unread = c.unread || 0;
             return (
-              <motion.button
+              <motion.div
                 key={c.model_id}
                 initial={{ opacity: 0, x: -20 }}
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ delay: i * 0.05 }}
                 data-testid={`conv-${c.model_id}`}
                 onClick={() => nav(`/app/chat/${c.model_id}`)}
-                className={`w-full flex items-center gap-3 px-4 py-3 active:bg-white/[0.06] ${
+                role="button"
+                tabIndex={0}
+                className={`w-full flex items-center gap-3 px-4 py-3 cursor-pointer active:bg-white/[0.06] ${
                   unread > 0 ? "bg-white/[0.03]" : "hover:bg-white/[0.02]"
                 }`}
               >
-                <div className="relative shrink-0">
+                <div
+                  className="relative shrink-0"
+                  data-testid={`conv-avatar-${c.model_id}`}
+                  onClick={(e) => { e.stopPropagation(); nav(`/app/model/${c.model_id}`); }}
+                >
                   <img
                     src={c.model.photo_url}
                     alt={c.model.name}
-                    className={`w-14 h-14 rounded-full object-cover ring-2 ${statusRing(c.model)}`}
+                    className={`w-14 h-14 rounded-full object-cover ring-2 ${statusRing(c.model)} cursor-pointer`}
                   />
                   {c.model.is_busy && (
                     <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-red-500 ring-2 ring-[#050507] animate-pulse" />
@@ -158,7 +164,7 @@ export default function Messages() {
                     {unread > 99 ? "99+" : unread}
                   </span>
                 )}
-              </motion.button>
+              </motion.div>
             );
           })}
         </div>

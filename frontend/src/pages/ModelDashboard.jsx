@@ -35,7 +35,15 @@ export default function ModelDashboard() {
   const [wsEvent, setWsEvent] = useState(null);
   const [blocks, setBlocks] = useState([]);
   const [adminMessages, setAdminMessages] = useState([]);
+  const [unreadMsgs, setUnreadMsgs] = useState(0);
   const ringStopRef = useRef(null);
+
+  const refreshUnread = async () => {
+    try {
+      const { data } = await api.get("/model/messages/unread_count");
+      setUnreadMsgs(data.unread || 0);
+    } catch {}
+  };
 
   const load = async () => {
     const [{ data: m }, { data: e }] = await Promise.all([
@@ -68,8 +76,22 @@ export default function ModelDashboard() {
   useEffect(() => {
     if (!user || user.role !== "model") { nav("/model/login"); return; }
     load();
+    refreshUnread();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Refresh unread badge whenever a message-related WS event fires, and
+  // when the user opens a thread (Messages tab handles its own refresh
+  // after marking-read).
+  useEffect(() => {
+    if (!wsEvent) return;
+    if (wsEvent.type === "new_message") refreshUnread();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wsEvent]);
+  useEffect(() => {
+    if (tab === "messages") refreshUnread();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   // Polling safety net for missed incoming calls (WS may drop when tab is
   // backgrounded / screen off on mobile). Every 5s, check for any live call
@@ -284,25 +306,25 @@ export default function ModelDashboard() {
   return (
     <div className="min-h-screen bg-[#050507] text-white pb-10">
       <header className="glass px-5 py-4 flex items-center justify-between sticky top-0 z-30">
-        <div className="flex items-center gap-3">
-          <img src={me.photo_url} alt={me.name} className="w-11 h-11 rounded-full object-cover ring-2 ring-[#FF2A9D]/40" />
-          <div>
-            <p className="font-display font-black text-lg leading-none flex items-center gap-1">
-              {me.name}
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <img src={me.photo_url} alt={me.name} className="w-11 h-11 rounded-full object-cover ring-2 ring-[#FF2A9D]/40 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="font-display font-black text-lg leading-none flex items-center gap-1 truncate">
+              <span className="truncate">{me.name}</span>
               {me.kyc_status === "approved" && (
-                <ShieldCheck size={16} weight="fill" className="text-[#00E676]" />
+                <ShieldCheck size={16} weight="fill" className="text-[#00E676] shrink-0" />
               )}
             </p>
-            <div className="flex items-center gap-1 mt-0.5">
-              <img src={`https://flagcdn.com/w20/${me.country_code}.png`} alt="" className="w-3.5 h-2.5" />
-              <span className="text-[11px] text-white/60">{me.country}</span>
+            <div className="flex items-center gap-1 mt-0.5 min-w-0">
+              <img src={`https://flagcdn.com/w20/${me.country_code}.png`} alt="" className="w-3.5 h-2.5 shrink-0" />
+              <span className="text-[11px] text-white/60 truncate">{me.country}</span>
               <span className="text-white/30">·</span>
-              <Star size={10} weight="fill" className="text-[#F59E0B]" />
+              <Star size={10} weight="fill" className="text-[#F59E0B] shrink-0" />
               <span className="text-[11px] font-mono">{me.rating?.toFixed(1)}</span>
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0 ml-2">
           <button
             data-testid="model-online-toggle"
             onClick={toggleOnline}
@@ -339,7 +361,11 @@ export default function ModelDashboard() {
           </button>
           <button
             data-testid="model-logout"
-            onClick={() => { logout(); nav("/model/login"); }}
+            onClick={async () => {
+              try { await api.post("/model/auth/logout"); } catch {}
+              logout();
+              nav("/model/login");
+            }}
             className="w-10 h-10 grid place-items-center rounded-full bg-white/5 border border-white/10"
           >
             <SignOut size={18} className="text-white/70" />
@@ -352,7 +378,7 @@ export default function ModelDashboard() {
           {[
             ["overview", "Overview"],
             ["profile", "Profile"],
-            ["messages", "Messages"],
+            ["messages", `Messages${unreadMsgs ? ` (${unreadMsgs > 99 ? "99+" : unreadMsgs})` : ""}`],
             ["gifts", "Gifts"],
             ["notices", `Notices${unreadNotices ? ` (${unreadNotices})` : ""}`],
             ["blocked", `Blocked${blocks.length ? ` (${blocks.length})` : ""}`],
@@ -363,9 +389,9 @@ export default function ModelDashboard() {
               key={t}
               data-testid={`dash-tab-${t}`}
               onClick={() => setTab(t)}
-              className={`h-9 px-4 rounded-full text-sm font-bold shrink-0 ${
+              className={`h-9 px-4 rounded-full text-sm font-bold shrink-0 relative ${
                 tab === t ? "bg-white text-black" : "bg-white/5 border border-white/10 text-white/70"
-              }`}
+              } ${t === "messages" && unreadMsgs > 0 && tab !== "messages" ? "ring-2 ring-[#FF2A9D]/40" : ""}`}
             >{label}</button>
           ))}
         </div>

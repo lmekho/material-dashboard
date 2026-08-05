@@ -60,6 +60,11 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
   const openThread = async (conv) => {
     setActive(conv);
     await loadThread(conv.user_id);
+    // Mark thread as read on the server so the badge / bold state clears
+    try {
+      await api.post(`/model/messages/${conv.user_id}/read`);
+      setConversations((cs) => cs.map((c) => c.user_id === conv.user_id ? { ...c, unread: 0 } : c));
+    } catch {}
   };
 
   const send = async () => {
@@ -114,36 +119,36 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
   if (active) {
     return (
       <div className="mt-4 rounded-2xl bg-[#121217] border border-white/[0.06] overflow-hidden flex flex-col" style={{ height: "70vh" }}>
-        <header className="flex items-center gap-3 px-4 py-3 border-b border-white/10">
-          <button data-testid="model-thread-back" onClick={() => setActive(null)} className="w-9 h-9 grid place-items-center rounded-full hover:bg-white/10">
+        <header className="flex items-center gap-2 px-3 py-3 border-b border-white/10">
+          <button data-testid="model-thread-back" onClick={() => setActive(null)} className="w-9 h-9 grid place-items-center rounded-full hover:bg-white/10 shrink-0">
             <ArrowLeft size={18} className="text-white" />
           </button>
           {thread.user && (
             <>
               <img
                 src={thread.user.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${thread.user.email}`}
-                alt="" className="w-10 h-10 rounded-full object-cover"
+                alt="" className="w-9 h-9 rounded-full object-cover shrink-0"
               />
               <div className="flex-1 min-w-0">
-                <p className="font-display font-bold text-white truncate flex items-center gap-2">
-                  {thread.user.display_name || thread.user.email}
+                <p className="font-display font-bold text-white truncate flex items-center gap-1.5">
+                  <span className="truncate">{thread.user.display_name || thread.user.email}</span>
                   {thread.user.is_online ? (
-                    <span data-testid="user-status-online" className="inline-flex items-center gap-1 text-[9px] text-[#00E676] font-bold uppercase">
+                    <span data-testid="user-status-online" className="inline-flex items-center gap-1 text-[9px] text-[#00E676] font-bold uppercase shrink-0">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#00E676] animate-pulse" /> Online
                     </span>
                   ) : (
-                    <span data-testid="user-status-offline" className="inline-flex items-center gap-1 text-[9px] text-white/40 font-bold uppercase">
+                    <span data-testid="user-status-offline" className="inline-flex items-center gap-1 text-[9px] text-white/40 font-bold uppercase shrink-0">
                       <span className="w-1.5 h-1.5 rounded-full bg-white/30" /> Offline
                     </span>
                   )}
                 </p>
-                <p className="text-[10px] text-white/60 flex items-center gap-1">
+                <p className="text-[10px] text-white/60 flex items-center gap-1 truncate">
                   {thread.user.country_code && (
-                    <img src={`https://flagcdn.com/w20/${thread.user.country_code}.png`} alt="" className="w-3 h-2" />
+                    <img src={`https://flagcdn.com/w20/${thread.user.country_code}.png`} alt="" className="w-3 h-2 shrink-0" />
                   )}
-                  <span>{thread.user.country || "—"}</span>
-                  <span className="text-white/30">·</span>
-                  <span className="text-[#F59E0B] font-mono">{thread.user.coins ?? 0} 🪙</span>
+                  <span className="truncate">{thread.user.country || "—"}</span>
+                  <span className="text-white/30 shrink-0">·</span>
+                  <span className="text-[#F59E0B] font-mono shrink-0">{thread.user.coins ?? 0} 🪙</span>
                 </p>
               </div>
             </>
@@ -151,25 +156,25 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
           <button
             data-testid="model-free-call"
             onClick={startFreeCall}
-            className="h-10 px-3 rounded-full bg-[#00E676] text-black font-black text-xs inline-flex items-center gap-1 shadow-lg"
+            className="h-9 px-2.5 rounded-full bg-[#00E676] text-black font-black text-[11px] inline-flex items-center gap-1 shadow-lg shrink-0"
           >
-            <VideoCamera size={14} weight="fill" /> FREE
+            <VideoCamera size={12} weight="fill" /> FREE
           </button>
           <button
             data-testid="model-report-user"
             onClick={() => setReportOpen(true)}
-            className="w-10 h-10 grid place-items-center rounded-full bg-[#F59E0B]/20 border border-[#F59E0B]/30 text-[#F59E0B]"
+            className="w-9 h-9 grid place-items-center rounded-full bg-[#F59E0B]/20 border border-[#F59E0B]/30 text-[#F59E0B] shrink-0"
             title="Report user"
           >
-            <Flag size={16} weight="bold" />
+            <Flag size={14} weight="bold" />
           </button>
           <button
             data-testid="model-block-user"
             onClick={blockUser}
-            className="w-10 h-10 grid place-items-center rounded-full bg-red-600/20 border border-red-500/30 text-red-400"
+            className="w-9 h-9 grid place-items-center rounded-full bg-red-600/20 border border-red-500/30 text-red-400 shrink-0"
             title="Block user"
           >
-            <Prohibit size={16} weight="bold" />
+            <Prohibit size={14} weight="bold" />
           </button>
         </header>
 
@@ -248,12 +253,14 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
           No messages yet. Fans that message you will appear here.
         </p>
       )}
-      {conversations.map((c) => (
+      {conversations.map((c) => {
+        const unread = c.unread || 0;
+        return (
         <button
           key={c.user_id}
           data-testid={`model-conv-${c.user_id}`}
           onClick={() => openThread(c)}
-          className="w-full flex items-center gap-3 px-4 py-3 hover:bg-white/[0.03] border-b border-white/[0.03] last:border-0"
+          className={`w-full flex items-center gap-3 px-4 py-3 hover:bg-white/[0.03] border-b border-white/[0.03] last:border-0 ${unread > 0 ? "bg-white/[0.03]" : ""}`}
         >
           <div className="relative shrink-0">
             <img
@@ -267,7 +274,7 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
           </div>
           <div className="flex-1 min-w-0 text-left">
             <div className="flex justify-between">
-              <p className="font-bold text-white truncate flex items-center gap-1">
+              <p className={`truncate flex items-center gap-1 ${unread > 0 ? "font-black text-white" : "font-bold text-white/85"}`}>
                 {c.user.display_name || c.user.email}
                 {c.user.country_code && (
                   <img src={`https://flagcdn.com/w20/${c.user.country_code}.png`} alt="" className="w-3.5 h-2.5 ml-1" />
@@ -278,12 +285,18 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
                   <span data-testid={`user-offline-label-${c.user.id}`} className="text-[9px] font-bold text-white/40 uppercase ml-1">Offline</span>
                 )}
               </p>
-              <p className="text-white/40 text-xs">{new Date(c.last_at).toLocaleDateString()}</p>
+              <p className="text-white/40 text-xs shrink-0">{new Date(c.last_at).toLocaleDateString()}</p>
             </div>
-            <p className="text-white/60 text-sm truncate">{c.last_message}</p>
+            <p className={`truncate text-sm ${unread > 0 ? "text-white font-semibold" : "text-white/60"}`}>{c.last_message}</p>
           </div>
+          {unread > 0 && (
+            <span data-testid={`model-conv-unread-${c.user_id}`} className="min-w-[22px] h-[22px] px-1.5 grid place-items-center rounded-full bg-[#FF2A9D] text-white text-[10px] font-black shrink-0">
+              {unread > 99 ? "99+" : unread}
+            </span>
+          )}
         </button>
-      ))}
+        );
+      })}
     </div>
   );
 }

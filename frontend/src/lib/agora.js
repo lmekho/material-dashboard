@@ -120,19 +120,18 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
       if (!cssFilter || cssFilter === "none") {
         // Restore raw camera
         if (!filterState) return; // already unfiltered
+        // Re-publish RAW first (before tearing down filter) so remote never sees a gap
+        try { await client.publish(camTrack); } catch (e) { console.warn("[agora] re-publish raw failed", e); }
         try { await client.unpublish(filterState.publishedFilteredTrack); } catch {}
         stopFilterPipeline();
-        // Re-publish the raw camera track (still alive on `camTrack` — the RAW one)
-        try { await client.publish(camTrack); } catch (e) { console.warn("[agora] re-publish raw failed", e); }
         return;
       }
 
-      // Build the pipeline once, then just update ctx.filter on subsequent calls
-      if (filterState && filterState.cssFilter !== cssFilter) {
+      // Update the ctx.filter on the running pipeline (instant swap)
+      if (filterState) {
         filterState.cssFilter = cssFilter;
         return;
       }
-      if (filterState) return;
       if (!camTrack) return;
       const rawMst = camTrack.getMediaStreamTrack?.();
       if (!rawMst) return;
@@ -143,6 +142,13 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
       video.muted = true;
       video.srcObject = new MediaStream([rawMst]);
       try { await video.play(); } catch {}
+      // Wait for a real frame so the canvas isn't empty when we publish.
+      await new Promise((resolve) => {
+        if (video.readyState >= 2 && video.videoWidth > 0) return resolve();
+        const on = () => { video.removeEventListener("loadeddata", on); resolve(); };
+        video.addEventListener("loadeddata", on);
+        setTimeout(resolve, 800); // safety timeout
+      });
       const settings = rawMst.getSettings ? rawMst.getSettings() : {};
       const w = settings.width || video.videoWidth || 640;
       const h = settings.height || video.videoHeight || 480;
@@ -158,6 +164,10 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
         state.raf = requestAnimationFrame(draw);
       };
       draw();
+      // Prime the canvas with a couple of frames before publishing so the
+      // first published frame is a real image, not a black one.
+      await new Promise((resolve) => setTimeout(resolve, 80));
+
       const canvasStream = canvas.captureStream(24);
       state.canvasStream = canvasStream;
       const filteredMst = canvasStream.getVideoTracks()[0];
@@ -165,9 +175,10 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
       state.publishedFilteredTrack = filteredTrack;
       filterState = state;
 
-      // Unpublish raw, publish filtered
-      try { await client.unpublish(camTrack); } catch {}
+      // Publish filtered BEFORE unpublishing raw — Agora will replace the
+      // active video stream and the remote peer sees a clean swap.
       try { await client.publish(filteredTrack); } catch (e) { console.warn("[agora] publish filtered failed", e); }
+      try { await client.unpublish(camTrack); } catch {}
     },
     cleanup: async () => {
       stopFilterPipeline();

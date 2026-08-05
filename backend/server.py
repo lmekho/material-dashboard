@@ -2173,6 +2173,26 @@ async def model_toggle_online(m=Depends(current_model)):
     })
     return {"is_online": new_status, "is_live": updates.get("is_live", m.get("is_live", False))}
 
+@api.post("/model/auth/logout")
+async def model_logout(m=Depends(current_model)):
+    """
+    Model tapping "Sign out" must go OFFLINE (is_online=false, is_live=false)
+    so she doesn't stay listed as online-but-unreachable while she's signed out.
+    """
+    updates = {"is_online": False, "is_live": False}
+    sid = m.get("live_session_id")
+    if sid:
+        sess = await db.live_sessions.find_one({"id": sid}, {"_id": 0})
+        for vid in (sess or {}).get("viewers", []):
+            await manager.send_to_user(vid, {"type": "live_ended", "model_id": m["id"]})
+        await db.live_sessions.update_one({"id": sid}, {"$set": {"status": "ended", "ended_at": now_iso()}})
+        updates["live_session_id"] = None
+        updates["live_channel"] = None
+    await db.models.update_one({"id": m["id"]}, {"$set": updates})
+    await manager.broadcast_users({"type": "presence", "model_id": m["id"], "is_online": False, "is_live": False})
+    return {"ok": True}
+
+
 @api.get("/model/earnings")
 async def model_earnings(m=Depends(current_model)):
     total = m.get("total_earnings_coins", 0)
@@ -2219,12 +2239,25 @@ async def model_incoming_calls(m=Depends(current_model)):
 
 @api.get("/model/messages")
 async def model_messages(m=Depends(current_model)):
-    # group messages by user
+    # group messages by user; compute unread count of user→model msgs the model
+    # hasn't read yet (`read_by_model` flag written by /model/messages/{user_id}/read).
     conv = {}
     async for msg in db.messages.find({"model_id": m["id"]}).sort("created_at", -1):
         uid = msg["user_id"]
         if uid not in conv:
-            conv[uid] = {"user_id": uid, "last_message": msg.get("text") or (msg.get("gift_name") or "Gift"), "last_at": msg["created_at"]}
+            conv[uid] = {
+                "user_id": uid,
+                "last_message": msg.get("text") or (msg.get("gift_name") or "Gift"),
+                "last_at": msg["created_at"],
+                "unread": 0,
+            }
+    unread_pipeline = [
+        {"$match": {"model_id": m["id"], "sender": "user", "read_by_model": {"$ne": True}}},
+        {"$group": {"_id": "$user_id", "n": {"$sum": 1}}},
+    ]
+    async for row in db.messages.aggregate(unread_pipeline):
+        if row["_id"] in conv:
+            conv[row["_id"]]["unread"] = row["n"]
     out = []
     for uid, c in conv.items():
         u = await db.users.find_one({"id": uid}, {"_id": 0, "password_hash": 0})
@@ -2233,6 +2266,23 @@ async def model_messages(m=Depends(current_model)):
             out.append({**c, "user": u})
     out.sort(key=lambda x: x["last_at"], reverse=True)
     return out
+
+
+@api.get("/model/messages/unread_count")
+async def model_unread_count(m=Depends(current_model)):
+    n = await db.messages.count_documents(
+        {"model_id": m["id"], "sender": "user", "read_by_model": {"$ne": True}}
+    )
+    return {"unread": int(n)}
+
+
+@api.post("/model/messages/{user_id}/read")
+async def model_mark_thread_read(user_id: str, m=Depends(current_model)):
+    await db.messages.update_many(
+        {"user_id": user_id, "model_id": m["id"], "sender": "user", "read_by_model": {"$ne": True}},
+        {"$set": {"read_by_model": True, "read_by_model_at": now_iso()}},
+    )
+    return {"ok": True}
 
 @api.get("/model/messages/{user_id}")
 async def model_get_thread(user_id: str, m=Depends(current_model)):
