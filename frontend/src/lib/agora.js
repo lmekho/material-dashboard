@@ -84,20 +84,93 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
     await client.publish([micTrack, camTrack]);
   }
 
+  // --- filter publish state (persisted on the session object) ---
+  let filterState = null; // { canvas, video, raf, publishedFilteredTrack, cssFilter }
+
+  const stopFilterPipeline = () => {
+    if (!filterState) return;
+    try { cancelAnimationFrame(filterState.raf); } catch {}
+    try { filterState.video?.pause(); filterState.video?.remove(); } catch {}
+    try { filterState.publishedFilteredTrack?.stop(); filterState.publishedFilteredTrack?.close(); } catch {}
+    try { filterState.canvasStream?.getTracks().forEach(t => t.stop()); } catch {}
+    filterState = null;
+  };
+
   return {
     client,
     micTrack,
     camTrack,
     replaceVideoTrack: async (newTrack) => {
-      // Swap the currently published camera track (used for filter / camera flip)
-      try {
-        await client.unpublish(camTrack);
-      } catch {}
+      // Swap the currently published camera track (used for camera flip).
+      // If a filter pipeline is running, tear it down first so `camTrack`
+      // once again references the raw camera track.
+      stopFilterPipeline();
+      try { await client.unpublish(camTrack); } catch {}
       try { camTrack?.stop(); camTrack?.close(); } catch {}
       camTrack = newTrack;
       await client.publish(newTrack);
     },
+    /**
+     * Publish a canvas-filtered version of the current camera to the remote peer.
+     * Pass `null` (or "none") to stop the filter and re-publish the raw camera.
+     * The raw camera track is preserved (never stopped) so we can restore it
+     * cheaply when the filter is toggled off.
+     */
+    setPublishedFilter: async (cssFilter) => {
+      if (!cssFilter || cssFilter === "none") {
+        // Restore raw camera
+        if (!filterState) return; // already unfiltered
+        try { await client.unpublish(filterState.publishedFilteredTrack); } catch {}
+        stopFilterPipeline();
+        // Re-publish the raw camera track (still alive on `camTrack` — the RAW one)
+        try { await client.publish(camTrack); } catch (e) { console.warn("[agora] re-publish raw failed", e); }
+        return;
+      }
+
+      // Build the pipeline once, then just update ctx.filter on subsequent calls
+      if (filterState && filterState.cssFilter !== cssFilter) {
+        filterState.cssFilter = cssFilter;
+        return;
+      }
+      if (filterState) return;
+      if (!camTrack) return;
+      const rawMst = camTrack.getMediaStreamTrack?.();
+      if (!rawMst) return;
+
+      const video = document.createElement("video");
+      video.autoplay = true;
+      video.playsInline = true;
+      video.muted = true;
+      video.srcObject = new MediaStream([rawMst]);
+      try { await video.play(); } catch {}
+      const settings = rawMst.getSettings ? rawMst.getSettings() : {};
+      const w = settings.width || video.videoWidth || 640;
+      const h = settings.height || video.videoHeight || 480;
+      const canvas = document.createElement("canvas");
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      const state = { canvas, video, cssFilter, raf: 0, canvasStream: null, publishedFilteredTrack: null };
+      const draw = () => {
+        try {
+          ctx.filter = state.cssFilter || "none";
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        } catch {}
+        state.raf = requestAnimationFrame(draw);
+      };
+      draw();
+      const canvasStream = canvas.captureStream(24);
+      state.canvasStream = canvasStream;
+      const filteredMst = canvasStream.getVideoTracks()[0];
+      const filteredTrack = AgoraRTC.createCustomVideoTrack({ mediaStreamTrack: filteredMst });
+      state.publishedFilteredTrack = filteredTrack;
+      filterState = state;
+
+      // Unpublish raw, publish filtered
+      try { await client.unpublish(camTrack); } catch {}
+      try { await client.publish(filteredTrack); } catch (e) { console.warn("[agora] publish filtered failed", e); }
+    },
     cleanup: async () => {
+      stopFilterPipeline();
       try { micTrack?.stop(); micTrack?.close(); } catch {}
       try { camTrack?.stop(); camTrack?.close(); } catch {}
       try { await client.leave(); } catch {}

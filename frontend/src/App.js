@@ -30,6 +30,11 @@ import ModelCallRoom from "@/pages/ModelCallRoom";
 import ModelOnboarding from "@/pages/ModelOnboarding";
 import BottomNav from "@/components/BottomNav";
 import TopBar from "@/components/TopBar";
+import Settings from "@/pages/Settings";
+import BlockedModels from "@/pages/BlockedModels";
+import Legal from "@/pages/Legal";
+import ForgotPassword from "@/pages/ForgotPassword";
+import ResetPassword from "@/pages/ResetPassword";
 
 function ProtectedShell({ hideChrome = false }) {
   const { user, loading } = useAuth();
@@ -56,10 +61,15 @@ function ProtectedShell({ hideChrome = false }) {
       showOsNotification(`📹 ${event.model?.name} is calling you`, "Free video call · Tap to answer");
     } else if (event.type === "new_message") {
       bump();
-      toast.info(`💬 ${event.from_model_name || "A model"} sent you a message`, { duration: 4000 });
-      // Off-tab OS-level notification
-      if (document.hidden) {
-        showOsNotification(`💬 New message from ${event.from_model_name}`, event.text || "Tap to open chat");
+      // Suppress the blue banner when the user is already inside a call room
+      // (they'll see the message in the in-call chat instead).
+      const inCall = location.pathname.startsWith("/app/call/");
+      if (!inCall) {
+        toast.info(`💬 ${event.from_model_name || "A model"} sent you a message`, { duration: 4000 });
+        // Off-tab OS-level notification
+        if (document.hidden) {
+          showOsNotification(`💬 New message from ${event.from_model_name}`, event.text || "Tap to open chat");
+        }
       }
     } else if (event.type === "coins_adjusted") {
       const delta = event.delta;
@@ -158,6 +168,9 @@ function App() {
           <Route path="/" element={<LandingRedirect />} />
           <Route path="/login" element={<Login />} />
           <Route path="/model/login" element={<ModelLogin />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/legal/:doc" element={<Legal />} />
 
           {/* Chromed user app */}
           <Route element={<ProtectedShell />}>
@@ -168,6 +181,8 @@ function App() {
             <Route path="/app/leaderboard" element={<Leaderboard />} />
             <Route path="/app/wallet" element={<Wallet />} />
             <Route path="/app/profile" element={<Profile />} />
+            <Route path="/app/settings" element={<Settings />} />
+            <Route path="/app/settings/blocked" element={<BlockedModels />} />
             <Route path="/app/support" element={<Support />} />
             <Route path="/app/model/:modelId" element={<ModelProfile />} />
           </Route>

@@ -78,8 +78,14 @@ export default function ModelLogin() {
       </form>
 
       <button
+        data-testid="model-forgot-password"
+        onClick={() => nav("/forgot-password?role=model")}
+        className="mt-3 text-white/70 hover:text-white text-xs underline"
+      >Forgot password?</button>
+
+      <button
         onClick={() => nav("/login")}
-        className="mt-8 text-white/40 text-xs hover:text-white/70"
+        className="mt-4 text-white/40 text-xs hover:text-white/70"
       >
         ← Back to main login
       </button>

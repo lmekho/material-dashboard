@@ -193,7 +193,17 @@ export default function ModelCallRoom() {
     finally { setFlipping(false); }
   };
 
-  const applyFilter = (k) => { setActiveFilter(k); setShowFilters(false); };
+  const applyFilter = async (k) => {
+    setActiveFilter(k);
+    setShowFilters(false);
+    // Publish the filter over Agora so the viewer sees it too
+    const cssFilter = CSS_FILTERS.find((f) => f.key === k)?.css;
+    try {
+      await agoraRef.current?.setPublishedFilter?.(k === "none" ? null : cssFilter);
+    } catch (e) {
+      console.warn("[filter] setPublishedFilter failed", e);
+    }
+  };
 
   // Friend request (model → user) — uses dedicated model-side endpoints
   useEffect(() => {

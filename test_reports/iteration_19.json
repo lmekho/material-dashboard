@@ -1,0 +1,28 @@
+{
+  "summary": "Iteration 19 verified: password-reset flow (user + model), delete-account, user block/unblock model, Settings page with 5 sub-navs + Delete section, Blocked models empty state, Legal (privacy/terms/community) pages, Forgot/Reset password UI, model forgot-password link, in-call toast suppression (code-verified), and Agora face-filter publishing (code-verified). All 7 backend tests passed. All 7 frontend flows passed (legal_pages was flaky first run; passed on retest with same code). No fixes required.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_iteration19.py",
+    "/app/test_reports/pytest/iter19.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is 3700+ lines — consider splitting into routers (auth, models, calls, payments). Not blocking.",
+    "_send_reset_email uses `logger.warning` at WARN level for the reset URL — acceptable for preview/dev but should be gated by an env flag before prod so links aren't left in logs.",
+    "reset_password: password strength check is only length>=6. Consider adding complexity check for prod.",
+    "delete_my_account calls `manager.kill_user_sessions` inside a bare try/except that swallows all errors — okay but log the exception for observability.",
+    "App.js: toast suppression correctly uses location.pathname.startsWith('/app/call/') at line 66 — verified.",
+    "agora.js exports setPublishedFilter (line 119) and both CallRoom.jsx (line 198) and ModelCallRoom.jsx (line 202) call it — filter publishing pipeline is wired end-to-end (code-verified; live camera E2E not feasible headless)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration19.py (new)"
+  ],
+  "success_rate": {"backend": "100% (7/7)", "frontend": "100% (7/7)"},
+  "test_credentials": "demo@gomeet.com / Demo@123 (user), isil@gomeet.com / Model@123 (model). Both preserved — reset tests set them back to original password.",
+  "seed_data_creation": "test_delete_account_wipes_user creates+deletes a throwaway TEST_delete_<uuid>@example.com user. Cleanly removed.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Password reset log-scraping approach: `tail -n 400 /var/log/supervisor/backend.err.log /var/log/supervisor/backend.out.log | grep '\\[password-reset\\]'` and parse `token=` from the URL. RESEND_API_KEY is intentionally empty in preview. Register endpoint returns `access_token` field. Model login endpoint is /api/model/auth/login and returns model in body.model.id. Frontend: settings-{blocked,password,privacy,terms,community} + settings-delete-account + link-forgot-password + model-forgot-password + forgot-{email,submit,sent-msg} + reset-{new-password,confirm-password,submit,done-msg} are all valid testids.",
+  "rca of the issue": "N/A — all features working as designed."
+}

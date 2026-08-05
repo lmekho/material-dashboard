@@ -175,7 +175,8 @@ export default function Profile() {
         </button>
         <button
           data-testid="profile-settings"
-          className="flex items-center gap-3 p-4 rounded-2xl bg-[#121217] border border-white/[0.06]"
+          onClick={() => nav("/app/settings")}
+          className="flex items-center gap-3 p-4 rounded-2xl bg-[#121217] border border-white/[0.06] hover:border-white/20"
         >
           <Gear size={22} weight="duotone" className="text-white/70" />
           <span className="text-white font-semibold flex-1 text-left">Settings</span>

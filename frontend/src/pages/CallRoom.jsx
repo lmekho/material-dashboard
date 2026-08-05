@@ -192,15 +192,15 @@ export default function CallRoom() {
   const applyFilter = async (filterKey) => {
     setActiveFilter(filterKey);
     setShowFilters(false);
-    // Local preview: rely on CSS filter on the video container element (see JSX).
-    // Nothing to do for Agora publishing on MVP — remote sees raw feed; local sees filter.
-    // (Full canvas-track replacement is possible; kept lightweight for MVP.)
-    if (filterKey === "none") {
-      toast.info("Filter off");
-    } else {
-      const meta = CSS_FILTERS.find((f) => f.key === filterKey);
-      toast.success(`Filter: ${meta?.label || filterKey}`);
+    // Publish the filter over Agora so the model sees it too
+    const meta = CSS_FILTERS.find((f) => f.key === filterKey);
+    try {
+      await agoraRef.current?.setPublishedFilter?.(filterKey === "none" ? null : meta?.css);
+    } catch (e) {
+      console.warn("[filter] setPublishedFilter failed", e);
     }
+    if (filterKey === "none") toast.info("Filter off");
+    else toast.success(`Filter: ${meta?.label || filterKey}`);
   };
 
   // ---------- Friends ----------

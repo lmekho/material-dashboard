@@ -177,8 +177,19 @@ export default function Login() {
             </Button>
           </form>
 
+          {mode === "login" && (
+            <div className="text-center">
+              <button
+                type="button"
+                data-testid="link-forgot-password"
+                onClick={() => nav("/forgot-password?role=user")}
+                className="text-white/60 hover:text-white text-xs underline"
+              >Forgot password?</button>
+            </div>
+          )}
+
           <p className="text-white/40 text-[11px] text-center leading-relaxed">
-            By continuing, you confirm you are 18+ and agree to our Terms & Privacy Policy.
+            By continuing, you confirm you are 18+ and agree to our <button type="button" onClick={() => nav('/legal/terms')} className="underline">Terms</button> & <button type="button" onClick={() => nav('/legal/privacy')} className="underline">Privacy Policy</button>.
           </p>
         </TabsContent>
 

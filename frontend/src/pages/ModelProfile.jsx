@@ -3,7 +3,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import {
   ArrowLeft, VideoCamera, ChatCircleDots, Lock,
-  Star, Broadcast, UserPlus, UserMinus, Flag,
+  Star, Broadcast, UserPlus, UserMinus, Flag, Prohibit,
 } from "@phosphor-icons/react";
 import { motion } from "framer-motion";
 import GiftDrawer from "@/components/GiftDrawer";
@@ -18,6 +18,7 @@ export default function ModelProfile() {
   const [showGift, setShowGift] = useState(false);
   const [isFriend, setIsFriend] = useState(false);
   const [showReport, setShowReport] = useState(false);
+  const [isBlocked, setIsBlocked] = useState(false);
 
   useEffect(() => {
     // Pass the viewer's UI language so the backend auto-translates bio + captions
@@ -25,7 +26,27 @@ export default function ModelProfile() {
     api.get(`/models/${modelId}?lang=${lang}`).then((r) => setModel(r.data));
     api.get("/gifts").then((r) => setGifts(r.data));
     api.get(`/friends/${modelId}/status`).then((r) => setIsFriend(r.data.is_friend));
+    api.get("/me/blocks").then((r) => {
+      setIsBlocked(!!(r.data || []).find((b) => b.model_id === modelId));
+    }).catch(() => {});
   }, [modelId]);
+
+  const toggleBlock = async () => {
+    try {
+      if (isBlocked) {
+        await api.delete(`/me/block/${modelId}`);
+        setIsBlocked(false);
+        toast.success(`Unblocked ${model.name}`);
+      } else {
+        if (!window.confirm(`Block ${model.name}? They won't be able to call or message you.`)) return;
+        await api.post(`/me/block/${modelId}`);
+        setIsBlocked(true);
+        toast.success(`Blocked ${model.name}`);
+      }
+    } catch (e) {
+      toast.error("Failed to update block");
+    }
+  };
 
   const toggleFriend = async () => {
     if (isFriend) {
@@ -159,6 +180,14 @@ export default function ModelProfile() {
           title="Report"
         >
           <Flag size={18} weight="fill" />
+        </button>
+        <button
+          data-testid="profile-block"
+          onClick={toggleBlock}
+          className={`h-12 w-12 rounded-full border grid place-items-center ${isBlocked ? "bg-red-500/25 border-red-500/40 text-red-300" : "bg-white/5 border-white/20 text-white/80"}`}
+          title={isBlocked ? "Unblock" : "Block"}
+        >
+          <Prohibit size={18} weight="fill" />
         </button>
         <button
           data-testid="profile-chat"

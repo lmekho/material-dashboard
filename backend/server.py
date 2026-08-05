@@ -1058,6 +1058,182 @@ async def update_model_primary_language(body: LanguageIn, m=Depends(current_mode
     await db.models.update_one({"id": m["id"]}, {"$set": {"primary_language": code}})
     return {"language": code, "language_name": LANG_NAMES.get(code, code)}
 
+
+# ---------- Password reset (works for user + model) ----------
+import secrets as _secrets
+try:
+    import resend as _resend
+except Exception:
+    _resend = None
+
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
+RESEND_SENDER = os.environ.get("RESEND_SENDER", "onboarding@resend.dev")
+if RESEND_API_KEY and _resend is not None:
+    _resend.api_key = RESEND_API_KEY
+
+async def _send_reset_email(email: str, display_name: str, reset_url: str):
+    """
+    Best-effort transactional email via Resend.
+    If RESEND_API_KEY isn't set OR resend isn't installed we degrade gracefully
+    and log the reset link so it's discoverable in the backend logs (useful for
+    dev / preview / staging).
+    """
+    subject = "Reset your GoMeet password"
+    html = f"""
+    <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;background:#0b0b12;color:#f5f5f7;border-radius:16px">
+      <h2 style="color:#FF2A9D;margin:0 0 12px">Reset your password</h2>
+      <p style="color:#c9c9d1;line-height:1.5">Hi {display_name},</p>
+      <p style="color:#c9c9d1;line-height:1.5">Tap the button below to choose a new password. This link expires in 2 hours and can only be used once.</p>
+      <p style="text-align:center;margin:28px 0">
+        <a href="{reset_url}" style="background:#FF2A9D;color:#fff;padding:12px 32px;border-radius:999px;text-decoration:none;font-weight:800">Reset password</a>
+      </p>
+      <p style="color:#8b8b95;font-size:12px;line-height:1.5">If you didn't request this, you can safely ignore this email. Your password will remain unchanged.</p>
+      <p style="color:#8b8b95;font-size:12px">— GoMeet</p>
+    </div>
+    """
+    if not RESEND_API_KEY or _resend is None:
+        logger.warning(f"[password-reset] no RESEND_API_KEY — link for {email}: {reset_url}")
+        return {"delivered": False, "reason": "resend_unconfigured", "reset_url_for_logs": reset_url}
+    try:
+        params = {"from": RESEND_SENDER, "to": [email], "subject": subject, "html": html}
+        result = await asyncio.to_thread(_resend.Emails.send, params)
+        return {"delivered": True, "id": result.get("id") if isinstance(result, dict) else None}
+    except Exception as e:
+        logger.exception(f"[password-reset] resend send failed: {e}")
+        return {"delivered": False, "reason": str(e), "reset_url_for_logs": reset_url}
+
+
+class ForgotPasswordIn(BaseModel):
+    email: EmailStr
+    role: Literal["user", "model"] = "user"
+
+class ResetPasswordIn(BaseModel):
+    token: str
+    new_password: str
+
+@api.post("/auth/forgot")
+async def forgot_password(body: ForgotPasswordIn, request: Request):
+    """
+    Kick off a password reset. Always returns 200 to avoid leaking whether an
+    email exists in the system (email enumeration). If we can find an account
+    with the given email we insert a `password_resets` row + fire an email.
+    """
+    email = body.email.strip().lower()
+    if body.role == "model":
+        acct = await db.models.find_one({"login_email": email})
+        display_name = (acct or {}).get("display_name") or "there"
+    else:
+        acct = await db.users.find_one({"email": email})
+        display_name = (acct or {}).get("display_name") or "there"
+
+    if acct:
+        token = _secrets.token_urlsafe(32)
+        exp = datetime.now(timezone.utc) + timedelta(hours=2)
+        # Invalidate any older active tokens
+        await db.password_resets.update_many(
+            {"email": email, "role": body.role, "used": False},
+            {"$set": {"used": True, "invalidated_at": now_iso(), "invalidated_reason": "superseded"}},
+        )
+        await db.password_resets.insert_one({
+            "id": str(uuid.uuid4()),
+            "email": email,
+            "role": body.role,
+            "token": token,
+            "expires_at": exp.isoformat(),
+            "used": False,
+            "created_at": now_iso(),
+        })
+        # Frontend base URL — prefer the referring origin so the reset link
+        # always points back to the same environment the user is on.
+        origin = request.headers.get("origin") or request.headers.get("referer", "").rsplit("/", 1)[0]
+        if not origin:
+            origin = os.environ.get("FRONTEND_URL", "")
+        reset_url = f"{origin}/reset-password?token={token}&role={body.role}"
+        await _send_reset_email(email, display_name, reset_url)
+
+    # NB: always OK, even if account wasn't found.
+    return {"ok": True}
+
+
+@api.post("/auth/reset")
+async def reset_password(body: ResetPasswordIn):
+    if len(body.new_password) < 6:
+        raise HTTPException(400, "Password must be at least 6 characters")
+    rec = await db.password_resets.find_one({"token": body.token, "used": False})
+    if not rec:
+        raise HTTPException(400, "Invalid or expired reset link")
+    try:
+        exp = datetime.fromisoformat(rec["expires_at"])
+    except Exception:
+        raise HTTPException(400, "Reset link malformed")
+    if exp < datetime.now(timezone.utc):
+        raise HTTPException(400, "Reset link expired")
+
+    pw_hash = bcrypt.hashpw(body.new_password.encode(), bcrypt.gensalt()).decode()
+    if rec["role"] == "model":
+        result = await db.models.update_one({"login_email": rec["email"]}, {"$set": {"password_hash": pw_hash}})
+    else:
+        result = await db.users.update_one({"email": rec["email"]}, {"$set": {"password_hash": pw_hash}})
+    if result.matched_count == 0:
+        raise HTTPException(404, "Account not found")
+
+    await db.password_resets.update_one({"id": rec["id"]}, {"$set": {"used": True, "used_at": now_iso()}})
+    return {"ok": True}
+
+
+# ---------- Delete my account ----------
+@api.delete("/auth/me")
+async def delete_my_account(user=Depends(current_user)):
+    uid = user["id"]
+    # Kick every open WebSocket for this account first so they lose real-time
+    try:
+        await manager.kill_user_sessions(uid, "Account deleted")
+    except Exception:
+        pass
+    await db.users.delete_one({"id": uid})
+    await db.messages.delete_many({"user_id": uid})
+    await db.calls.update_many({"user_id": uid}, {"$set": {"user_deleted": True}})
+    await db.transactions.delete_many({"user_id": uid})
+    await db.gift_transactions.delete_many({"user_id": uid})
+    await db.user_blocks.delete_many({"user_id": uid})
+    await db.friends.delete_many({"user_id": uid})
+    await db.fcm_tokens.delete_many({"owner_id": uid})
+    await db.password_resets.delete_many({"email": user.get("email", "").lower()})
+    return {"ok": True}
+
+
+# ---------- User -> block a model ----------
+@api.post("/me/block/{model_id}")
+async def user_block_model(model_id: str, user=Depends(current_user)):
+    m = await db.models.find_one({"id": model_id})
+    if not m:
+        raise HTTPException(404, "Model not found")
+    await db.user_blocks.update_one(
+        {"user_id": user["id"], "model_id": model_id},
+        {"$set": {"user_id": user["id"], "model_id": model_id, "blocked_at": now_iso()}},
+        upsert=True,
+    )
+    return {"ok": True}
+
+@api.delete("/me/block/{model_id}")
+async def user_unblock_model(model_id: str, user=Depends(current_user)):
+    await db.user_blocks.delete_one({"user_id": user["id"], "model_id": model_id})
+    return {"ok": True}
+
+@api.get("/me/blocks")
+async def user_blocks_list(user=Depends(current_user)):
+    out = []
+    async for b in db.user_blocks.find({"user_id": user["id"]}).sort("blocked_at", -1):
+        m = await db.models.find_one({"id": b["model_id"]}, {"_id": 0, "password_hash": 0})
+        if m:
+            out.append({
+                "model_id": b["model_id"],
+                "blocked_at": b.get("blocked_at"),
+                "model": {"id": m.get("id"), "display_name": m.get("display_name"), "photo_url": m.get("photo_url")},
+            })
+    return out
+
+
 # ---------- Models ----------
 @api.get("/models/super_new_stars")
 async def super_new_stars(limit: int = 12):
