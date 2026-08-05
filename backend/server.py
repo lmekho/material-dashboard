@@ -82,19 +82,191 @@ def get_object(path: str) -> tuple:
     r.raise_for_status()
     return r.content, r.headers.get("Content-Type", "application/octet-stream")
 
-# ---------- WebSocket Manager ----------
+# ---------- WebSocket Manager (multi-replica via MongoDB change-stream fan-out) ----------
+#
+# In a multi-replica deployment, each replica keeps its own set of open WebSocket
+# connections in memory. To deliver real-time events across replicas we push every
+# outbound event into a capped `ws_events` collection and each replica tails that
+# collection via a MongoDB change stream (with a polling fallback for standalone
+# Mongo dev environments). On the origin replica we ALSO dispatch locally
+# immediately so single-node deployments and dev without change streams keep
+# working with zero latency.
+#
+# Presence (is_user_online / is_model_ws_connected) is likewise tracked in a
+# `ws_presence` collection with per-replica reference counting so any replica can
+# answer the online-status question authoritatively.
 class ConnectionManager:
     def __init__(self):
         self.model_conns: Dict[str, List[WebSocket]] = {}
         self.user_conns: Dict[str, List[WebSocket]] = {}
+        self.replica_id = f"rep-{uuid.uuid4().hex[:12]}"
+        self._cs_task: Optional[asyncio.Task] = None
+        self._poll_task: Optional[asyncio.Task] = None
+        self._last_poll_ts: Optional[datetime] = None
+        self._db = None  # set by start()
 
+    # ---- lifecycle ----
+    async def start(self, database):
+        self._db = database
+        # Best-effort: convert ws_events to a capped collection so we don't grow unbounded
+        try:
+            await database.create_collection("ws_events", capped=True, size=16 * 1024 * 1024, max=200000)
+        except Exception:
+            # already exists or another replica created it — that's fine
+            pass
+        try:
+            await database.ws_events.create_index("ts")
+        except Exception:
+            pass
+        try:
+            await database.ws_presence.create_index([("kind", 1), ("ident", 1), ("replica", 1)], unique=True)
+        except Exception:
+            pass
+        self._last_poll_ts = datetime.now(timezone.utc)
+        self._cs_task = asyncio.create_task(self._change_stream_loop())
+
+    async def stop(self):
+        for t in (self._cs_task, self._poll_task):
+            if t:
+                t.cancel()
+        # Clear this replica's presence rows so we don't leave stale online users
+        try:
+            if self._db is not None:
+                await self._db.ws_presence.delete_many({"replica": self.replica_id})
+        except Exception:
+            pass
+
+    # ---- change-stream tailer + polling fallback ----
+    async def _change_stream_loop(self):
+        assert self._db is not None
+        while True:
+            try:
+                pipeline = [{"$match": {"operationType": "insert"}}]
+                async with self._db.ws_events.watch(pipeline) as cs:
+                    logger.info(f"[ws] change-stream tailer started ({self.replica_id})")
+                    async for change in cs:
+                        doc = change.get("fullDocument") or {}
+                        if doc.get("source") == self.replica_id:
+                            continue  # publisher already dispatched locally
+                        try:
+                            await self._dispatch_local(doc)
+                        except Exception:
+                            logger.exception("[ws] dispatch failed")
+            except asyncio.CancelledError:
+                return
+            except Exception as e:
+                msg = str(e)
+                if "replica sets" in msg or "40573" in msg:
+                    logger.warning(f"[ws] change streams unavailable — falling back to polling ({e})")
+                    if not self._poll_task:
+                        self._poll_task = asyncio.create_task(self._poll_loop())
+                    return
+                logger.exception("[ws] change-stream error, retrying in 3s")
+                await asyncio.sleep(3)
+
+    async def _poll_loop(self):
+        assert self._db is not None
+        logger.info(f"[ws] polling fan-out tailer started ({self.replica_id})")
+        while True:
+            try:
+                await asyncio.sleep(0.3)
+                query = {"source": {"$ne": self.replica_id}}
+                if self._last_poll_ts is not None:
+                    query["ts"] = {"$gt": self._last_poll_ts}
+                cursor = self._db.ws_events.find(query).sort("ts", 1).limit(500)
+                docs = await cursor.to_list(500)
+                for doc in docs:
+                    self._last_poll_ts = doc.get("ts") or self._last_poll_ts
+                    try:
+                        await self._dispatch_local(doc)
+                    except Exception:
+                        logger.exception("[ws] poll-dispatch failed")
+            except asyncio.CancelledError:
+                return
+            except Exception:
+                logger.exception("[ws] poll loop error")
+                await asyncio.sleep(1)
+
+    # ---- local delivery ----
+    async def _dispatch_local(self, doc: dict):
+        t = doc.get("target")
+        tid = doc.get("target_id")
+        ev = doc.get("event") or {}
+        close_after = bool(doc.get("close_after"))
+        close_code = int(doc.get("close_code") or 1000)
+
+        async def _send_and_maybe_close(ws: WebSocket):
+            try:
+                await ws.send_json(ev)
+            except Exception:
+                pass
+            if close_after:
+                try:
+                    await ws.close(code=close_code)
+                except Exception:
+                    pass
+
+        if t == "user":
+            for ws in list(self.user_conns.get(tid, [])):
+                await _send_and_maybe_close(ws)
+        elif t == "model":
+            for ws in list(self.model_conns.get(tid, [])):
+                await _send_and_maybe_close(ws)
+        elif t == "users":
+            for _uid, conns in list(self.user_conns.items()):
+                for ws in list(conns):
+                    await _send_and_maybe_close(ws)
+        elif t == "models":
+            for _mid, conns in list(self.model_conns.items()):
+                for ws in list(conns):
+                    await _send_and_maybe_close(ws)
+
+    # ---- publish (cross-replica fan-out) ----
+    async def _publish(self, target: str, target_id: Optional[str], event: dict, *, close_after: bool = False, close_code: int = 1000):
+        doc = {
+            "target": target,
+            "target_id": target_id,
+            "event": event,
+            "source": self.replica_id,
+            "ts": datetime.now(timezone.utc),
+            "close_after": close_after,
+            "close_code": close_code,
+        }
+        # Local dispatch first (works even before ws_events collection exists,
+        # or when change streams aren't available)
+        try:
+            await self._dispatch_local(doc)
+        except Exception:
+            logger.exception("[ws] local dispatch failed")
+        # Cross-replica broadcast (best-effort)
+        if self._db is not None:
+            try:
+                await self._db.ws_events.insert_one(doc)
+            except Exception:
+                logger.exception("[ws] ws_events insert failed")
+
+    # ---- connect / disconnect + presence ----
     async def connect(self, ws: WebSocket, kind: str, ident: str):
         await ws.accept()
         bucket = self.model_conns if kind == "model" else self.user_conns
-        first_conn = not bucket.get(ident)
+        first_local_conn = not bucket.get(ident)
         bucket.setdefault(ident, []).append(ws)
-        # When a user opens their FIRST socket, tell all models so message lists refresh
-        if kind == "user" and first_conn:
+        # Presence: increment this replica's ref count for (kind, ident)
+        was_globally_offline = False
+        if self._db is not None:
+            try:
+                # Determine if this is the FIRST connection cluster-wide (so we can announce)
+                if kind == "user":
+                    was_globally_offline = not (await self._db.ws_presence.find_one({"kind": "user", "ident": ident}))
+                await self._db.ws_presence.update_one(
+                    {"kind": kind, "ident": ident, "replica": self.replica_id},
+                    {"$inc": {"count": 1}, "$set": {"updated_at": datetime.now(timezone.utc)}},
+                    upsert=True,
+                )
+            except Exception:
+                logger.exception("[ws] presence upsert failed")
+        # Announce user_presence=True to all models the first time this user comes online cluster-wide.
+        if kind == "user" and (was_globally_offline or first_local_conn):
             await self.broadcast_models({"type": "user_presence", "user_id": ident, "is_online": True})
 
     def disconnect(self, ws: WebSocket, kind: str, ident: str):
@@ -104,44 +276,70 @@ class ConnectionManager:
             conns.remove(ws)
         if not conns and ident in bucket:
             del bucket[ident]
-        # Fire-and-forget presence-offline broadcast when the LAST socket for a user closes
-        if kind == "user" and ident not in bucket:
-            try:
-                asyncio.create_task(self.broadcast_models({"type": "user_presence", "user_id": ident, "is_online": False}))
-            except Exception:
-                pass
+        # Presence dec + global-offline broadcast
+        asyncio.create_task(self._presence_dec(kind, ident, local_gone=(not conns)))
 
+    async def _presence_dec(self, kind: str, ident: str, local_gone: bool):
+        if self._db is None:
+            return
+        try:
+            await self._db.ws_presence.update_one(
+                {"kind": kind, "ident": ident, "replica": self.replica_id},
+                {"$inc": {"count": -1}, "$set": {"updated_at": datetime.now(timezone.utc)}},
+            )
+            # Delete zeroed / negative rows so cluster-wide presence lookup is fast
+            await self._db.ws_presence.delete_many({"kind": kind, "ident": ident, "replica": self.replica_id, "count": {"$lte": 0}})
+            # If nothing left cluster-wide, fire user_presence=False
+            if kind == "user" and local_gone:
+                remaining = await self._db.ws_presence.find_one({"kind": "user", "ident": ident})
+                if not remaining:
+                    await self.broadcast_models({"type": "user_presence", "user_id": ident, "is_online": False})
+        except Exception:
+            logger.exception("[ws] presence dec failed")
+
+    # ---- public API (unchanged signatures — now cross-replica) ----
     async def send_to_model(self, model_id: str, event: dict):
-        for ws in list(self.model_conns.get(model_id, [])):
-            try:
-                await ws.send_json(event)
-            except Exception:
-                pass
+        await self._publish("model", model_id, event)
 
     async def send_to_user(self, user_id: str, event: dict):
-        for ws in list(self.user_conns.get(user_id, [])):
-            try:
-                await ws.send_json(event)
-            except Exception:
-                pass
+        await self._publish("user", user_id, event)
 
     async def broadcast_users(self, event: dict):
-        """Fan-out to every connected user. Used for model presence updates so open chats refresh."""
-        for uid, conns in list(self.user_conns.items()):
-            for ws in list(conns):
-                try:
-                    await ws.send_json(event)
-                except Exception:
-                    pass
+        """Fan-out to every connected user cluster-wide."""
+        await self._publish("users", None, event)
 
     async def broadcast_models(self, event: dict):
-        """Fan-out to every connected model. Used for user presence updates so message lists refresh."""
-        for mid, conns in list(self.model_conns.items()):
-            for ws in list(conns):
-                try:
-                    await ws.send_json(event)
-                except Exception:
-                    pass
+        """Fan-out to every connected model cluster-wide."""
+        await self._publish("models", None, event)
+
+    async def kill_user_sessions(self, user_id: str, reason: str):
+        """Notify + force-close every WS owned by this user on every replica."""
+        await self._publish(
+            "user", user_id,
+            {"type": "session_killed", "reason": reason},
+            close_after=True, close_code=4403,
+        )
+
+    # ---- presence queries (cluster-wide) ----
+    async def is_user_online(self, user_id: str) -> bool:
+        if self.user_conns.get(user_id):
+            return True
+        if self._db is None:
+            return False
+        try:
+            return bool(await self._db.ws_presence.find_one({"kind": "user", "ident": user_id}))
+        except Exception:
+            return False
+
+    async def is_model_ws_connected(self, model_id: str) -> bool:
+        if self.model_conns.get(model_id):
+            return True
+        if self._db is None:
+            return False
+        try:
+            return bool(await self._db.ws_presence.find_one({"kind": "model", "ident": model_id}))
+        except Exception:
+            return False
 
 manager = ConnectionManager()
 
@@ -185,23 +383,15 @@ async def current_user(request: Request, authorization: Optional[str] = Header(N
         geo = geolocate_ip(ip)
         block = await is_ip_blocked(ip, geo.get("asn"))
         if block:
-            # Also tear down their WS so they lose real-time
-            try:
-                for ws in list(manager.user_conns.get(user["id"], [])):
-                    try: await ws.close(code=4403)
-                    except Exception: pass
-            except Exception: pass
+            # Tear down every WS this user has on any replica so they lose real-time
+            await manager.kill_user_sessions(user["id"], "IP blocked")
             raise HTTPException(403, f"Access denied · IP blocked ({block.get('reason') or 'security policy'})")
         await db.users.update_one({"id": user["id"]}, {"$set": {"last_ip": ip, "last_seen_at": now_iso()}})
     elif ip:
         # Same IP as last time — still check the blacklist (in case it was added since login)
         block = await is_ip_blocked(ip, user.get("last_asn"))
         if block:
-            try:
-                for ws in list(manager.user_conns.get(user["id"], [])):
-                    try: await ws.close(code=4403)
-                    except Exception: pass
-            except Exception: pass
+            await manager.kill_user_sessions(user["id"], "IP blocked")
             raise HTTPException(403, f"Access denied · IP blocked ({block.get('reason') or 'security policy'})")
     return user
 
@@ -245,12 +435,12 @@ async def _ensure_model_active(m: dict):
         raise HTTPException(403, m.get("disabled_reason") or "Account disabled. Contact support.")
 
 # ---------- Presence helpers ----------
-def is_user_online(user_id: str) -> bool:
-    """User is 'online' whenever they have an active WebSocket in the manager."""
-    return bool(manager.user_conns.get(user_id))
+async def is_user_online(user_id: str) -> bool:
+    """Cluster-wide: user is online if ANY replica has a WebSocket for them."""
+    return await manager.is_user_online(user_id)
 
-def is_model_ws_connected(model_id: str) -> bool:
-    return bool(manager.model_conns.get(model_id))
+async def is_model_ws_connected(model_id: str) -> bool:
+    return await manager.is_model_ws_connected(model_id)
 
 # ---------- Translation (Gemini 3 Flash via Emergent Universal Key) ----------
 LANG_NAMES = {
@@ -1129,12 +1319,8 @@ async def create_ip_block(body: dict, _=Depends(require_admin)):
             if b:
                 affected_ids.append(u["id"])
         for uid in affected_ids:
-            # Notify then close WebSockets so the client immediately loses real-time
-            for ws in list(manager.user_conns.get(uid, [])):
-                try: await ws.send_json({"type": "session_killed", "reason": "IP blocked by admin"})
-                except Exception: pass
-                try: await ws.close(code=4403)
-                except Exception: pass
+            # Notify + close every WS this user has cluster-wide
+            await manager.kill_user_sessions(uid, "IP blocked by admin")
         doc["sessions_killed"] = len(affected_ids)
     except Exception as e:
         logger.warning(f"IP block session sweep failed: {e}")
@@ -1867,7 +2053,7 @@ async def model_messages(m=Depends(current_model)):
     for uid, c in conv.items():
         u = await db.users.find_one({"id": uid}, {"_id": 0, "password_hash": 0})
         if u:
-            u["is_online"] = is_user_online(uid)
+            u["is_online"] = await is_user_online(uid)
             out.append({**c, "user": u})
     out.sort(key=lambda x: x["last_at"], reverse=True)
     return out
@@ -1877,7 +2063,7 @@ async def model_get_thread(user_id: str, m=Depends(current_model)):
     docs = await db.messages.find({"user_id": user_id, "model_id": m["id"]}, {"_id": 0}).sort("created_at", 1).to_list(500)
     user = await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
     if user:
-        user["is_online"] = is_user_online(user_id)
+        user["is_online"] = await is_user_online(user_id)
     return {"user": user, "messages": docs}
 
 @api.post("/model/messages/{user_id}")
@@ -1986,7 +2172,7 @@ async def model_start_free_call(body: dict, m=Depends(current_model)):
         },
     })
     # Off-tab push (works if user isn't watching the app)
-    if not manager.user_conns.get(user_id):
+    if not await is_user_online(user_id):
         await send_push_to_user(user_id,
             title=f"📹 {m.get('name')} is calling you (FREE)",
             body="Tap to answer",
@@ -2179,8 +2365,8 @@ async def start_call(body: CallStartIn, user=Depends(current_user)):
             "avatar_url": user.get("avatar_url"),
         },
     })
-    # If model has no live WebSocket, attempt push (FCM stub for now)
-    if not manager.model_conns.get(body.model_id):
+    # If model has no live WebSocket cluster-wide, attempt push (FCM stub for now)
+    if not await is_model_ws_connected(body.model_id):
         await send_push_to_user(body.model_id,
             title=f"📞 Incoming call from {user.get('display_name') or 'a viewer'}",
             body=f"{rate} coins/min · Tap to accept",
@@ -2503,7 +2689,7 @@ async def private_request(model_id: str, user=Depends(current_user)):
             "avatar_url": user.get("avatar_url"),
         },
     })
-    if not manager.model_conns.get(model_id):
+    if not await is_model_ws_connected(model_id):
         await send_push_to_user(model_id,
             title=f"🔒 Private show request · {user.get('display_name') or 'A viewer'}",
             body=f"{price} coins/min · Tap to accept",
@@ -3312,6 +3498,10 @@ app.add_middleware(
 
 @app.on_event("shutdown")
 async def shutdown():
+    try:
+        await manager.stop()
+    except Exception:
+        pass
     client.close()
 
 
@@ -3344,5 +3534,6 @@ async def busy_sweeper():
 
 
 @app.on_event("startup")
-async def _start_sweeper():
+async def _boot():
+    await manager.start(db)
     asyncio.create_task(busy_sweeper())
