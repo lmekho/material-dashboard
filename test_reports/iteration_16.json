@@ -1,0 +1,37 @@
+{
+  "summary": "Iter-16 backend fix for viewer-count fan-out bug validated. Created test_iteration16.py with 4 tests using 3 fresh WS clients + coin top-up via pymongo. All 4 pass. Iter-15 regression suite also re-verified (4/4 pass). The join/leave endpoints now correctly fan out live_viewer_joined/live_viewer_left to model + all OTHER viewers with authoritative viewer_count, and never echo back to the actor.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration16.py",
+    "/app/test_reports/pytest/iter16.xml",
+    "/app/test_reports/pytest/iter16_iter15_regression.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is 3349 lines — still over the 700-line guideline; should be split into routers (calls, live, model, users, admin) for maintainability.",
+    "join_live() response's top-level viewer_count (line 1531) is computed from the STALE session doc (`session.get('viewers')+1 if not already_in`) instead of the freshly re-read `current_viewers`. In a race with a concurrent join this can return a stale count to the joiner while the WS fan-out uses the authoritative one — cosmetic mismatch. Minor.",
+    "leave_live() fans out to `current_viewers` after $pull — since the leaver has already been pulled, the loop naturally excludes them. Good. However there is no defense against re-emitting a leave event when a user calls /leave twice (idempotent behaviour is desirable). Consider only fanning out if the pull actually modified the doc.",
+    "Test uses websockets client library with ?token=<jwt> query param — matches server WS auth. All good."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration16.py"
+  ],
+  "success_rate": {
+    "backend": "100% (4/4 iter-16 tests + 4/4 iter-15 regression = 8/8)",
+    "frontend": "N/A (backend-only per request)"
+  },
+  "test_credentials": "Model isil@gomeet.com / Model@123; test viewers registered fresh per run with TEST_ email prefix + coins topped up via pymongo.",
+  "seed_data_creation": "Each test class registers fresh TEST_-prefixed viewers via /auth/register and force-sets coins=5000. Model live state is reset (is_live=False + live_sessions.status=ended) before the module fixture toggles the model live, and toggled off at teardown.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "test_iteration16.py exercises the join/leave WS fan-out with THREE viewer WS clients and one model WS client. Uses a module-scoped fixture that toggles the model live and cleans up after. Reusable WS reader helper (_ws_reader) + _register_user helper. If iter-17 touches live rooms, this test file is the canonical regression.",
+  "rca of the issue": "Before iter-16, POST /api/live/{model_id}/join and /leave only called manager.send_to_model(...) for the live_viewer_joined/left events. Existing viewers already connected to their per-user WS never received the event, so their client-side viewer counter (which was doing naive ±1) never updated when others joined/left after them. Fix (verified): the endpoint now re-reads live_sessions AFTER the $addToSet/$pull, iterates current_viewers, and calls manager.send_to_user(vid, evt) for every viewer !=  the actor, with an authoritative viewer_count field so the frontend replaces its counter rather than incrementing."
+}

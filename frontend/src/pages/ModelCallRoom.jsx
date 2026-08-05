@@ -58,6 +58,11 @@ export default function ModelCallRoom() {
       }
       setCall(callData || { id: callId, kind: "standard", rate_per_min: 120, caller: {}, model_id: user?.id });
 
+      // Give mobile Chrome ~600ms breathing room to release the camera from the
+      // previous broadcast session before we re-acquire it. Without this, some
+      // Android WebView / Chrome versions return a black video frame.
+      await new Promise((r) => setTimeout(r, 600));
+
       try {
         const session = await joinAgoraChannel({
           appId: agora.app_id, channel: agora.channel, token: agora.token, uid: agora.uid,
@@ -79,8 +84,9 @@ export default function ModelCallRoom() {
           session.camTrack?.play(localVideoRef.current);
         }
       } catch (e) {
+        console.error("[ModelCallRoom] Agora join failed", e);
         setConnectError(e.message || "Camera/mic permission denied");
-        toast.error("Please allow camera & mic");
+        toast.error(`Camera/mic error: ${e.message || "please allow permissions"}`, { duration: 6000 });
       }
     })();
 
@@ -219,6 +225,13 @@ export default function ModelCallRoom() {
           <div className="text-center">
             <div className="w-16 h-16 rounded-full border-2 border-white/20 border-t-[#FF2A9D] animate-spin mx-auto mb-3" />
             <p className="text-white/70">Waiting for viewer…</p>
+            {connectError && (
+              <div className="mt-4 mx-6 px-4 py-3 rounded-2xl bg-red-500/20 border border-red-500/60">
+                <p className="text-red-300 font-bold text-xs">⚠️ Camera / mic problem</p>
+                <p className="text-white/80 text-[11px] mt-1 break-words">{connectError}</p>
+                <p className="text-white/50 text-[10px] mt-2">Allow camera & mic permissions in your browser settings, then rejoin.</p>
+              </div>
+            )}
             <button
               data-testid="model-call-decline"
               onClick={decline}
