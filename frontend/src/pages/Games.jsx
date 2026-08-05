@@ -177,7 +177,7 @@ function SlotsGame({ onBalance }) {
         setTier(data.tier);
         onBalance?.(data.coins);
         if (data.won) {
-          const label = data.tier === "jackpot" ? "🎰 JACKPOT!" : data.tier === "triple" ? "TRIPLE!" : "match!";
+          const label = data.tier === "jackpot" ? "🎰 JACKPOT!" : data.tier === "triple" ? "TRIPLE!" : data.tier === "any_seven" ? "Lucky 7 ⭐" : "match!";
           toast.success(`${label}  +${data.payout} 🪙`);
         } else {
           toast.info(`No match — spin again ✨`);
@@ -190,7 +190,7 @@ function SlotsGame({ onBalance }) {
     }
   };
   return (
-    <Card testid="game-slots" title="Lucky Slots" subtitle="Any pair 2× · Triple 15× · 777 60×">
+    <Card testid="game-slots" title="Lucky Slots" subtitle="Triple 8× · 777 120× · Any 7️⃣ 3×">
       <div className="flex items-center justify-center py-4 gap-2">
         {reels.map((s, i) => (
           <motion.div

@@ -277,7 +277,7 @@ export default function CallRoom() {
     };
     setChatMessages((prev) => [...prev, optimistic]);
     try {
-      await api.post(`/messages/${call.model_id}`, { text: t });
+      await api.post(`/messages/${call.model_id}`, { text: t, call_id: call.id });
       loadCallChat();
     } catch (e) {
       setChatMessages((prev) => prev.filter((m) => m.id !== optimistic.id));

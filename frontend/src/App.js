@@ -4,6 +4,7 @@ import { Toaster, toast } from "sonner";
 import "@/App.css";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
+import { api } from "@/lib/api";
 import { playRingtone } from "@/lib/ringtone";
 import IncomingCallModal from "@/components/IncomingCallModal";
 import { UnreadProvider, useUnread } from "@/context/UnreadContext";
@@ -97,7 +98,15 @@ function ProtectedShell({ hideChrome = false }) {
     setModelCall(null);
     nav(`/app/call/${modelCall.call_id}`);
   };
-  const declineModelCall = () => { ringStopRef.current?.(); setModelCall(null); };
+  const declineModelCall = async () => {
+    ringStopRef.current?.();
+    const callId = modelCall?.call_id;
+    setModelCall(null);
+    if (callId) {
+      // Tell backend + model so ModelCallRoom exits (not just the user's modal).
+      try { await api.post(`/calls/${callId}/end`); } catch {}
+    }
+  };
 
   if (loading) return <div className="min-h-screen grid place-items-center text-white/60">Loading…</div>;
   if (!user) return <Navigate to="/login" state={{ from: location }} replace />;

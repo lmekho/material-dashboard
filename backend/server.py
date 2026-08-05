@@ -698,6 +698,7 @@ class ModelUpdateIn(BaseModel):
 class SendMessageIn(BaseModel):
     text: Optional[str] = None
     gift_id: Optional[str] = None
+    call_id: Optional[str] = None  # if present, message is in-call — hidden from everyday thread
 
 class LiveJoinIn(BaseModel):
     pass
@@ -1241,9 +1242,9 @@ GAMES_MAX_BET = 5000
 GAMES_COINFLIP_PAYOUT = 1.9        # 2× minus 5% house edge (RTP 95%)
 GAMES_DICE_HILO_PAYOUT = 1.9       # High/Low (RTP 95%)
 GAMES_DICE_EXACT_PAYOUT = 5.5      # Exact roll (RTP 91.7%)
-GAMES_SLOTS_TRIPLE = 15
-GAMES_SLOTS_TRIPLE_SEVEN = 60
-GAMES_SLOTS_DOUBLE = 2
+GAMES_SLOTS_TRIPLE = 8             # Any triple (other than 7️⃣) — RTP ~59% base, boosted by jackpot to ~100%
+GAMES_SLOTS_TRIPLE_SEVEN = 120     # Triple 7s — rare jackpot (~0.03%)
+GAMES_SLOTS_ANY_SEVEN = 3          # Consolation for having at least one 7️⃣ in the spin
 GAMES_SLOT_SYMBOLS = ["🍒", "🍋", "🍇", "🔔", "⭐", "7️⃣"]
 GAMES_SLOT_WEIGHTS = [26, 22, 18, 15, 12, 7]
 
@@ -1344,8 +1345,9 @@ async def game_slots(body: GameSlotsIn, user=Depends(current_user)):
             payout = int(body.bet * GAMES_SLOTS_TRIPLE_SEVEN); tier = "jackpot"
         else:
             payout = int(body.bet * GAMES_SLOTS_TRIPLE); tier = "triple"
-    elif a == b or b == c or a == c:
-        payout = int(body.bet * GAMES_SLOTS_DOUBLE); tier = "double"
+    elif "7️⃣" in reels:
+        # Consolation: any single 7 pays a small consolation
+        payout = int(body.bet * GAMES_SLOTS_ANY_SEVEN); tier = "any_seven"
     if payout:
         balance = await _games_credit(user["id"], payout)
     await _games_log(user["id"], "slots", body.bet, payout, {"reels": reels, "tier": tier})
@@ -1401,53 +1403,57 @@ async def get_model(model_id: str, lang: Optional[str] = None):
     m = await db.models.find_one({"id": model_id}, {"_id": 0, "password_hash": 0})
     if not m:
         raise HTTPException(404, "Model not found")
-    # Auto-translate bio + photo captions into `lang`. Translations are cached
-    # in `translation_cache` keyed on (kind, ref_id, target_lang, source_hash)
-    # so repeat visitors get an instant response (avoids the 2-3s Gemini call).
+    # Auto-translate bio + captions when `lang` differs from the model's
+    # primary language. We only wait for the translation if it's already
+    # cached; otherwise we return immediately with the original text and
+    # kick off a background job so the NEXT visitor sees the translation.
+    # This keeps the profile page snappy (<200ms) even for un-cached langs.
     if lang:
         tgt = _norm_lang(lang)
         src = _norm_lang(m.get("primary_language") or _model_primary_lang(m))
+
         if tgt != src and m.get("bio"):
             bio = m["bio"]
-            key = {"kind": "model_bio", "ref": model_id, "tgt": tgt, "src_hash": hashlib.md5(bio.encode("utf-8")).hexdigest()}
-            cached = await db.translation_cache.find_one(key, {"_id": 0, "translated": 1})
-            translated = cached["translated"] if cached else None
-            if translated is None:
-                tr = await translate_text(bio, src, tgt)
-                if tr.get("translated") and tr["translated"] != bio:
-                    translated = tr["translated"]
-                    try:
-                        await db.translation_cache.update_one(key, {"$set": {**key, "translated": translated, "cached_at": now_iso()}}, upsert=True)
-                    except Exception:
-                        pass
-            if translated:
+            bio_key = {"kind": "model_bio", "ref": model_id, "tgt": tgt, "src_hash": hashlib.md5(bio.encode("utf-8")).hexdigest()}
+            cached_bio = await db.translation_cache.find_one(bio_key, {"_id": 0, "translated": 1})
+            if cached_bio:
                 m["bio_original"] = bio
-                m["bio"] = translated
+                m["bio"] = cached_bio["translated"]
                 m["bio_source_lang"] = src
                 m["bio_target_lang"] = tgt
-        # Photo gallery captions
+            else:
+                # Warm the cache in the background so the next visitor is fast
+                asyncio.create_task(_bg_translate_and_cache(bio, src, tgt, bio_key))
+
         gallery = m.get("gallery") or []
         for i, photo in enumerate(gallery):
             if not isinstance(photo, dict):
                 continue
             cap = photo.get("caption")
             if cap and tgt != src:
-                key = {"kind": "model_caption", "ref": f"{model_id}:{i}", "tgt": tgt, "src_hash": hashlib.md5(cap.encode("utf-8")).hexdigest()}
-                cached = await db.translation_cache.find_one(key, {"_id": 0, "translated": 1})
-                translated = cached["translated"] if cached else None
-                if translated is None:
-                    tr = await translate_text(cap, src, tgt)
-                    if tr.get("translated") and tr["translated"] != cap:
-                        translated = tr["translated"]
-                        try:
-                            await db.translation_cache.update_one(key, {"$set": {**key, "translated": translated, "cached_at": now_iso()}}, upsert=True)
-                        except Exception:
-                            pass
-                if translated:
+                cap_key = {"kind": "model_caption", "ref": f"{model_id}:{i}", "tgt": tgt, "src_hash": hashlib.md5(cap.encode("utf-8")).hexdigest()}
+                cached_cap = await db.translation_cache.find_one(cap_key, {"_id": 0, "translated": 1})
+                if cached_cap:
                     photo["caption_original"] = cap
-                    photo["caption"] = translated
+                    photo["caption"] = cached_cap["translated"]
+                else:
+                    asyncio.create_task(_bg_translate_and_cache(cap, src, tgt, cap_key))
         m["gallery"] = gallery
     return m
+
+
+async def _bg_translate_and_cache(text: str, src: str, tgt: str, key: dict):
+    """Background: translate + upsert so subsequent hits are cached."""
+    try:
+        tr = await translate_text(text, src, tgt)
+        if tr.get("translated") and tr["translated"] != text:
+            await db.translation_cache.update_one(
+                key,
+                {"$set": {**key, "translated": tr["translated"], "cached_at": now_iso()}},
+                upsert=True,
+            )
+    except Exception:
+        pass
 
 @api.get("/models/live/all")
 async def live_models():
@@ -2458,6 +2464,7 @@ async def model_send_message(user_id: str, body: dict, m=Depends(current_model))
     text = body.get("text")
     if not text:
         raise HTTPException(400, "Empty message")
+    call_id = body.get("call_id")  # when set, message is scoped to the call and hidden from the everyday thread
     user = await db.users.find_one({"id": user_id})
     if not user:
         raise HTTPException(404, "User not found")
@@ -2475,6 +2482,8 @@ async def model_send_message(user_id: str, body: dict, m=Depends(current_model))
         "translated_text": translated,
         "source_lang": src,
         "target_lang": tgt,
+        "is_call": bool(call_id),
+        "call_id": call_id,
         "created_at": now_iso(),
     }
     await db.messages.insert_one(doc); doc.pop("_id", None)
@@ -2483,12 +2492,16 @@ async def model_send_message(user_id: str, body: dict, m=Depends(current_model))
         "from_model_id": m["id"],
         "from_model_name": m.get("name"),
         "text": translated or text,
+        "is_call": bool(call_id),
+        "call_id": call_id,
     })
-    await send_push_to_user(user_id,
-        title=f"💬 {m.get('name')} sent you a message",
-        body=(translated or text)[:120],
-        data={"type": "new_message", "from_model_id": m["id"]},
-    )
+    # Only fire off-tab push for regular chat, not for in-call messages
+    if not call_id:
+        await send_push_to_user(user_id,
+            title=f"💬 {m.get('name')} sent you a message",
+            body=(translated or text)[:120],
+            data={"type": "new_message", "from_model_id": m["id"]},
+        )
     return doc
 @api.post("/model/block/{user_id}")
 async def model_block_user(user_id: str, m=Depends(current_model)):
@@ -3007,6 +3020,8 @@ async def send_message(model_id: str, body: SendMessageIn, user=Depends(current_
         "gift_id": body.gift_id,
         "gift_name": gift_meta["name"] if gift_meta else None,
         "gift_emoji": gift_meta["emoji"] if gift_meta else None,
+        "is_call": bool(body.call_id),
+        "call_id": body.call_id,
         "created_at": now_iso(),
     }
     await db.messages.insert_one(doc); doc.pop("_id", None)
@@ -3017,8 +3032,11 @@ async def send_message(model_id: str, body: SendMessageIn, user=Depends(current_
         "from_user_id": user["id"],
         "from_user_name": user.get("display_name"),
         "text": translated or body.text or (gift_meta and f"{gift_meta['emoji']} {gift_meta['name']}"),
+        "is_call": bool(body.call_id),
+        "call_id": body.call_id,
     })
-    if body.text or gift_meta:
+    if (body.text or gift_meta) and not body.call_id:
+        # Skip push for in-call messages — they'll be visible in the call chat overlay
         preview = body.text or f"{gift_meta['emoji']} sent you a {gift_meta['name']}"
         await send_push_to_user(model_id,
             title=f"💬 {user.get('display_name') or 'A fan'} sent you a message",

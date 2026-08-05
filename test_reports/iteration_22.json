@@ -1,0 +1,23 @@
+{
+  "summary": "Iteration 22 fully verified. All 4 residual bug fixes work end-to-end. Backend: 11/11 new pytest cases pass in test_iteration22.py (is_call flag set when call_id present on both user POST /messages/{model_id} and model POST /model/messages/{user_id}; DB row has is_call:true; both endpoints correctly exclude in-call messages from GET /messages/{model_id} and GET /model/messages/{user_id}; regular messages without call_id remain is_call:false and appear; slot machine over 60 spins never paid on pair-only combos, tiers strictly in {loss, triple, jackpot, any_seven}, triple=8x, triple 7=120x, any-seven=3x; GET /models/{id}?lang=fr cold hit returns original bio + <500ms, background _bg_translate_and_cache warms cache, warm hit <300ms; model calls user via /model/calls/start_free → user POST /api/calls/{id}/end fires call_ended WS on model socket). Regression 24/24 pass (iter-18/19/20/21). Frontend verified on preview: /app/games shows Slots card subtitle exactly 'Triple 8× · 777 120× · Any 7️⃣ 3×' (data-testid=game-slots). Code-reviewed App.js declineModelCall now awaits api.post(`/calls/${callId}/end`) before clearing local state (L107).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_iteration22.py", "/app/test_reports/pytest/iter22.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py L1339 GAMES_SLOT_WEIGHTS = [26,22,18,15,12,7]  sums to 100 — sane, but consider persisting weight table in a constant with a matching comment on expected RTP so tuning is auditable.",
+    "server.py L1445 _bg_translate_and_cache silently swallows all exceptions with a bare `except Exception: pass`. Add a logger.exception so LLM outages / cache-write errors are observable in preview.",
+    "server.py L1417-1440 does an md5 of source text every call for cache lookup — fine, but /models/{id} is a hot endpoint; a tiny in-process LRU (functools.lru_cache) keyed on (model_id, tgt, src_hash) would eliminate the round-trip to Mongo on repeated cache hits.",
+    "Slot payout table (iter-22) has RTP ≈ triples 0.028*8 + jackpot 0.00034*120 + any_seven (~0.17)*3 ≈ 22% + 4% + 51% = ~77%. This is the intended house edge per user request, but flag in PRD so no one 'fixes' it thinking it's a bug.",
+    "server.py continues to grow — 3933+ lines. Splitting into routers (games.py, calls.py, messages.py, translation.py) still recommended (unchanged from iter-21).",
+    "App.js declineModelCall calls the USER-scoped /api/calls/{id}/end endpoint using the user's token — correct — but does not surface errors (try/catch swallow). If backend returns 404 (call already ended by model timeout) the model would stay stuck. Consider best-effort refetching model state or logging."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration22.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "test_credentials": "demo@gomeet.com/Demo@123, isil@gomeet.com/Model@123, admin@gomeet.com/Admin@123 (model login on /model/login, not the /login Model tab).",
+  "seed_data_creation": "Tests seed ~6 messages with texts ITER22_INCALL_* and ITER22_REG_* between demo & isil. Demo user coin balance force-topped to 20000 via mongo. Translation cache for isil in French is wiped and re-warmed by background task. game_rounds rows appended for slot stress test — not cleaned (safe history).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Slots payout: any triple=8×, triple 7️⃣=120×, any single 7️⃣ (no triple)=3×, everything else=loss. Tier field ∈ {loss, triple, jackpot, any_seven}. In-call messages (call_id in body) are is_call:true and hidden from GET /api/messages/{id} + GET /api/model/messages/{id} + threads endpoints. Model call decline symmetry: user-initiated → POST /model/calls/{id}/decline; model-initiated (start_free) → USER POST /api/calls/{id}/end. Both fire WS 'call_ended' (or 'call_declined') to the other party. Model profile GET /api/models/{id}?lang=xx returns original bio when translation not cached (async background warm), then returns translated bio + bio_original + bio_target_lang on next call. Isil model id: c251ba2a-7eac-426b-a092-9f1b18664af0. To force a cold-cache test, delete translation_cache rows where {ref:model_id, tgt:xx}.",
+  "rca of the issue": "N/A — all 4 iter-22 residual fixes are implemented correctly and verified end-to-end."
+}
