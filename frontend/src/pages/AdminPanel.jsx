@@ -695,6 +695,7 @@ export default function AdminPanel() {
 function AdminMessageModal({ model, onClose, onSend }) {
   const [text, setText] = useState("");
   const [warning, setWarning] = useState(false);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (model) { setText(""); setWarning(false); } }, [model?.id]);
   if (!model) return null;
   return (
@@ -751,6 +752,7 @@ function ModelHistoryModal({ model, onClose, onAdjust }) {
       api.get(`/admin/models/${model.id}/history`).then((r) => setData(r.data)).catch(() => setData({ calls: [], gifts: [], adjustments: [], totals: {} }));
       api.get(`/admin/models/${model.id}/warnings`).then((r) => setWarnings(r.data)).catch(() => {});
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model?.id]);
   if (!model) return null;
   const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`; };

@@ -246,7 +246,8 @@ export default function CallRoom() {
   };
 
   // Only load once on mount (server messages sent DURING this call)
-  useEffect(() => { if (call) loadCallChat(); /* eslint-disable-next-line */ }, [call?.id]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (call) loadCallChat(); }, [call?.id]);
 
   useAppWebSocket((event) => {
     if (event?.type === "new_message" && call && event.from_model_id === call.model_id) {

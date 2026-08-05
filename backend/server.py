@@ -2034,7 +2034,7 @@ async def stripe_checkout(body: TopupIn, user=Depends(current_user)):
         raise HTTPException(500, "Stripe not configured")
     import stripe
     stripe.api_key = STRIPE_KEY
-    frontend_url = os.environ.get("FRONTEND_URL", "https://live-model-connect.preview.emergentagent.com")
+    frontend_url = os.environ.get("FRONTEND_URL", "https://model-live.preview.emergentagent.com")
     try:
         session = stripe.checkout.Session.create(
             mode="payment",
@@ -3156,7 +3156,7 @@ async def stripe_connect_link(m=Depends(current_model)):
     if not STRIPE_KEY:
         raise HTTPException(500, "Stripe not configured")
     stripe = stripe_client()
-    frontend_url = os.environ.get("FRONTEND_URL", "https://live-model-connect.preview.emergentagent.com")
+    frontend_url = os.environ.get("FRONTEND_URL", "https://model-live.preview.emergentagent.com")
     account_id = m.get("stripe_account_id")
     try:
         if not account_id:

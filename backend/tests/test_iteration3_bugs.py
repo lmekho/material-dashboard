@@ -17,7 +17,7 @@ import pytest
 import requests
 import websockets
 
-BASE_URL = (os.environ.get("REACT_APP_BACKEND_URL") or "https://live-model-connect.preview.emergentagent.com").rstrip("/")
+BASE_URL = (os.environ.get("REACT_APP_BACKEND_URL") or "https://model-live.preview.emergentagent.com").rstrip("/")
 API = f"{BASE_URL}/api"
 
 USER_EMAIL = "demo@gomeet.com"
