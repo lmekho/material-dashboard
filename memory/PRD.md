@@ -8,6 +8,20 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 10 (header polish + decline/filter/message fixes + games) — DONE
+- **Header overlap fixed (mobile)**: Online / Live / Support / Sign-out buttons in `ModelDashboard.jsx` are now 40×40 icon-only circles on narrow viewports (<640 px) so they never collide with the rating/country row. Labels fade back in from `sm:` upward.
+- **Decline now closes caller's call**: `ModelDashboard::declineCall` awaits `POST /api/model/calls/{call_id}/decline` so backend fires `call_declined` WS which the user's CallRoom already exits on.
+- **Private-call chat no longer leaks into everyday messages**: All 4 threads/preview endpoints (`/messages`, `/model/messages` list & thread + unread counts) now filter `is_call:{$ne:true}`.
+- **Face filter no longer flashes/breaks**: `agora.js::joinAgoraChannel` now creates a canvas capture pipeline immediately after acquiring the camera and publishes the CanvasCaptureMediaStreamTrack from the start. `setPublishedFilter(css)` reduces to a single `ctx.filter = css` mutation — zero unpublish/republish, zero mobile-Chrome breakage, seamless toggle.
+- **Model profile snappy**: `/models/{id}?lang=` now caches Gemini translations in `translation_cache` keyed on `(kind, ref, tgt, md5(source))`. First hit still calls Gemini, all subsequent visits return in <100 ms.
+- **NEW: Coin-based mini games** at `/app/games`:
+  - **Coin Flip** (heads/tails, 1.9× · RTP 95%)
+  - **Dice Roll** (high 1-3 / low 4-6 at 1.9×, exact roll at 5.5× · RTP 91.7%)
+  - **Lucky Slots** (any pair 2× / any triple 15× / triple-7 jackpot 60×)
+  - Wallet integrated (atomic `find_one_and_update` debit — no double-spend). Backend routes: `POST /api/games/{flip,dice,slots}`, `GET /api/games/{history,stats}`. Every round logged to `game_rounds` with indexes on `(user_id, created_at desc)`.
+  - Entry point: Profile → "Casino & mini games" card + `/app/games` route.
+- Testing: `/app/test_reports/iteration_21.json` — 12/12 backend + 13/13 regressions + full frontend flow verified. Test file: `/app/backend/tests/test_iteration21.py`.
+
 ## Feb-2026 iteration 9 (call-room UX pass + model messaging polish) — DONE
 - **In-call controls collapsed onto the chat row.** Mic, gift, and hangup are now compact 9x9 circles next to the chat input + send button in both `CallRoom.jsx` and `ModelCallRoom.jsx`. Removed the camera-on/off toggle and the flip-camera button entirely (front camera only, per user preference).
 - **Face filter first-apply flash fixed.** `agora.js::setPublishedFilter` now (a) awaits `video.loadeddata` with an 800 ms safety timeout, (b) primes the canvas for 80 ms of `requestAnimationFrame` draws, (c) `client.publish(filteredTrack)` BEFORE `client.unpublish(rawTrack)`, and reverses the order for restore. Removed the green `toast.success('Filter: X')` / `toast.info('Filter off')` toasts from both call rooms.

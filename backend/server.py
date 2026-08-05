@@ -3929,4 +3929,15 @@ async def busy_sweeper():
 @app.on_event("startup")
 async def _boot():
     await manager.start(db)
+    # Iter-21 recommended indexes
+    try:
+        await db.game_rounds.create_index([("user_id", 1), ("created_at", -1)])
+    except Exception:
+        pass
+    try:
+        await db.translation_cache.create_index(
+            [("kind", 1), ("ref", 1), ("tgt", 1), ("src_hash", 1)], unique=True
+        )
+    except Exception:
+        pass
     asyncio.create_task(busy_sweeper())
