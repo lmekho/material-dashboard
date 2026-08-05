@@ -1506,12 +1506,22 @@ async def join_live(model_id: str, user=Depends(current_user)):
         await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -price}})
         await db.models.update_one({"id": model_id}, {"$inc": {"total_earnings_coins": int(price * MODEL_SHARE)}})
         await db.live_sessions.update_one({"id": sid}, {"$addToSet": {"viewers": user["id"]}})
-        await manager.send_to_model(model_id, {
+        # Re-read session to get the accurate viewer list AFTER the addToSet
+        fresh = await db.live_sessions.find_one({"id": sid}, {"_id": 0, "viewers": 1})
+        current_viewers = fresh.get("viewers", [])
+        joined_evt = {
             "type": "live_viewer_joined",
+            "model_id": model_id,
             "user_id": user["id"],
             "user_name": user.get("display_name") or user.get("email", "").split("@")[0],
             "coins": price,
-        })
+            "viewer_count": len(current_viewers),
+        }
+        # Notify the model + every OTHER viewer already in the room so their ticker updates
+        await manager.send_to_model(model_id, joined_evt)
+        for vid in current_viewers:
+            if vid != user["id"]:
+                await manager.send_to_user(vid, joined_evt)
     uid = int(str(uuid.uuid4().int)[:9])
     return {
         "session_id": session["id"],
@@ -1535,10 +1545,17 @@ async def leave_live(model_id: str, user=Depends(current_user)):
     sid = m.get("live_session_id")
     if sid:
         await db.live_sessions.update_one({"id": sid}, {"$pull": {"viewers": user["id"]}})
-        await manager.send_to_model(model_id, {
+        fresh = await db.live_sessions.find_one({"id": sid}, {"_id": 0, "viewers": 1})
+        current_viewers = fresh.get("viewers", []) if fresh else []
+        left_evt = {
             "type": "live_viewer_left",
+            "model_id": model_id,
             "user_id": user["id"],
-        })
+            "viewer_count": len(current_viewers),
+        }
+        await manager.send_to_model(model_id, left_evt)
+        for vid in current_viewers:
+            await manager.send_to_user(vid, left_evt)
     return {"ok": True}
 
 @api.post("/live/{model_id}/message")

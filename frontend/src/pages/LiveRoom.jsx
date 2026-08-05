@@ -102,10 +102,13 @@ export default function LiveRoom() {
       setFeed((f) => [...f, event].slice(-100));
       if (event.gift) triggerFlyingGift(event.gift.emoji);
     } else if (event.type === "live_viewer_joined") {
-      setViewerCount((c) => c + 1);
+      // Use backend-authoritative count when present, fall back to increment
+      if (typeof event.viewer_count === "number") setViewerCount(event.viewer_count);
+      else setViewerCount((c) => c + 1);
       setFeed((f) => [...f, { system: true, text: `${event.user_name} joined 💕`, created_at: new Date().toISOString() }].slice(-100));
     } else if (event.type === "live_viewer_left") {
-      setViewerCount((c) => Math.max(0, c - 1));
+      if (typeof event.viewer_count === "number") setViewerCount(event.viewer_count);
+      else setViewerCount((c) => Math.max(0, c - 1));
     } else if (event.type === "live_ended") {
       toast.info("The model ended the broadcast");
       setTimeout(() => nav("/app/live"), 1500);

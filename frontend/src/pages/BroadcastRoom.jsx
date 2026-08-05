@@ -149,12 +149,14 @@ export default function BroadcastRoom() {
       setHearts((h) => [...h, { id, x: 40 + Math.random() * 20 }].slice(-40));
       setTimeout(() => setHearts((h) => h.filter((x) => x.id !== id)), 2400);
     } else if (event.type === "live_viewer_joined") {
-      setViewerCount((c) => c + 1);
+      if (typeof event.viewer_count === "number") setViewerCount(event.viewer_count);
+      else setViewerCount((c) => c + 1);
       setEarnings((e) => e + Math.floor((event.coins || 0) / 2));
       setFeed((f) => [...f, { system: true, text: `${event.user_name} entered the room 💫`, created_at: new Date().toISOString() }].slice(-100));
       loadViewers();
     } else if (event.type === "live_viewer_left") {
-      setViewerCount((c) => Math.max(0, c - 1));
+      if (typeof event.viewer_count === "number") setViewerCount(event.viewer_count);
+      else setViewerCount((c) => Math.max(0, c - 1));
       loadViewers();
     } else if (event.type === "live_goal_progress") {
       setGoalCoins(event.goal_coins);
