@@ -35,6 +35,7 @@ import BlockedModels from "@/pages/BlockedModels";
 import Legal from "@/pages/Legal";
 import ForgotPassword from "@/pages/ForgotPassword";
 import ResetPassword from "@/pages/ResetPassword";
+import Games from "@/pages/Games";
 
 function ProtectedShell({ hideChrome = false }) {
   const { user, loading } = useAuth();
@@ -180,6 +181,7 @@ function App() {
             <Route path="/app/messages" element={<Messages />} />
             <Route path="/app/leaderboard" element={<Leaderboard />} />
             <Route path="/app/wallet" element={<Wallet />} />
+            <Route path="/app/games" element={<Games />} />
             <Route path="/app/profile" element={<Profile />} />
             <Route path="/app/settings" element={<Settings />} />
             <Route path="/app/settings/blocked" element={<BlockedModels />} />

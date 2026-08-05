@@ -1,0 +1,21 @@
+{
+  "summary": "Iteration 21 end-to-end verified. Backend: 12/12 new pytest cases pass (games flip/dice/slots, bet validation 422, insufficient coins 402, history/stats, private_request → decline refund + WS call_declined fan-out to user, is_call filter on all 4 message endpoints, translation_cache warm vs cold latency, iter-19 forgot regression). Regression suite (iter-18/19/20) also 13/13 pass. Frontend: Games flow verified end-to-end on preview — demo login → profile → 'Casino & mini games' navigates to /app/games, balance top-right (data-testid=games-balance) updates on each round (15000→15090→14990→14890), toasts fire, 'Your last 10 rounds' history grows with entries per game. Model header at 380x900: Online/Live/Support/Logout render as 40x40 circular icon-only buttons — no text labels visible, no overlap with rating/country row. Code-review confirmed: ModelDashboard.declineCall now awaits POST /model/calls/{id}/decline; CallRoom.jsx handles event.type==='call_declined'; lib/agora.js starts canvasPipeline immediately at join, publishes canvasPipeline.publishedTrack, setPublishedFilter mutates cssFilter only (no publish/unpublish); server.py L1237-1367 games endpoints use atomic find_one_and_update debit guard; L2402/2448/2905/2933/2950 all filter is_call:{$ne:true}; L1412 translation_cache keyed on md5 source_hash.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_iteration21.py", "/app/test_reports/pytest/iter21.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py still ~3933 lines (grew ~170 from iter-20 due to games). Time to split into routers (games.py, calls.py, messages.py, live.py) — pure maintainability, non-blocking.",
+    "Games: no server-side rate limit per user; a naive user could hammer /games/flip in a tight loop. Consider a lightweight IP/user throttle (e.g., 30 req/min) since RNG is server-side and cheap but game_rounds inserts add DB load.",
+    "Games: translation_cache and game_rounds should have indexes for performance — recommend db.game_rounds.create_index([('user_id',1),('created_at',-1)]) and db.translation_cache.create_index([('kind',1),('ref',1),('tgt',1),('src_hash',1)], unique=True) at startup.",
+    "declineCall in ModelDashboard.jsx silently swallows errors via `try {} catch {}` — if backend returns 4xx the model UI just closes the modal but the caller may be stuck. Log or toast the error for observability."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration21.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "test_credentials": "demo@gomeet.com/Demo@123, isil@gomeet.com/Model@123, admin@gomeet.com/Admin@123. Model login is on /model/login (not the main /login Model tab, which just links to Model Studio). Submit button label is 'Sign in with Email' on /login and 'Enter Model Studio' on /model/login.",
+  "seed_data_creation": "Tests seed 2 messages (ITER21_REG, ITER21_INCALL) between demo and isil in db.messages; cleaned up idempotently at test start. Demo user coin balance is force-topped-up to 15000 via mongo when below threshold. game_rounds accumulate — not cleaned (safe, just history).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "WS endpoint is /api/ws?token=<jwt> (single endpoint, role decoded from JWT). User threads list is /api/messages/conversations (not /api/messages). /api/messages/{model_id} returns {model, messages:[...]}. Model login uses /api/model/auth/login, tokens stored as gm_token in localStorage. Games: min bet 10, max bet 5000, coinflip payout 1.9x, dice hi/lo 1.9x, dice exact 5.5x, slots double 2x / triple 15x / triple-7 60x. Games endpoints under /api/games/*. Isil model id: c251ba2a-7eac-426b-a092-9f1b18664af0.",
+  "rca of the issue": "N/A — all iter-21 items implemented correctly and verified."
+}

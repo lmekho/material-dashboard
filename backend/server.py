@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, EmailStr
 from typing import List, Optional, Literal, Dict
 from datetime import datetime, timezone, timedelta
 import bcrypt, jwt
+import hashlib
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -1234,6 +1235,139 @@ async def user_blocks_list(user=Depends(current_user)):
     return out
 
 
+# ---------- Coin-based mini games ----------
+GAMES_MIN_BET = 10
+GAMES_MAX_BET = 5000
+GAMES_COINFLIP_PAYOUT = 1.9        # 2× minus 5% house edge (RTP 95%)
+GAMES_DICE_HILO_PAYOUT = 1.9       # High/Low (RTP 95%)
+GAMES_DICE_EXACT_PAYOUT = 5.5      # Exact roll (RTP 91.7%)
+GAMES_SLOTS_TRIPLE = 15
+GAMES_SLOTS_TRIPLE_SEVEN = 60
+GAMES_SLOTS_DOUBLE = 2
+GAMES_SLOT_SYMBOLS = ["🍒", "🍋", "🍇", "🔔", "⭐", "7️⃣"]
+GAMES_SLOT_WEIGHTS = [26, 22, 18, 15, 12, 7]
+
+import random as _rand
+
+
+async def _games_debit(user_id: str, amount: int) -> int:
+    doc = await db.users.find_one_and_update(
+        {"id": user_id, "coins": {"$gte": amount}},
+        {"$inc": {"coins": -amount}},
+        return_document=True,
+    )
+    if not doc:
+        raise HTTPException(402, "Insufficient coins")
+    return int(doc.get("coins", 0))
+
+
+async def _games_credit(user_id: str, amount: int) -> int:
+    if amount <= 0:
+        u = await db.users.find_one({"id": user_id}, {"_id": 0, "coins": 1})
+        return int((u or {}).get("coins", 0))
+    doc = await db.users.find_one_and_update(
+        {"id": user_id},
+        {"$inc": {"coins": amount}},
+        return_document=True,
+    )
+    return int(doc.get("coins", 0))
+
+
+async def _games_log(user_id: str, game: str, bet: int, payout: int, outcome: dict):
+    await db.game_rounds.insert_one({
+        "id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "game": game,
+        "bet": int(bet),
+        "payout": int(payout),
+        "net": int(payout - bet),
+        "outcome": outcome,
+        "created_at": now_iso(),
+    })
+
+
+class GameCoinFlipIn(BaseModel):
+    bet: int = Field(..., ge=GAMES_MIN_BET, le=GAMES_MAX_BET)
+    side: Literal["heads", "tails"]
+
+class GameDiceIn(BaseModel):
+    bet: int = Field(..., ge=GAMES_MIN_BET, le=GAMES_MAX_BET)
+    mode: Literal["high", "low", "exact"]
+    guess: int = Field(6, ge=1, le=6)
+
+class GameSlotsIn(BaseModel):
+    bet: int = Field(..., ge=GAMES_MIN_BET, le=GAMES_MAX_BET)
+
+
+@api.post("/games/flip")
+async def game_flip(body: GameCoinFlipIn, user=Depends(current_user)):
+    balance = await _games_debit(user["id"], body.bet)
+    landed = _rand.choice(["heads", "tails"])
+    won = landed == body.side
+    payout = int(body.bet * GAMES_COINFLIP_PAYOUT) if won else 0
+    if payout:
+        balance = await _games_credit(user["id"], payout)
+    await _games_log(user["id"], "flip", body.bet, payout, {"picked": body.side, "landed": landed, "won": won})
+    return {"game": "flip", "landed": landed, "won": won, "bet": body.bet, "payout": payout, "coins": balance}
+
+
+@api.post("/games/dice")
+async def game_dice(body: GameDiceIn, user=Depends(current_user)):
+    balance = await _games_debit(user["id"], body.bet)
+    roll = _rand.randint(1, 6)
+    won = False
+    payout = 0
+    if body.mode == "high":
+        won = roll >= 4
+        if won: payout = int(body.bet * GAMES_DICE_HILO_PAYOUT)
+    elif body.mode == "low":
+        won = roll <= 3
+        if won: payout = int(body.bet * GAMES_DICE_HILO_PAYOUT)
+    else:  # exact
+        won = roll == body.guess
+        if won: payout = int(body.bet * GAMES_DICE_EXACT_PAYOUT)
+    if payout:
+        balance = await _games_credit(user["id"], payout)
+    await _games_log(user["id"], "dice", body.bet, payout, {"mode": body.mode, "guess": body.guess, "roll": roll, "won": won})
+    return {"game": "dice", "roll": roll, "won": won, "bet": body.bet, "payout": payout, "coins": balance}
+
+
+@api.post("/games/slots")
+async def game_slots(body: GameSlotsIn, user=Depends(current_user)):
+    balance = await _games_debit(user["id"], body.bet)
+    reels = _rand.choices(GAMES_SLOT_SYMBOLS, weights=GAMES_SLOT_WEIGHTS, k=3)
+    a, b, c = reels
+    payout = 0
+    tier = "loss"
+    if a == b == c:
+        if a == "7️⃣":
+            payout = int(body.bet * GAMES_SLOTS_TRIPLE_SEVEN); tier = "jackpot"
+        else:
+            payout = int(body.bet * GAMES_SLOTS_TRIPLE); tier = "triple"
+    elif a == b or b == c or a == c:
+        payout = int(body.bet * GAMES_SLOTS_DOUBLE); tier = "double"
+    if payout:
+        balance = await _games_credit(user["id"], payout)
+    await _games_log(user["id"], "slots", body.bet, payout, {"reels": reels, "tier": tier})
+    return {"game": "slots", "reels": reels, "tier": tier, "won": payout > 0, "bet": body.bet, "payout": payout, "coins": balance}
+
+
+@api.get("/games/history")
+async def game_history(limit: int = 30, user=Depends(current_user)):
+    rows = await db.game_rounds.find({"user_id": user["id"]}, {"_id": 0}).sort("created_at", -1).limit(min(limit, 100)).to_list(min(limit, 100))
+    return rows
+
+
+@api.get("/games/stats")
+async def game_stats(user=Depends(current_user)):
+    agg = await db.game_rounds.aggregate([
+        {"$match": {"user_id": user["id"]}},
+        {"$group": {"_id": "$game", "rounds": {"$sum": 1}, "wagered": {"$sum": "$bet"}, "won": {"$sum": "$payout"}, "net": {"$sum": "$net"}}},
+    ]).to_list(50)
+    return {"by_game": agg, "min_bet": GAMES_MIN_BET, "max_bet": GAMES_MAX_BET}
+
+
+
 # ---------- Models ----------
 @api.get("/models/super_new_stars")
 async def super_new_stars(limit: int = 12):
@@ -1267,28 +1401,51 @@ async def get_model(model_id: str, lang: Optional[str] = None):
     m = await db.models.find_one({"id": model_id}, {"_id": 0, "password_hash": 0})
     if not m:
         raise HTTPException(404, "Model not found")
-    # Auto-translate the bio (+ any photo captions) into `lang` when it differs from the model's primary lang
+    # Auto-translate bio + photo captions into `lang`. Translations are cached
+    # in `translation_cache` keyed on (kind, ref_id, target_lang, source_hash)
+    # so repeat visitors get an instant response (avoids the 2-3s Gemini call).
     if lang:
         tgt = _norm_lang(lang)
         src = _norm_lang(m.get("primary_language") or _model_primary_lang(m))
         if tgt != src and m.get("bio"):
-            tr = await translate_text(m["bio"], src, tgt)
-            if tr.get("translated") and tr["translated"] != m["bio"]:
-                m["bio_original"] = m["bio"]
-                m["bio"] = tr["translated"]
+            bio = m["bio"]
+            key = {"kind": "model_bio", "ref": model_id, "tgt": tgt, "src_hash": hashlib.md5(bio.encode("utf-8")).hexdigest()}
+            cached = await db.translation_cache.find_one(key, {"_id": 0, "translated": 1})
+            translated = cached["translated"] if cached else None
+            if translated is None:
+                tr = await translate_text(bio, src, tgt)
+                if tr.get("translated") and tr["translated"] != bio:
+                    translated = tr["translated"]
+                    try:
+                        await db.translation_cache.update_one(key, {"$set": {**key, "translated": translated, "cached_at": now_iso()}}, upsert=True)
+                    except Exception:
+                        pass
+            if translated:
+                m["bio_original"] = bio
+                m["bio"] = translated
                 m["bio_source_lang"] = src
                 m["bio_target_lang"] = tgt
-        # Translate photo gallery captions (skip if gallery is just an array of URL strings)
+        # Photo gallery captions
         gallery = m.get("gallery") or []
-        for photo in gallery:
+        for i, photo in enumerate(gallery):
             if not isinstance(photo, dict):
                 continue
             cap = photo.get("caption")
             if cap and tgt != src:
-                tr = await translate_text(cap, src, tgt)
-                if tr.get("translated") and tr["translated"] != cap:
+                key = {"kind": "model_caption", "ref": f"{model_id}:{i}", "tgt": tgt, "src_hash": hashlib.md5(cap.encode("utf-8")).hexdigest()}
+                cached = await db.translation_cache.find_one(key, {"_id": 0, "translated": 1})
+                translated = cached["translated"] if cached else None
+                if translated is None:
+                    tr = await translate_text(cap, src, tgt)
+                    if tr.get("translated") and tr["translated"] != cap:
+                        translated = tr["translated"]
+                        try:
+                            await db.translation_cache.update_one(key, {"$set": {**key, "translated": translated, "cached_at": now_iso()}}, upsert=True)
+                        except Exception:
+                            pass
+                if translated:
                     photo["caption_original"] = cap
-                    photo["caption"] = tr["translated"]
+                    photo["caption"] = translated
         m["gallery"] = gallery
     return m
 
@@ -2242,7 +2399,7 @@ async def model_messages(m=Depends(current_model)):
     # group messages by user; compute unread count of user→model msgs the model
     # hasn't read yet (`read_by_model` flag written by /model/messages/{user_id}/read).
     conv = {}
-    async for msg in db.messages.find({"model_id": m["id"]}).sort("created_at", -1):
+    async for msg in db.messages.find({"model_id": m["id"], "is_call": {"$ne": True}}).sort("created_at", -1):
         uid = msg["user_id"]
         if uid not in conv:
             conv[uid] = {
@@ -2252,7 +2409,7 @@ async def model_messages(m=Depends(current_model)):
                 "unread": 0,
             }
     unread_pipeline = [
-        {"$match": {"model_id": m["id"], "sender": "user", "read_by_model": {"$ne": True}}},
+        {"$match": {"model_id": m["id"], "sender": "user", "read_by_model": {"$ne": True}, "is_call": {"$ne": True}}},
         {"$group": {"_id": "$user_id", "n": {"$sum": 1}}},
     ]
     async for row in db.messages.aggregate(unread_pipeline):
@@ -2271,7 +2428,7 @@ async def model_messages(m=Depends(current_model)):
 @api.get("/model/messages/unread_count")
 async def model_unread_count(m=Depends(current_model)):
     n = await db.messages.count_documents(
-        {"model_id": m["id"], "sender": "user", "read_by_model": {"$ne": True}}
+        {"model_id": m["id"], "sender": "user", "read_by_model": {"$ne": True}, "is_call": {"$ne": True}}
     )
     return {"unread": int(n)}
 
@@ -2286,7 +2443,11 @@ async def model_mark_thread_read(user_id: str, m=Depends(current_model)):
 
 @api.get("/model/messages/{user_id}")
 async def model_get_thread(user_id: str, m=Depends(current_model)):
-    docs = await db.messages.find({"user_id": user_id, "model_id": m["id"]}, {"_id": 0}).sort("created_at", 1).to_list(500)
+    # Exclude in-call messages (they live inside the call chat panel only)
+    docs = await db.messages.find(
+        {"user_id": user_id, "model_id": m["id"], "is_call": {"$ne": True}},
+        {"_id": 0}
+    ).sort("created_at", 1).to_list(500)
     user = await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
     if user:
         user["is_online"] = await is_user_online(user_id)
@@ -2739,15 +2900,15 @@ async def model_get_call(call_id: str, m=Depends(current_model)):
 # ---------- Messages ----------
 @api.get("/messages/conversations")
 async def list_conversations(user=Depends(current_user)):
-    # Fetch all messages involving user, group by model
+    # Fetch all NON-CALL messages involving user, group by model
     conv = {}
-    async for m in db.messages.find({"user_id": user["id"]}).sort("created_at", -1):
+    async for m in db.messages.find({"user_id": user["id"], "is_call": {"$ne": True}}).sort("created_at", -1):
         mid = m["model_id"]
         if mid not in conv:
             conv[mid] = {"model_id": mid, "last_message": m.get("text") or (m.get("gift_name", "Gift") + " 🎁"), "last_at": m["created_at"], "unread": 0}
     # Count unread model→user messages per conversation
     unread_pipeline = [
-        {"$match": {"user_id": user["id"], "sender": "model", "read_by_user": {"$ne": True}}},
+        {"$match": {"user_id": user["id"], "sender": "model", "read_by_user": {"$ne": True}, "is_call": {"$ne": True}}},
         {"$group": {"_id": "$model_id", "n": {"$sum": 1}}},
     ]
     async for row in db.messages.aggregate(unread_pipeline):
@@ -2769,6 +2930,7 @@ async def unread_count(user=Depends(current_user)):
         "user_id": user["id"],
         "sender": "model",
         "read_by_user": {"$ne": True},
+        "is_call": {"$ne": True},
     })
     return {"count": n}
 
@@ -2782,7 +2944,12 @@ async def mark_thread_read(model_id: str, user=Depends(current_user)):
 
 @api.get("/messages/{model_id}")
 async def get_thread(model_id: str, user=Depends(current_user)):
-    docs = await db.messages.find({"user_id": user["id"], "model_id": model_id}, {"_id": 0}).sort("created_at", 1).to_list(500)
+    # Only show regular chat — messages sent during a private call live in the
+    # in-call chat and should NOT leak into the everyday message thread.
+    docs = await db.messages.find(
+        {"user_id": user["id"], "model_id": model_id, "is_call": {"$ne": True}},
+        {"_id": 0}
+    ).sort("created_at", 1).to_list(500)
     # Auto-mark read on fetch (user opened the thread)
     await db.messages.update_many(
         {"user_id": user["id"], "model_id": model_id, "sender": "model", "read_by_user": {"$ne": True}},

@@ -53,101 +53,29 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
 
   let micTrack = null;
   let camTrack = videoTrack || null;
-  if (!camTrack) {
-    if (audioOnly) {
-      // Audio-only fallback (used when camera permission is denied)
-      micTrack = await AgoraRTC.createMicrophoneAudioTrack({});
-      await client.publish([micTrack]);
-    } else {
-      // Default: request mic + front camera and publish
-      try {
-        [micTrack, camTrack] = await AgoraRTC.createMicrophoneAndCameraTracks(
-          {},
-          { encoderConfig: "480p_1", facingMode: "user" }
-        );
-        await client.publish([micTrack, camTrack]);
-      } catch (e) {
-        // Camera unavailable? Try audio-only so the call still connects.
-        console.warn("[agora] camera+mic failed, trying audio-only", e);
-        try {
-          micTrack = await AgoraRTC.createMicrophoneAudioTrack({});
-          await client.publish([micTrack]);
-        } catch (e2) {
-          // Even mic failed. Rejoin as audience-only so at least the caller sees us.
-          console.warn("[agora] mic also failed, staying receive-only", e2);
-        }
-      }
-    }
-  } else {
-    // Publishing a caller-provided custom track (e.g. filtered canvas stream)
-    micTrack = await AgoraRTC.createMicrophoneAudioTrack({});
-    await client.publish([micTrack, camTrack]);
-  }
 
-  // --- filter publish state (persisted on the session object) ---
-  let filterState = null; // { canvas, video, raf, publishedFilteredTrack, cssFilter }
+  // ---- filter-through-canvas pipeline ----
+  // We ALWAYS route the outgoing video through an off-screen canvas so filter
+  // toggles are a single ctx.filter mutation — zero unpublish/republish, zero
+  // black frames on the remote peer, zero mobile-Chrome breakage.
+  let canvasPipeline = null;
+  // { canvas, video, raf, canvasStream, publishedTrack, cssFilter, rawCam }
 
-  const stopFilterPipeline = () => {
-    if (!filterState) return;
-    try { cancelAnimationFrame(filterState.raf); } catch {}
-    try { filterState.video?.pause(); filterState.video?.remove(); } catch {}
-    try { filterState.publishedFilteredTrack?.stop(); filterState.publishedFilteredTrack?.close(); } catch {}
-    try { filterState.canvasStream?.getTracks().forEach(t => t.stop()); } catch {}
-    filterState = null;
-  };
-
-  return {
-    client,
-    micTrack,
-    camTrack,
-    replaceVideoTrack: async (newTrack) => {
-      // Swap the currently published camera track (used for camera flip).
-      // If a filter pipeline is running, tear it down first so `camTrack`
-      // once again references the raw camera track.
-      stopFilterPipeline();
-      try { await client.unpublish(camTrack); } catch {}
-      try { camTrack?.stop(); camTrack?.close(); } catch {}
-      camTrack = newTrack;
-      await client.publish(newTrack);
-    },
-    /**
-     * Publish a canvas-filtered version of the current camera to the remote peer.
-     * Pass `null` (or "none") to stop the filter and re-publish the raw camera.
-     * The raw camera track is preserved (never stopped) so we can restore it
-     * cheaply when the filter is toggled off.
-     */
-    setPublishedFilter: async (cssFilter) => {
-      if (!cssFilter || cssFilter === "none") {
-        // Restore raw camera
-        if (!filterState) return; // already unfiltered
-        // Re-publish RAW first (before tearing down filter) so remote never sees a gap
-        try { await client.publish(camTrack); } catch (e) { console.warn("[agora] re-publish raw failed", e); }
-        try { await client.unpublish(filterState.publishedFilteredTrack); } catch {}
-        stopFilterPipeline();
-        return;
-      }
-
-      // Update the ctx.filter on the running pipeline (instant swap)
-      if (filterState) {
-        filterState.cssFilter = cssFilter;
-        return;
-      }
-      if (!camTrack) return;
-      const rawMst = camTrack.getMediaStreamTrack?.();
-      if (!rawMst) return;
-
+  const startCanvasPipeline = async (rawCam) => {
+    try {
+      const rawMst = rawCam.getMediaStreamTrack?.();
+      if (!rawMst) return null;
       const video = document.createElement("video");
       video.autoplay = true;
       video.playsInline = true;
       video.muted = true;
       video.srcObject = new MediaStream([rawMst]);
       try { await video.play(); } catch {}
-      // Wait for a real frame so the canvas isn't empty when we publish.
       await new Promise((resolve) => {
         if (video.readyState >= 2 && video.videoWidth > 0) return resolve();
         const on = () => { video.removeEventListener("loadeddata", on); resolve(); };
         video.addEventListener("loadeddata", on);
-        setTimeout(resolve, 800); // safety timeout
+        setTimeout(resolve, 800);
       });
       const settings = rawMst.getSettings ? rawMst.getSettings() : {};
       const w = settings.width || video.videoWidth || 640;
@@ -155,7 +83,7 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
       const canvas = document.createElement("canvas");
       canvas.width = w; canvas.height = h;
       const ctx = canvas.getContext("2d");
-      const state = { canvas, video, cssFilter, raf: 0, canvasStream: null, publishedFilteredTrack: null };
+      const state = { canvas, video, raf: 0, canvasStream: null, publishedTrack: null, cssFilter: "none", rawCam };
       const draw = () => {
         try {
           ctx.filter = state.cssFilter || "none";
@@ -164,24 +92,86 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
         state.raf = requestAnimationFrame(draw);
       };
       draw();
-      // Prime the canvas with a couple of frames before publishing so the
-      // first published frame is a real image, not a black one.
-      await new Promise((resolve) => setTimeout(resolve, 80));
-
+      await new Promise((r) => setTimeout(r, 80));  // prime frames
       const canvasStream = canvas.captureStream(24);
       state.canvasStream = canvasStream;
-      const filteredMst = canvasStream.getVideoTracks()[0];
-      const filteredTrack = AgoraRTC.createCustomVideoTrack({ mediaStreamTrack: filteredMst });
-      state.publishedFilteredTrack = filteredTrack;
-      filterState = state;
+      const publishedTrack = AgoraRTC.createCustomVideoTrack({
+        mediaStreamTrack: canvasStream.getVideoTracks()[0],
+      });
+      state.publishedTrack = publishedTrack;
+      return state;
+    } catch (e) {
+      console.warn("[agora] canvas pipeline failed, will publish raw camera directly", e);
+      return null;
+    }
+  };
 
-      // Publish filtered BEFORE unpublishing raw — Agora will replace the
-      // active video stream and the remote peer sees a clean swap.
-      try { await client.publish(filteredTrack); } catch (e) { console.warn("[agora] publish filtered failed", e); }
-      try { await client.unpublish(camTrack); } catch {}
+  if (!camTrack) {
+    if (audioOnly) {
+      // Audio-only fallback (used when camera permission is denied)
+      micTrack = await AgoraRTC.createMicrophoneAudioTrack({});
+      await client.publish([micTrack]);
+    } else {
+      // Default: request mic + front camera and publish (through canvas so
+      // filters can be toggled without republish).
+      try {
+        [micTrack, camTrack] = await AgoraRTC.createMicrophoneAndCameraTracks(
+          {},
+          { encoderConfig: "480p_1", facingMode: "user" }
+        );
+        canvasPipeline = await startCanvasPipeline(camTrack);
+        if (canvasPipeline) {
+          await client.publish([micTrack, canvasPipeline.publishedTrack]);
+        } else {
+          await client.publish([micTrack, camTrack]);
+        }
+      } catch (e) {
+        console.warn("[agora] camera+mic failed, trying audio-only", e);
+        try {
+          micTrack = await AgoraRTC.createMicrophoneAudioTrack({});
+          await client.publish([micTrack]);
+        } catch (e2) {
+          console.warn("[agora] mic also failed, staying receive-only", e2);
+        }
+      }
+    }
+  } else {
+    // Caller-provided custom track (advanced use case) — publish as-is
+    micTrack = await AgoraRTC.createMicrophoneAudioTrack({});
+    await client.publish([micTrack, camTrack]);
+  }
+
+  return {
+    client,
+    micTrack,
+    camTrack,        // raw camera — used for LOCAL preview & torch
+    publishedTrack: canvasPipeline?.publishedTrack || camTrack,
+    replaceVideoTrack: async (newTrack) => {
+      // Not used for filters anymore. Kept for legacy/camera-swap paths.
+      const cur = canvasPipeline?.publishedTrack || camTrack;
+      try { await client.unpublish(cur); } catch {}
+      try { camTrack?.stop(); camTrack?.close(); } catch {}
+      camTrack = newTrack;
+      await client.publish(newTrack);
+    },
+    /**
+     * Filter toggle now costs almost nothing — the canvas is drawn every
+     * frame, so we just change the CSS filter string it uses.
+     */
+    setPublishedFilter: async (cssFilter) => {
+      if (canvasPipeline) {
+        canvasPipeline.cssFilter = (!cssFilter || cssFilter === "none") ? "none" : cssFilter;
+        return;
+      }
+      // No canvas pipeline (e.g. audio-only fallback) — silently no-op
     },
     cleanup: async () => {
-      stopFilterPipeline();
+      if (canvasPipeline) {
+        try { cancelAnimationFrame(canvasPipeline.raf); } catch {}
+        try { canvasPipeline.canvasStream?.getTracks().forEach(t => t.stop()); } catch {}
+        try { canvasPipeline.publishedTrack?.stop(); canvasPipeline.publishedTrack?.close(); } catch {}
+        try { canvasPipeline.video?.pause(); canvasPipeline.video?.remove(); } catch {}
+      }
       try { micTrack?.stop(); micTrack?.close(); } catch {}
       try { camTrack?.stop(); camTrack?.close(); } catch {}
       try { await client.leave(); } catch {}
@@ -189,6 +179,7 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
     },
   };
 }
+
 
 /**
  * Join a channel as an AUDIENCE (viewer) — receive video/audio only, no publish.

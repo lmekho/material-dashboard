@@ -218,7 +218,15 @@ export default function ModelDashboard() {
     }
   };
 
-  const declineCall = () => { stopRing(); setIncoming(null); };
+  const declineCall = async () => {
+    stopRing();
+    const callId = incoming?.call_id;
+    setIncoming(null);
+    if (callId) {
+      // Tell backend + caller so the user's CallRoom exits (not just the model's modal).
+      try { await api.post(`/model/calls/${callId}/decline`); } catch {}
+    }
+  };
 
   const toggleLive = async () => {
     try {
@@ -324,37 +332,38 @@ export default function ModelDashboard() {
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0 ml-2">
+        <div className="flex items-center gap-1.5 shrink-0 ml-2">
           <button
             data-testid="model-online-toggle"
             onClick={toggleOnline}
-            className={`h-10 px-3 rounded-full flex items-center gap-1.5 font-bold text-xs transition-all ${
+            className={`w-10 h-10 sm:w-auto sm:h-10 sm:px-3 rounded-full grid sm:flex place-items-center sm:items-center sm:gap-1.5 font-bold text-xs transition-all ${
               me.is_online
                 ? "bg-[#00E676]/20 border border-[#00E676]/40 text-[#00E676]"
                 : "bg-white/5 border border-white/20 text-white/50"
             }`}
             title={me.is_online ? "Click to go offline" : "Click to go online"}
           >
-            <Power size={14} weight={me.is_online ? "fill" : "regular"} />
-            {me.is_online ? "Online" : "Offline"}
+            <Power size={16} weight={me.is_online ? "fill" : "regular"} />
+            <span className="hidden sm:inline">{me.is_online ? "Online" : "Offline"}</span>
           </button>
           <button
             data-testid="model-live-toggle"
             onClick={toggleLive}
             disabled={!me.is_online}
-            className={`h-10 px-4 rounded-full flex items-center gap-2 font-bold text-sm transition-all ${
+            className={`w-10 h-10 sm:w-auto sm:h-10 sm:px-3 rounded-full grid sm:flex place-items-center sm:items-center sm:gap-1.5 font-bold text-xs transition-all ${
               me.is_live
                 ? "bg-[#FF2A9D] text-white shadow-[0_0_20px_rgba(255,42,157,0.5)]"
                 : "bg-white/10 border border-white/20 text-white disabled:opacity-40"
             }`}
+            title={me.is_live ? "Currently live" : "Go Live"}
           >
             <Broadcast size={16} weight={me.is_live ? "fill" : "regular"} />
-            {me.is_live ? "LIVE" : "Go Live"}
+            <span className="hidden sm:inline">{me.is_live ? "LIVE" : "Go Live"}</span>
           </button>
           <button
             data-testid="model-support"
             onClick={() => nav("/model/support")}
-            className="w-10 h-10 grid place-items-center rounded-full bg-white/5 border border-white/10"
+            className="w-10 h-10 grid place-items-center rounded-full bg-white/5 border border-white/10 shrink-0"
             title="Support"
           >
             <Ticket size={18} className="text-white/70" />
@@ -366,7 +375,8 @@ export default function ModelDashboard() {
               logout();
               nav("/model/login");
             }}
-            className="w-10 h-10 grid place-items-center rounded-full bg-white/5 border border-white/10"
+            className="w-10 h-10 grid place-items-center rounded-full bg-white/5 border border-white/10 shrink-0"
+            title="Sign out"
           >
             <SignOut size={18} className="text-white/70" />
           </button>

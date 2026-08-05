@@ -1,7 +1,7 @@
 import React, { useRef, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useNavigate } from "react-router-dom";
-import { SignOut, Wallet, Gear, Heart, Coin, Ticket, Camera, PencilSimple, Check, X } from "@phosphor-icons/react";
+import { SignOut, Wallet, Gear, Heart, Coin, Ticket, Camera, PencilSimple, Check, X, GameController } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { api, API } from "@/lib/api";
 import { toast } from "sonner";
@@ -154,6 +154,15 @@ export default function Profile() {
           <Wallet size={22} weight="duotone" className="text-[#FF2A9D]" />
           <span className="text-white font-semibold flex-1 text-left">Top up coins</span>
           <span className="text-white/40">›</span>
+        </button>
+        <button
+          data-testid="profile-games"
+          onClick={() => nav("/app/games")}
+          className="flex items-center gap-3 p-4 rounded-2xl bg-gradient-to-r from-[#F59E0B]/12 to-transparent border border-[#F59E0B]/30 hover:border-[#F59E0B]/60"
+        >
+          <GameController size={22} weight="duotone" className="text-[#F59E0B]" />
+          <span className="text-white font-semibold flex-1 text-left">Casino & mini games</span>
+          <span className="text-[10px] font-black text-black bg-[#F59E0B] px-2 py-0.5 rounded-full">NEW</span>
         </button>
         <button
           data-testid="profile-support"
