@@ -220,14 +220,39 @@ export default function ModelCallRoom() {
 
   return (
     <div className="fixed inset-0 max-w-[480px] mx-auto bg-black overflow-hidden">
-      <div ref={remoteVideoRef} className="absolute inset-0 w-full h-full bg-black" />
+      {/* Remote (viewer) video — full screen when connected */}
+      <div
+        ref={remoteVideoRef}
+        className={`absolute inset-0 w-full h-full bg-black transition-opacity duration-300 ${
+          remoteConnected ? "opacity-100" : "opacity-0 pointer-events-none"
+        }`}
+      />
+
+      {/* Waiting-for-viewer overlay: caller avatar + spinner (shown over model's own full-screen camera) */}
       {!remoteConnected && (
-        <div className="absolute inset-0 grid place-items-center">
-          <div className="text-center">
-            <div className="w-16 h-16 rounded-full border-2 border-white/20 border-t-[#FF2A9D] animate-spin mx-auto mb-3" />
-            <p className="text-white/70">Waiting for viewer…</p>
+        <div className="absolute inset-0 z-[5] pointer-events-none">
+          <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-black/25 to-black/80" />
+          <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 grid place-items-center px-6">
+            {call?.caller?.avatar_url ? (
+              <img
+                src={call.caller.avatar_url}
+                alt=""
+                className="w-28 h-28 rounded-full object-cover border-4 border-white/25 shadow-2xl mb-4"
+              />
+            ) : (
+              <div className="w-28 h-28 rounded-full bg-white/10 border-4 border-white/25 grid place-items-center text-4xl mb-4">
+                💫
+              </div>
+            )}
+            <div className="w-14 h-14 rounded-full border-2 border-white/20 border-t-[#FF2A9D] animate-spin mb-3" />
+            <p className="text-white font-black text-lg text-center">
+              Connecting {call?.caller?.display_name || "your fan"}…
+            </p>
+            <p className="text-white/70 text-xs mt-1 text-center">
+              Your camera is live · they'll see you shortly
+            </p>
             {connectError && (
-              <div className="mt-4 mx-6 px-4 py-3 rounded-2xl bg-red-500/20 border border-red-500/60">
+              <div className="mt-4 mx-2 px-4 py-3 rounded-2xl bg-red-500/20 border border-red-500/60 pointer-events-auto">
                 <p className="text-red-300 font-bold text-xs">⚠️ Camera / mic problem</p>
                 <p className="text-white/80 text-[11px] mt-1 break-words">{connectError}</p>
                 <p className="text-white/50 text-[10px] mt-2">Allow camera & mic permissions in your browser settings, then rejoin.</p>
@@ -236,7 +261,7 @@ export default function ModelCallRoom() {
             <button
               data-testid="model-call-decline"
               onClick={decline}
-              className="mt-6 h-11 px-6 rounded-full bg-red-600 text-white font-black text-sm"
+              className="mt-5 h-11 px-6 rounded-full bg-red-600 text-white font-black text-sm pointer-events-auto shadow-2xl active:scale-95"
             >Decline call</button>
           </div>
         </div>
@@ -292,7 +317,13 @@ export default function ModelCallRoom() {
         </button>
       </div>
 
-      <div className="absolute top-16 right-4 w-32 h-44 rounded-2xl bg-[#1a1a22] border border-white/25 shadow-2xl overflow-hidden z-10">
+      <div
+        className={`absolute rounded-2xl bg-[#1a1a22] overflow-hidden z-[3] transition-all duration-500 ${
+          remoteConnected
+            ? "top-16 right-4 w-32 h-44 border border-white/25 shadow-2xl"
+            : "inset-0 w-full h-full rounded-none"
+        }`}
+      >
         <div
           ref={localVideoRef}
           className={`w-full h-full ${camOff ? "opacity-0" : "opacity-100"}`}
@@ -307,12 +338,14 @@ export default function ModelCallRoom() {
           data-testid="model-call-flip"
           onClick={flipCamera}
           disabled={flipping}
-          className="absolute top-1.5 left-1.5 w-7 h-7 rounded-full bg-black/60 backdrop-blur-sm grid place-items-center border border-white/20 disabled:opacity-40"
+          className={`absolute rounded-full bg-black/60 backdrop-blur-sm grid place-items-center border border-white/20 disabled:opacity-40 ${
+            remoteConnected ? "top-1.5 left-1.5 w-7 h-7" : "top-4 left-4 w-10 h-10"
+          }`}
           title="Flip camera"
         >
-          <ArrowsClockwise size={12} weight="bold" className="text-white" />
+          <ArrowsClockwise size={remoteConnected ? 12 : 16} weight="bold" className="text-white" />
         </button>
-        {activeFilter !== "none" && (
+        {activeFilter !== "none" && remoteConnected && (
           <div className="absolute bottom-1.5 left-1.5 right-1.5 text-center text-[9px] text-white font-bold bg-black/60 rounded-full px-1 py-0.5">
             {CSS_FILTERS.find((f) => f.key === activeFilter)?.label}
           </div>
