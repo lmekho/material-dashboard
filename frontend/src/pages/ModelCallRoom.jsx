@@ -124,7 +124,7 @@ export default function ModelCallRoom() {
       setTimeout(() => setFlying(null), 2000);
     }
     if (event?.type === "call_ended" && call && event.call_id === call.id) {
-      toast.info(`Call ended by ${event.by === "user" ? call.caller?.display_name || "viewer" : "you"}`);
+      toast.info(`Call ended by ${event.by === "user" ? call?.caller?.display_name || "viewer" : "you"}`);
       endCall(true);
     }
   });
@@ -391,7 +391,7 @@ export default function ModelCallRoom() {
               {m.gift_emoji ? (
                 <span className="inline-flex items-center gap-1.5 bg-gradient-to-r from-[#FF2A9D]/70 to-[#F59E0B]/70 rounded-full px-2 py-0.5 backdrop-blur-sm">
                   <span className="text-base">{m.gift_emoji}</span>
-                  <span className="font-bold text-white">{isMine ? "You" : (call.caller?.display_name || "Fan")}</span>
+                  <span className="font-bold text-white">{isMine ? "You" : (call?.caller?.display_name || "Fan")}</span>
                   <span className="text-white/80">sent</span>
                   <span className="font-black text-white">{m.gift_name}</span>
                 </span>
@@ -402,7 +402,7 @@ export default function ModelCallRoom() {
                   }`}
                 >
                   <span className={`font-bold mr-1.5 ${isMine ? "text-white" : "text-[#F59E0B]"}`}>
-                    {isMine ? "You" : (call.caller?.display_name || "Fan")}
+                    {isMine ? "You" : (call?.caller?.display_name || "Fan")}
                   </span>
                   {showTranslation ? m.translated_text : m.text}
                   {showTranslation && (
@@ -420,7 +420,7 @@ export default function ModelCallRoom() {
           data-testid="model-call-chat-input"
           value={chatText} onChange={(e) => setChatText(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && sendCallMessage()}
-          placeholder={`Reply to ${call.caller?.display_name || "your fan"}…`}
+          placeholder={`Reply to ${call?.caller?.display_name || "your fan"}…`}
           className="flex-1 h-11 bg-black/50 backdrop-blur-md border border-white/20 rounded-full px-4 text-white text-sm outline-none focus:border-[#FF2A9D]"
         />
         <button

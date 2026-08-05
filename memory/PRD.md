@@ -8,7 +8,67 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 5 (model-side call crash fix + waiting-state UX) — DONE
+- **CRITICAL fix**: `ModelCallRoom.jsx` was crashing on first render with `TypeError: Cannot read properties of null (reading 'caller')` at 3 sites (`call.caller?.display_name` in chat feed × 2 + chat input placeholder). Because `call` state starts as `null`, any `call.<x>` access before the first `setCall(...)` threw and unmounted the entire component → **complete black screen** on the model's side for BOTH accepting incoming private calls AND model-initiated free calls. Fixed all three to safe `call?.caller?.display_name`.
+- **UX**: while waiting for the viewer to publish video, the model now sees her **own camera full-screen** (like BroadcastRoom) with a "Connecting {caller name}…" overlay + caller avatar + spinner. When the viewer's remote video arrives, her own view shrinks smoothly into the top-right PIP.
+- Frontend production build (`CI=true yarn run craco build`) still compiles clean — no ESLint fatal warnings.
+
 ## Feb-2026 iteration 4 (heart-anim + host-chat + private-call fixes) — DONE
+- `POST /api/live/{model_id}/heart` — fires an animation-only `live_heart` event to model + other viewers. Sender excluded to avoid duplicate. No chat entry generated.
+- `POST /api/model/live/message` — model can now type into her own broadcast and viewers receive it. Payload includes `is_host:true` + `user_name:<model name>`. LiveRoom feed styles host messages with a purple gradient bubble + "· Host" tag.
+- Removed duplicate `<div ref={remoteVideoRef}>` in CallRoom.jsx that was covering the video feed.
+- Private call chat moved to LEFT half only (`w-[65%] max-w-[280px]`); `loadCallChat` filters by `call.started_at` so private calls start clean.
+- BroadcastRoom hearts — floating `<Heart>` animation on model's own side when viewers tap the heart button.
+
+## Feb-2026 iteration 3 (mobile ban + presence reactivity + call chat UX) — DONE
+- `GET /api/live/{model_id}/check` polling safety-net for mobile viewers whose WS drops.
+- `ConnectionManager` emits `user_presence` to all connected models when a user opens/closes their FIRST/LAST socket.
+- Video-call chat redesign — replaced Sheet drawer with always-visible overlay + translation "· translated" hint.
+
+## Feb-2026 iteration 2 (production bugs) — DONE
+- Google mock unique per-browser identity in localStorage
+- IP block sweep with `session_killed` WS event; auto-logout on 403 "blocked"
+- Optimistic-append message sending everywhere
+- `agora.js createCameraTrack` enumerates cameras up-front + `currentDeviceId` guard
+
+## Feb-2026 iteration 1 (reactivity + polish) — DONE
+- Shared-singleton WebSocket (keepalive + visibility-aware reconnect)
+- `/api/model/live/state` hydration endpoint (10s safety-net polling)
+- `/api/auth/google` now geolocates IP
+- `/api/model/friends/{user_id}` POST/DELETE/status
+- BroadcastRoom + LiveRoom goal moved to compact pills
+- `live_kicked` immediate teardown
+
+## Backend architecture
+- FastAPI monolith `/app/backend/server.py` (>3300 lines — split when needed)
+- Motor async MongoDB via `MONGO_URL` (never modified)
+- WebSocket `/api/ws?token=` — `ConnectionManager` fan-out to user_conns / model_conns / broadcast_users
+- IP geolocation via ip-api.com (no key)
+- Auth: bcrypt + JWT (HS256, 30-day exp)
+- Emergent LLM key: Gemini 3 Flash (translations), Object Storage (avatars)
+
+## Frontend architecture
+- React SPA with React Router, tailwindcss, phosphor-icons, framer-motion
+- Global WS singleton (`/app/frontend/src/lib/useAppWebSocket.js`)
+- ProtectedShell (user), ModelGuard (model), AdminGuard (admin)
+- Contexts: `AuthContext`, `UnreadContext`
+
+## Backlog / P1
+- **AR Face Stickers** (dog ears / sunglasses / heart-eyes via MediaPipe, published to remote via Agora custom video track)
+- **Publish Filtered Feed** (make existing CSS filters visible to the caller — Canvas → captureStream → Agora custom track)
+- Refactor `server.py` into `routes/*.py` modules
+- Audio-only fallback in CallRoom when camera permission is denied (currently the user's side silently fails to join → model sees "Connecting…" forever)
+- Cache `is_ip_blocked` lookups
+- Cascade delete for model deletion
+
+## Backlog / P2
+- Real Push Notifications (FCM/APNs) once `serviceAccountKey.json` provided
+- Automated Stripe Connect Express / crypto payouts
+
+## Credentials (see `/app/memory/test_credentials.md`)
+- admin@gomeet.com / Admin@123
+- demo@gomeet.com / Demo@123
+- isil@gomeet.com, mally@gomeet.com, bebel@gomeet.com — all `Model@123`
 - **NEW** `POST /api/live/{model_id}/heart` — fires an animation-only `live_heart` event to model + other viewers. Sender excluded to avoid duplicate. No chat entry generated.
 - **NEW** `POST /api/model/live/message` — model can now type into her own broadcast and viewers receive it. Payload includes `is_host:true` + `user_name:<model name>`. LiveRoom feed styles host messages with a purple gradient bubble + "· Host" tag.
 - **Private call black-screen** — removed a duplicate `<div ref={remoteVideoRef}>` in CallRoom.jsx that was overlaying the top bar + covering the actual video feed.
