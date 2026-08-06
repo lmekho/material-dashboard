@@ -8,6 +8,18 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 11 (Multi-beam Rooms) — DONE
+- **NEW feature: Multi-beam Rooms.** Two fixed rooms (`multi-beam-1`, `multi-beam-2`), always at the top of `/app/live`. Each room has 8 slots:
+  - 1 **Host** — reserved for a paying USER (200 🪙 to claim, permanent until leave)
+  - 1 **Admin** — first-come, any role, permanent until leave
+  - 6 **Model** slots — KYC-approved models only, **60-second timer**, auto-released by a 3-s sweeper task
+- **Directed gifts**: users tap a model tile → send any gift; 50 % split to that specific model (`source: multi_beam` in `gift_transactions`).
+- **Discounted private invite**: user taps a model tile → pays **120 🪙 for a 3-minute private call** (flat rate, kind `multi_beam_private` in `db.calls`). Model receives an `incoming_call` WS.
+- Rooms seeded on server boot via `_seed_multibeam_rooms`. Sweeper `multibeam_sweeper` runs every 3 s to purge expired model slots and broadcast `mb_slot_expired` to all connected users.
+- Backend: 6 new endpoints under `/api/multi_beam/*`. Frontend: `/app/multi_beam/:roomId` (viewer), `/model/multi_beam/:roomId` (model publish page with countdown), plus 2 promoted cards on `/app/live` and "Join Multi-beam" quick-buttons on ModelDashboard.
+- Fix caught & applied: `mb_send_gift` used `gift['coins']` where the `GIFTS` constant uses `gift['cost']` → 500 KeyError. Corrected to `gift['cost']` in all 5 references.
+- Testing: `/app/test_reports/iteration_23.json` (initial, caught gift bug) → `/app/test_reports/iteration_24.json` (post-fix, 9/9 pass + 1 pre-existing skip). Regression suite green.
+
 ## Feb-2026 iteration 10 (header polish + decline/filter/message fixes + games) — DONE
 - **Header overlap fixed (mobile)**: Online / Live / Support / Sign-out buttons in `ModelDashboard.jsx` are now 40×40 icon-only circles on narrow viewports (<640 px) so they never collide with the rating/country row. Labels fade back in from `sm:` upward.
 - **Decline now closes caller's call**: `ModelDashboard::declineCall` awaits `POST /api/model/calls/{call_id}/decline` so backend fires `call_declined` WS which the user's CallRoom already exits on.
