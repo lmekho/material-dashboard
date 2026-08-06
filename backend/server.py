@@ -2785,7 +2785,19 @@ async def tick_call(call_id: str, user=Depends(current_user)):
     elapsed = now - call["last_billed_at"]
     if elapsed < 60:
         return {"billed": 0, "next_bill_in": 60 - elapsed}
+    # If this call has a discounted window (Multi-beam private), the rate steps
+    # up to the full rate once we're past the discount window from call start.
     rate = call["rate_per_min"]
+    discount_seconds = call.get("discount_seconds") or 0
+    full_rate = call.get("full_rate_per_min") or 0
+    if discount_seconds and full_rate:
+        try:
+            started_dt = datetime.fromisoformat((call.get("started_at") or now_iso()).replace("Z", "+00:00"))
+            started_ts = int(started_dt.timestamp())
+        except Exception:
+            started_ts = now
+        if now - started_ts >= discount_seconds:
+            rate = full_rate
     u = await db.users.find_one({"id": user["id"]})
     if u.get("coins", 0) < rate:
         await db.calls.update_one({"id": call_id}, {"$set": {"status": "ended", "ended_reason": "insufficient_coins", "ended_at": now_iso()}})
@@ -2794,8 +2806,8 @@ async def tick_call(call_id: str, user=Depends(current_user)):
         return {"ended": True, "reason": "insufficient_coins"}
     await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -rate}})
     await db.models.update_one({"id": call["model_id"]}, {"$inc": {"total_earnings_coins": int(rate * MODEL_SHARE)}})
-    await db.calls.update_one({"id": call_id}, {"$inc": {"coins_billed": rate}, "$set": {"last_billed_at": now}})
-    return {"billed": rate}
+    await db.calls.update_one({"id": call_id}, {"$inc": {"coins_billed": rate}, "$set": {"last_billed_at": now, "rate_per_min": rate}})
+    return {"billed": rate, "rate_per_min": rate}
 
 async def _record_call_chip(call: dict, ended_by: str):
     """Insert a synthetic 'call chip' message into both timelines so users + models
@@ -3927,8 +3939,8 @@ MB_ROOM_COUNT = 2
 MB_MODEL_SLOTS = 6
 MB_MODEL_SLOT_TTL_S = 60
 MB_HOST_COST_COINS = 200
-MB_PRIVATE_INVITE_COST = 120
-MB_PRIVATE_INVITE_MINUTES = 3
+MB_PRIVATE_INVITE_COST = 120  # legacy — kept for reference; new pricing uses MB_PRIVATE_DISCOUNT_RATE
+MB_PRIVATE_INVITE_MINUTES = 3  # legacy — kept for reference
 
 
 async def _seed_multibeam_rooms():
@@ -4244,25 +4256,39 @@ async def mb_send_gift(room_id: str, body: MBGiftIn, user=Depends(current_user))
     return {"ok": True, "coins": updated["coins"]}
 
 
+MB_PRIVATE_DISCOUNT_RATE = 40   # coins/min for the first 3 min
+MB_PRIVATE_DISCOUNT_SECONDS = 3 * 60  # 3-minute discount window
+
+
 @api.post("/multi_beam/rooms/{room_id}/invite_private/{model_id}")
 async def mb_invite_private(room_id: str, model_id: str, user=Depends(current_user)):
-    """User pays 120 coins for a 3-minute private call. Model must be in the room."""
+    """
+    User invites a multi-beam model to a private call.
+    Pricing: 40 coins/min for the first 3 minutes, then 120 coins/min (regular rate).
+    The first minute is charged upfront on invite.
+    """
     slot = await db.multi_beam_slots.find_one({"room_id": room_id, "occupant_id": model_id, "kind": "model"})
     if not slot:
         raise HTTPException(404, "That model is no longer in the room")
+    if await _is_blocked(model_id, user["id"]):
+        raise HTTPException(403, "This model is not accepting calls from you")
     updated = await db.users.find_one_and_update(
-        {"id": user["id"], "coins": {"$gte": MB_PRIVATE_INVITE_COST}},
-        {"$inc": {"coins": -MB_PRIVATE_INVITE_COST}},
+        {"id": user["id"], "coins": {"$gte": MB_PRIVATE_DISCOUNT_RATE}},
+        {"$inc": {"coins": -MB_PRIVATE_DISCOUNT_RATE}},
         return_document=True,
     )
     if not updated:
-        raise HTTPException(402, f"Need {MB_PRIVATE_INVITE_COST} coins for a 3-min private show")
+        raise HTTPException(402, f"Need at least {MB_PRIVATE_DISCOUNT_RATE} coins to start a Multi-beam private call")
     m = await db.models.find_one({"id": model_id})
     if not m:
         raise HTTPException(404, "Model not found")
+    # Model gets 50% share for the first minute upfront
+    await db.models.update_one({"id": model_id}, {"$inc": {"total_earnings_coins": int(MB_PRIVATE_DISCOUNT_RATE * MODEL_SHARE)}})
+    # Release her multi-beam slot so someone else can claim it while she takes the private call
+    await db.multi_beam_slots.delete_one({"_id": slot["_id"]})
+    await manager.broadcast_users({"type": "mb_slot_released", "room_id": room_id})
     channel = f"mbpriv-{uuid.uuid4().hex[:10]}"
     caller_uid = int(str(uuid.uuid4().int)[:9])
-    model_uid = int(str(uuid.uuid4().int)[:9])
     call_id = str(uuid.uuid4())
     call_doc = {
         "id": call_id,
@@ -4273,27 +4299,43 @@ async def mb_invite_private(room_id: str, model_id: str, user=Depends(current_us
         "status": "live",
         "started_at": now_iso(),
         "last_billed_at": int(time.time()),
-        "rate_per_min": 0,  # flat rate — already paid
-        "flat_paid_coins": MB_PRIVATE_INVITE_COST,
-        "duration_seconds_max": MB_PRIVATE_INVITE_MINUTES * 60,
-        "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=MB_PRIVATE_INVITE_MINUTES)).isoformat(),
+        # Billing: discounted rate for first 3 min, then full rate.
+        "rate_per_min": MB_PRIVATE_DISCOUNT_RATE,
+        "full_rate_per_min": CALL_RATE_PER_MIN,
+        "discount_seconds": MB_PRIVATE_DISCOUNT_SECONDS,
+        "coins_billed": MB_PRIVATE_DISCOUNT_RATE,  # first minute already billed
         "caller": {"id": user["id"], "display_name": user.get("display_name")},
-        "user_agora": _mb_agora_creds(channel, caller_uid),
-        "model_agora": _mb_agora_creds(channel, model_uid),
     }
     await db.calls.insert_one(call_doc); call_doc.pop("_id", None)
-    # Notify model with an incoming-call event
+    await _set_model_busy(model_id, True)
+    # Notify the model with an incoming-call event (same shape as regular calls)
     await manager.send_to_model(model_id, {
         "type": "incoming_call",
         "call_id": call_id,
         "channel": channel,
         "kind": "multi_beam_private",
-        "rate_per_min": 0,
-        "flat_paid_coins": MB_PRIVATE_INVITE_COST,
-        "duration_seconds_max": MB_PRIVATE_INVITE_MINUTES * 60,
-        "caller": {"id": user["id"], "display_name": user.get("display_name")},
+        "rate_per_min": MB_PRIVATE_DISCOUNT_RATE,
+        "full_rate_per_min": CALL_RATE_PER_MIN,
+        "discount_seconds": MB_PRIVATE_DISCOUNT_SECONDS,
+        "caller": {
+            "id": user["id"],
+            "display_name": user.get("display_name"),
+            "avatar_url": user.get("avatar_url"),
+        },
     })
-    return {"call_id": call_id, "channel": channel, "agora": call_doc["user_agora"], "coins": updated["coins"] - MB_PRIVATE_INVITE_COST}
+    if not await is_model_ws_connected(model_id):
+        await send_push_to_user(model_id,
+            title=f"📞 Multi-beam private from {user.get('display_name') or 'a viewer'}",
+            body=f"{MB_PRIVATE_DISCOUNT_RATE} coins/min · Tap to accept",
+            data={"type": "incoming_call", "call_id": call_id},
+        )
+    user_agora = {
+        "app_id": os.environ.get("AGORA_APP_ID", ""),
+        "token": build_agora_token(channel, caller_uid),
+        "uid": caller_uid,
+        "channel": channel,
+    }
+    return {"call_id": call_id, "channel": channel, "agora": user_agora, "coins": updated["coins"]}
 
 
 # ---------- Safety sweeper: auto-clear stuck busy models ----------

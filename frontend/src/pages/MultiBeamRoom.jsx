@@ -1,17 +1,19 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
-import { joinAgoraAsAudience } from "@/lib/agora";
+import { joinAgoraAsAudience, joinAgoraChannel } from "@/lib/agora";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
-import { ArrowLeft, Gift, VideoCamera, Crown, Star, Users } from "@phosphor-icons/react";
+import { ArrowLeft, Gift, VideoCamera, Crown, Star, Users, Microphone, MicrophoneSlash, Camera, CameraSlash } from "@phosphor-icons/react";
 import GiftDrawer from "@/components/GiftDrawer";
 
 /**
  * Multi-beam room page.
  * • 8 slots: 1 host, 1 admin, 6 model slots (60-s each).
- * • Viewers join as Agora audience and see every published tile.
+ * • Viewers join as Agora audience.
+ * • If the current user is the Host, they PUBLISH their own camera + mic to the same
+ *   channel so all viewers and models can see them.
  */
 export default function MultiBeamRoom() {
   const { roomId } = useParams();
@@ -23,17 +25,27 @@ export default function MultiBeamRoom() {
   const [gifts, setGifts] = useState([]);
   const [chatMsgs, setChatMsgs] = useState([]);
   const [chatText, setChatText] = useState("");
+  const [muted, setMuted] = useState(false);
+  const [camOff, setCamOff] = useState(false);
   const agoraRef = useRef(null);
-  const tilesRef = useRef({}); // slot_index -> HTMLElement
+  const tilesRef = useRef({}); // slot_index (0..5) or 'host' / 'admin' -> HTMLElement
   const sessionIdRef = useRef(null);
   if (!sessionIdRef.current) sessionIdRef.current = `sess-${Math.random().toString(36).slice(2)}`;
+
+  const hostSlot = useMemo(() => (room?.slots || []).find((s) => s.kind === "host"), [room]);
+  const adminSlot = useMemo(() => (room?.slots || []).find((s) => s.kind === "admin"), [room]);
+  const modelSlots = useMemo(
+    () => Array.from({ length: 6 }, (_, i) => (room?.slots || []).find((s) => s.kind === "model" && s.slot_index === i)),
+    [room]
+  );
+  const isUserHost = !!user && !!hostSlot && hostSlot.occupant_id === user.id;
 
   useEffect(() => { api.get("/gifts").then((r) => setGifts(r.data)); }, []);
   useEffect(() => {
     api.get(`/multi_beam/rooms/${roomId}/chat`).then((r) => setChatMsgs(r.data || [])).catch(() => {});
   }, [roomId]);
 
-  // Presence heartbeat + leave on unmount so the viewer count is accurate
+  // Presence heartbeat + leave-on-unmount so the viewer count is accurate
   useEffect(() => {
     const beat = () => api.post(`/multi_beam/rooms/${roomId}/heartbeat`, { session_id: sessionIdRef.current }).catch(() => {});
     beat();
@@ -41,7 +53,7 @@ export default function MultiBeamRoom() {
     return () => {
       clearInterval(t);
       api.post(`/multi_beam/rooms/${roomId}/leave_viewer`, { session_id: sessionIdRef.current }).catch(() => {});
-      // If the caller occupies any slot (host / admin / model), release it
+      // If the caller occupies any slot (host / admin), release it
       api.post(`/multi_beam/rooms/${roomId}/leave`).catch(() => {});
     };
   }, [roomId]);
@@ -52,31 +64,59 @@ export default function MultiBeamRoom() {
     return data;
   };
 
+  // Initial room load
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [roomId]);
+
+  // Agora join — re-runs when role changes (audience ↔ publishing host)
   useEffect(() => {
+    if (!room) return;
+    let session;
+    let cancelled = false;
     (async () => {
-      const r = await load();
-      // Join Agora as audience so we can see the models publishing to this channel
+      // Tear down any previous session (e.g. audience → host promotion)
+      try { await agoraRef.current?.cleanup?.(); } catch {}
+      agoraRef.current = null;
+
+      const playRemoteIntoTile = (remote) => {
+        const slot = (room.slots || []).find((s) => s.agora_uid === remote.uid);
+        if (!slot) return;
+        const key = slot.kind === "model" ? slot.slot_index : slot.kind;
+        const el = tilesRef.current[key];
+        if (el) { el.innerHTML = ""; remote.videoTrack?.play(el); }
+      };
+
       try {
-        const session = await joinAgoraAsAudience({
-          appId: r.agora.app_id,
-          channel: r.agora.channel,
-          token: r.agora.token,
-          uid: r.agora.uid,
-          onRemoteVideo: (remote) => {
-            // Match this remote's UID to a slot & play into its tile
-            const slot = (r.slots || []).find((s) => s.agora_uid === remote.uid);
-            const el = tilesRef.current[slot?.slot_index ?? -1];
-            if (el) { el.innerHTML = ""; remote.videoTrack?.play(el); }
-          },
-        });
+        if (isUserHost) {
+          session = await joinAgoraChannel({
+            appId: room.agora.app_id,
+            channel: room.agora.channel,
+            token: room.agora.token,
+            uid: room.agora.uid,
+            onRemoteVideo: playRemoteIntoTile,
+          });
+          if (cancelled) { await session.cleanup?.(); return; }
+          // Play own local preview in the host tile
+          const hostEl = tilesRef.current["host"];
+          const track = session.publishedTrack || session.camTrack;
+          if (hostEl && track) { hostEl.innerHTML = ""; track.play(hostEl); }
+        } else {
+          session = await joinAgoraAsAudience({
+            appId: room.agora.app_id,
+            channel: room.agora.channel,
+            token: room.agora.token,
+            uid: room.agora.uid,
+            onRemoteVideo: playRemoteIntoTile,
+          });
+        }
         agoraRef.current = session;
       } catch (e) {
-        console.warn("[mb] audience join failed", e);
+        console.warn("[mb] agora join failed", e);
       }
     })();
-    return () => { agoraRef.current?.cleanup?.(); };
+    return () => { cancelled = true; session?.cleanup?.(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roomId]);
+  }, [roomId, isUserHost, room?.agora?.channel]);
 
   // WS refresh on slot changes so tiles re-render live
   useAppWebSocket((ev) => {
@@ -100,21 +140,50 @@ export default function MultiBeamRoom() {
     if (!window.confirm("Become host of this room for 200 🪙?")) return;
     try {
       await api.post(`/multi_beam/rooms/${roomId}/claim`, { kind: "host" });
-      toast.success("You're the host! Turn on your camera in the reserved slot.");
-      const r = await load();
-      // deduct locally
+      toast.success("You're the host! Camera is going live now.");
+      await load();
       if (user) setUser({ ...user, coins: (user.coins || 0) - 200 });
     } catch (e) {
       toast.error(e.response?.data?.detail || "Could not become host");
     }
   };
 
+  const stepDownHost = async () => {
+    if (!window.confirm("Leave the host seat? Someone else can then take over.")) return;
+    try {
+      await api.post(`/multi_beam/rooms/${roomId}/leave`);
+      toast.success("You're no longer the host");
+      try { await agoraRef.current?.cleanup?.(); } catch {}
+      agoraRef.current = null;
+      await load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Failed");
+    }
+  };
+
+  const toggleMute = async () => {
+    const s = agoraRef.current;
+    if (!s?.micTrack) return;
+    try { await s.micTrack.setEnabled(muted); } catch {}
+    setMuted(!muted);
+  };
+  const toggleCam = async () => {
+    const s = agoraRef.current;
+    if (!s?.camTrack) return;
+    try { await s.camTrack.setEnabled(camOff); } catch {}
+    setCamOff(!camOff);
+  };
+
   const invitePrivate = async (modelId) => {
-    if (!window.confirm(`Invite this model to a 3-minute private call for 120 🪙?`)) return;
+    if (!window.confirm(
+      "Invite this model to a private video call?\n\n" +
+      "• 40 🪙/min for the first 3 minutes\n" +
+      "• Then regular 120 🪙/min\n\n" +
+      "You'll be charged 40 🪙 now for the first minute."
+    )) return;
     try {
       const { data } = await api.post(`/multi_beam/rooms/${roomId}/invite_private/${modelId}`);
-      toast.success("Sent the invite — hop into the call now");
-      // agoraRef cleanup on unmount
+      toast.success("Invite sent — jumping into the call…");
       sessionStorage.setItem(`gm_agora_${data.call_id}`, JSON.stringify(data.agora));
       nav(`/app/call/${data.call_id}`);
     } catch (e) {
@@ -135,10 +204,6 @@ export default function MultiBeamRoom() {
   };
 
   if (!room) return <div className="p-6 text-white/60">Loading…</div>;
-
-  const modelSlots = Array.from({ length: 6 }, (_, i) => (room.slots || []).find((s) => s.kind === "model" && s.slot_index === i));
-  const hostSlot = (room.slots || []).find((s) => s.kind === "host");
-  const adminSlot = (room.slots || []).find((s) => s.kind === "admin");
 
   return (
     <div className="min-h-screen bg-[#0b0b12] text-white pb-24">
@@ -173,6 +238,33 @@ export default function MultiBeamRoom() {
                 <div className="absolute bottom-1 left-1 right-1 text-[10px] text-white text-center bg-black/50 rounded z-10 truncate px-1">
                   {s.occupant?.display_name || s.occupant?.name || "…"}
                 </div>
+                {/* Host controls only visible to the host themselves */}
+                {kind === "host" && isUserHost && (
+                  <div className="absolute top-1 right-1 flex flex-col gap-1 z-20">
+                    <button
+                      data-testid="mb-host-mute"
+                      onClick={toggleMute}
+                      className={`w-7 h-7 rounded-full grid place-items-center backdrop-blur-md ${muted ? "bg-white text-black" : "bg-black/60 text-white"}`}
+                      title={muted ? "Unmute" : "Mute"}
+                    >
+                      {muted ? <MicrophoneSlash size={12} weight="fill" /> : <Microphone size={12} weight="fill" />}
+                    </button>
+                    <button
+                      data-testid="mb-host-cam"
+                      onClick={toggleCam}
+                      className={`w-7 h-7 rounded-full grid place-items-center backdrop-blur-md ${camOff ? "bg-white text-black" : "bg-black/60 text-white"}`}
+                      title={camOff ? "Turn camera on" : "Turn camera off"}
+                    >
+                      {camOff ? <CameraSlash size={12} weight="fill" /> : <Camera size={12} weight="fill" />}
+                    </button>
+                    <button
+                      data-testid="mb-host-stepdown"
+                      onClick={stepDownHost}
+                      className="w-7 h-7 rounded-full bg-red-600 text-white grid place-items-center text-[10px] font-black"
+                      title="Leave host seat"
+                    >✕</button>
+                  </div>
+                )}
               </>
             ) : kind === "host" ? (
               <button
@@ -270,8 +362,11 @@ export default function MultiBeamRoom() {
             <button
               data-testid="mb-invite-private"
               onClick={() => invitePrivate(selected.occupant_id)}
-              className="h-12 rounded-full bg-[#00E676] text-black font-black inline-flex items-center justify-center gap-2"
-            ><VideoCamera size={16} weight="fill" /> Private 3 min · 120 🪙</button>
+              className="h-12 rounded-full bg-[#00E676] text-black font-black inline-flex flex-col items-center justify-center gap-0"
+            >
+              <span className="inline-flex items-center gap-1"><VideoCamera size={16} weight="fill" /> Private call</span>
+              <span className="text-[9px] font-bold opacity-80">40 🪙/min · 3 min discount</span>
+            </button>
           </div>
         </div>
       )}

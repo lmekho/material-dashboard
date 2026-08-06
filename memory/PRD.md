@@ -8,6 +8,19 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 12 (Multi-beam Set A: viewer count + chat + model mic/cam) — DONE
+- **Viewer count actually works.** New `mb_presence` collection + `/heartbeat` (POST every 15 s) + `/leave_viewer` (POST on unmount) endpoints. `GET /multi_beam/rooms/{id}` recomputes viewer_count from presence rows updated in the last 30 s.
+- **Chat inside the room.** New `POST /multi_beam/rooms/{id}/chat` + `GET .../chat` endpoints. Backend fires WS `mb_chat` to all users + models. Frontend renders a scrollable chat panel below the tile grid.
+- **Model mic/cam toggle** on `ModelMultiBeam.jsx` — `track.setEnabled()` for both mic and camera; buttons `mb-model-mute` and `mb-model-cam`.
+- **Leave-on-unmount cleanup** in `MultiBeamRoom.jsx` — when a Host/Admin/Model exits the room via back button or nav, both `/leave` and `/leave_viewer` fire so their slot is released and viewer count decreases immediately.
+- Testing: `/app/test_reports/iteration_25.json` — 10/10 backend + full frontend flow + 9/9 iter-23 regressions all green.
+
+## Deferred to next iteration (Multi-beam Set B)
+- Host user publishes their own camera + mic/cam toggle
+- Models see all 8 remote tiles (currently only their own preview + timer)
+- Model-applies-to-be-Multibeam-Admin flow + system-admin approval
+- Revenue split rewrite when multi-beam admin exists: 50 %/50 % on host coins, 50/25/25 on room gifts
+
 ## Feb-2026 iteration 11 (Multi-beam Rooms) — DONE
 - **NEW feature: Multi-beam Rooms.** Two fixed rooms (`multi-beam-1`, `multi-beam-2`), always at the top of `/app/live`. Each room has 8 slots:
   - 1 **Host** — reserved for a paying USER (200 🪙 to claim, permanent until leave)
