@@ -1453,7 +1453,7 @@ async def _bg_translate_and_cache(text: str, src: str, tgt: str, key: dict):
                 upsert=True,
             )
     except Exception:
-        pass
+        logger.exception("[translate] background cache warm failed for %s→%s", src, tgt)
 
 @api.get("/models/live/all")
 async def live_models():
@@ -3898,7 +3898,6 @@ async def agora_token(payload: dict, user=Depends(current_user)):
 async def root():
     return {"service": "GoMeet API", "status": "ok"}
 
-app.include_router(api)
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
@@ -3914,6 +3913,308 @@ async def shutdown():
     except Exception:
         pass
     client.close()
+
+
+# ============ Multi-Beam Rooms (iter-23) ============
+# Two fixed rooms, always visible at the top of Live. Each has 8 slots:
+#   • 1 host  — reserved for a paying USER (200 coins to claim; permanent until leave)
+#   • 1 admin — first come, any role (permanent until leave)
+#   • 6 model slots — models only, 60-second timer, auto-released
+# Gifts can be directed to a specific model tile; users can also invite a
+# model to a discounted private call (120 coins for 3 minutes flat).
+
+MB_ROOM_COUNT = 2
+MB_MODEL_SLOTS = 6
+MB_MODEL_SLOT_TTL_S = 60
+MB_HOST_COST_COINS = 200
+MB_PRIVATE_INVITE_COST = 120
+MB_PRIVATE_INVITE_MINUTES = 3
+
+
+async def _seed_multibeam_rooms():
+    for i in range(1, MB_ROOM_COUNT + 1):
+        room_id = f"multi-beam-{i}"
+        existing = await db.multi_beam_rooms.find_one({"id": room_id})
+        if not existing:
+            await db.multi_beam_rooms.insert_one({
+                "id": room_id,
+                "name": f"Multi-beam {i}",
+                "channel": f"mb-{i}",
+                "host_user_id": None,
+                "host_paid_at": None,
+                "admin_id": None,
+                "admin_role": None,
+                "viewer_count": 0,
+                "created_at": now_iso(),
+            })
+
+
+async def multibeam_sweeper():
+    """Every 3 s, expire model slots whose 60-s TTL has run out."""
+    while True:
+        try:
+            cutoff = datetime.now(timezone.utc).isoformat()
+            async for slot in db.multi_beam_slots.find({"expires_at": {"$lt": cutoff}}):
+                await db.multi_beam_slots.delete_one({"_id": slot["_id"]})
+                await manager.broadcast_users({
+                    "type": "mb_slot_expired",
+                    "room_id": slot["room_id"],
+                    "slot_index": slot.get("slot_index"),
+                })
+        except Exception as e:
+            logger.warning(f"multibeam_sweeper tick failed: {e}")
+        await asyncio.sleep(3)
+
+
+def _mb_agora_creds(channel: str, uid: int):
+    return {
+        "app_id": os.environ.get("AGORA_APP_ID", ""),
+        "token": build_agora_token(channel, uid, 1800),
+        "uid": uid,
+        "channel": channel,
+    }
+
+
+async def _mb_room_state(room: dict):
+    """Assemble a full snapshot of a multi-beam room."""
+    slots = await db.multi_beam_slots.find({"room_id": room["id"]}, {"_id": 0}).to_list(20)
+    # Attach display info per slot
+    for s in slots:
+        if s["kind"] == "model":
+            m = await db.models.find_one({"id": s["occupant_id"]}, {"_id": 0, "name": 1, "id": 1, "photo_url": 1, "country_code": 1})
+            s["occupant"] = m
+        else:  # host / admin — could be user or model
+            u = await db.users.find_one({"id": s["occupant_id"]}, {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1})
+            if not u:
+                m = await db.models.find_one({"id": s["occupant_id"]}, {"_id": 0, "id": 1, "name": 1, "photo_url": 1})
+                if m:
+                    u = {"id": m["id"], "display_name": m.get("name"), "avatar_url": m.get("photo_url")}
+            s["occupant"] = u
+    return {
+        "id": room["id"],
+        "name": room["name"],
+        "channel": room["channel"],
+        "slots": slots,
+        "occupied_model_slots": len([s for s in slots if s["kind"] == "model"]),
+        "has_host": any(s["kind"] == "host" for s in slots),
+        "has_admin": any(s["kind"] == "admin" for s in slots),
+        "viewer_count": room.get("viewer_count", 0),
+    }
+
+
+@api.get("/multi_beam/rooms")
+async def mb_list_rooms():
+    rooms = await db.multi_beam_rooms.find({}, {"_id": 0}).sort("id", 1).to_list(10)
+    return [await _mb_room_state(r) for r in rooms]
+
+
+@api.get("/multi_beam/rooms/{room_id}")
+async def mb_get_room(room_id: str, request: Request):
+    room = await db.multi_beam_rooms.find_one({"id": room_id}, {"_id": 0})
+    if not room:
+        raise HTTPException(404, "Room not found")
+    state = await _mb_room_state(room)
+    # Provide Agora creds so the caller can join as audience
+    uid = int(str(uuid.uuid4().int)[:9])
+    state["agora"] = _mb_agora_creds(room["channel"], uid)
+    return state
+
+
+class MBClaimIn(BaseModel):
+    kind: Literal["model", "host", "admin"]
+
+
+@api.post("/multi_beam/rooms/{room_id}/claim")
+async def mb_claim_slot(room_id: str, body: MBClaimIn, request: Request, authorization: Optional[str] = Header(None)):
+    """
+    Claim a slot in the room.
+    • kind=model → any KYC-approved model can claim a 60-s slot (must not already be in another slot).
+    • kind=host  → any user; costs 200 coins; permanent until leave.
+    • kind=admin → any user (or model); free; first-come; permanent until leave.
+    """
+    room = await db.multi_beam_rooms.find_one({"id": room_id})
+    if not room:
+        raise HTTPException(404, "Room not found")
+    # Resolve caller (either user or model based on token payload)
+    if not authorization:
+        raise HTTPException(401, "Not authenticated")
+    try:
+        token = authorization.split()[1]
+        payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+        role = payload.get("role", "user")
+        subject_id = payload["sub"]
+    except Exception:
+        raise HTTPException(401, "Bad token")
+    if body.kind == "model":
+        m = await db.models.find_one({"id": subject_id})
+        if not m or m.get("kyc_status") != "approved":
+            raise HTTPException(403, "Only KYC-approved models can claim a beam slot")
+        # Kick any existing slot this model has in ANY room
+        await db.multi_beam_slots.delete_many({"occupant_id": subject_id, "kind": "model"})
+        # Find an empty model slot 0..5
+        taken = {s["slot_index"] async for s in db.multi_beam_slots.find({"room_id": room_id, "kind": "model"})}
+        idx = next((i for i in range(MB_MODEL_SLOTS) if i not in taken), None)
+        if idx is None:
+            raise HTTPException(409, "All model slots taken — try again in a moment")
+        expires = datetime.now(timezone.utc) + timedelta(seconds=MB_MODEL_SLOT_TTL_S)
+        uid = int(str(uuid.uuid4().int)[:9])
+        slot = {
+            "id": str(uuid.uuid4()),
+            "room_id": room_id,
+            "kind": "model",
+            "slot_index": idx,
+            "occupant_id": subject_id,
+            "occupied_at": now_iso(),
+            "expires_at": expires.isoformat(),
+            "agora_uid": uid,
+        }
+        await db.multi_beam_slots.insert_one(slot)
+        slot.pop("_id", None)
+        slot["agora"] = _mb_agora_creds(room["channel"], uid)
+        await manager.broadcast_users({"type": "mb_slot_claimed", "room_id": room_id, "slot_index": idx})
+        return slot
+    if body.kind == "host":
+        # Must be a user (not a model) and must have >= 200 coins. Kicks previous host.
+        u = await db.users.find_one({"id": subject_id, "coins": {"$gte": MB_HOST_COST_COINS}})
+        if not u:
+            raise HTTPException(402, "Need 200 coins to become host")
+        # Charge
+        await db.users.update_one({"id": subject_id}, {"$inc": {"coins": -MB_HOST_COST_COINS}})
+        # Replace any existing host
+        await db.multi_beam_slots.delete_many({"room_id": room_id, "kind": "host"})
+        uid = int(str(uuid.uuid4().int)[:9])
+        slot = {
+            "id": str(uuid.uuid4()), "room_id": room_id, "kind": "host", "slot_index": 0,
+            "occupant_id": subject_id, "occupied_at": now_iso(),
+            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=6)).isoformat(),
+            "agora_uid": uid,
+        }
+        await db.multi_beam_slots.insert_one(slot); slot.pop("_id", None)
+        slot["agora"] = _mb_agora_creds(room["channel"], uid)
+        await manager.broadcast_users({"type": "mb_host_changed", "room_id": room_id, "host_user_id": subject_id})
+        return slot
+    # admin
+    existing = await db.multi_beam_slots.find_one({"room_id": room_id, "kind": "admin"})
+    if existing:
+        raise HTTPException(409, "Admin slot already occupied")
+    uid = int(str(uuid.uuid4().int)[:9])
+    slot = {
+        "id": str(uuid.uuid4()), "room_id": room_id, "kind": "admin", "slot_index": 0,
+        "occupant_id": subject_id, "occupant_role": role, "occupied_at": now_iso(),
+        "expires_at": (datetime.now(timezone.utc) + timedelta(hours=6)).isoformat(),
+        "agora_uid": uid,
+    }
+    await db.multi_beam_slots.insert_one(slot); slot.pop("_id", None)
+    slot["agora"] = _mb_agora_creds(room["channel"], uid)
+    return slot
+
+
+@api.post("/multi_beam/rooms/{room_id}/leave")
+async def mb_leave(room_id: str, authorization: Optional[str] = Header(None)):
+    if not authorization:
+        raise HTTPException(401, "Not authenticated")
+    try:
+        payload = jwt.decode(authorization.split()[1], JWT_SECRET, algorithms=["HS256"])
+        subject_id = payload["sub"]
+    except Exception:
+        raise HTTPException(401, "Bad token")
+    result = await db.multi_beam_slots.delete_many({"room_id": room_id, "occupant_id": subject_id})
+    await manager.broadcast_users({"type": "mb_slot_released", "room_id": room_id})
+    return {"released": result.deleted_count}
+
+
+class MBGiftIn(BaseModel):
+    gift_id: str
+    to_model_id: str
+
+
+@api.post("/multi_beam/rooms/{room_id}/gift")
+async def mb_send_gift(room_id: str, body: MBGiftIn, user=Depends(current_user)):
+    room = await db.multi_beam_rooms.find_one({"id": room_id})
+    if not room:
+        raise HTTPException(404, "Room not found")
+    slot = await db.multi_beam_slots.find_one({"room_id": room_id, "occupant_id": body.to_model_id, "kind": "model"})
+    if not slot:
+        raise HTTPException(404, "That model is no longer in the room")
+    gift = next((g for g in GIFTS if g["id"] == body.gift_id), None)
+    if not gift:
+        raise HTTPException(400, "Unknown gift")
+    updated = await db.users.find_one_and_update(
+        {"id": user["id"], "coins": {"$gte": gift["coins"]}},
+        {"$inc": {"coins": -gift["coins"]}},
+        return_document=True,
+    )
+    if not updated:
+        raise HTTPException(402, "Insufficient coins")
+    model_share = int(gift["coins"] * 0.5)
+    await db.models.update_one({"id": body.to_model_id}, {"$inc": {"earnings_coins": model_share}})
+    await db.gift_transactions.insert_one({
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"], "model_id": body.to_model_id,
+        "gift_id": body.gift_id, "coins": gift["coins"], "model_share": model_share,
+        "source": "multi_beam", "room_id": room_id, "created_at": now_iso(),
+    })
+    await manager.send_to_model(body.to_model_id, {
+        "type": "gift_received", "from_user": user.get("display_name"),
+        "gift": gift["name"], "emoji": gift["emoji"], "coins": gift["coins"], "source": "multi_beam", "room_id": room_id,
+    })
+    await manager.broadcast_users({
+        "type": "mb_gift", "room_id": room_id, "to_model_id": body.to_model_id,
+        "from_user": user.get("display_name"), "gift": gift["name"], "emoji": gift["emoji"],
+    })
+    return {"ok": True, "coins": updated["coins"] - gift["coins"]}
+
+
+@api.post("/multi_beam/rooms/{room_id}/invite_private/{model_id}")
+async def mb_invite_private(room_id: str, model_id: str, user=Depends(current_user)):
+    """User pays 120 coins for a 3-minute private call. Model must be in the room."""
+    slot = await db.multi_beam_slots.find_one({"room_id": room_id, "occupant_id": model_id, "kind": "model"})
+    if not slot:
+        raise HTTPException(404, "That model is no longer in the room")
+    updated = await db.users.find_one_and_update(
+        {"id": user["id"], "coins": {"$gte": MB_PRIVATE_INVITE_COST}},
+        {"$inc": {"coins": -MB_PRIVATE_INVITE_COST}},
+        return_document=True,
+    )
+    if not updated:
+        raise HTTPException(402, f"Need {MB_PRIVATE_INVITE_COST} coins for a 3-min private show")
+    m = await db.models.find_one({"id": model_id})
+    if not m:
+        raise HTTPException(404, "Model not found")
+    channel = f"mbpriv-{uuid.uuid4().hex[:10]}"
+    caller_uid = int(str(uuid.uuid4().int)[:9])
+    model_uid = int(str(uuid.uuid4().int)[:9])
+    call_id = str(uuid.uuid4())
+    call_doc = {
+        "id": call_id,
+        "channel": channel,
+        "user_id": user["id"],
+        "model_id": model_id,
+        "kind": "multi_beam_private",
+        "status": "live",
+        "started_at": now_iso(),
+        "last_billed_at": int(time.time()),
+        "rate_per_min": 0,  # flat rate — already paid
+        "flat_paid_coins": MB_PRIVATE_INVITE_COST,
+        "duration_seconds_max": MB_PRIVATE_INVITE_MINUTES * 60,
+        "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=MB_PRIVATE_INVITE_MINUTES)).isoformat(),
+        "caller": {"id": user["id"], "display_name": user.get("display_name")},
+        "user_agora": _mb_agora_creds(channel, caller_uid),
+        "model_agora": _mb_agora_creds(channel, model_uid),
+    }
+    await db.calls.insert_one(call_doc); call_doc.pop("_id", None)
+    # Notify model with an incoming-call event
+    await manager.send_to_model(model_id, {
+        "type": "incoming_call",
+        "call_id": call_id,
+        "channel": channel,
+        "kind": "multi_beam_private",
+        "rate_per_min": 0,
+        "flat_paid_coins": MB_PRIVATE_INVITE_COST,
+        "duration_seconds_max": MB_PRIVATE_INVITE_MINUTES * 60,
+        "caller": {"id": user["id"], "display_name": user.get("display_name")},
+    })
+    return {"call_id": call_id, "channel": channel, "agora": call_doc["user_agora"], "coins": updated["coins"] - MB_PRIVATE_INVITE_COST}
 
 
 # ---------- Safety sweeper: auto-clear stuck busy models ----------
@@ -3958,4 +4259,12 @@ async def _boot():
         )
     except Exception:
         pass
+    # Iter-23: seed the 2 fixed multi-beam rooms + their 8 slots each
+    await _seed_multibeam_rooms()
     asyncio.create_task(busy_sweeper())
+    asyncio.create_task(multibeam_sweeper())
+
+# Register router at the very end so ALL @api.* routes (including iter-23
+# multi-beam) are picked up by FastAPI.
+app.include_router(api)
+

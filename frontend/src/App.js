@@ -37,6 +37,8 @@ import Legal from "@/pages/Legal";
 import ForgotPassword from "@/pages/ForgotPassword";
 import ResetPassword from "@/pages/ResetPassword";
 import Games from "@/pages/Games";
+import MultiBeamRoom from "@/pages/MultiBeamRoom";
+import ModelMultiBeam from "@/pages/ModelMultiBeam";
 
 function ProtectedShell({ hideChrome = false }) {
   const { user, loading } = useAuth();
@@ -191,6 +193,7 @@ function App() {
             <Route path="/app/leaderboard" element={<Leaderboard />} />
             <Route path="/app/wallet" element={<Wallet />} />
             <Route path="/app/games" element={<Games />} />
+            <Route path="/app/multi_beam/:roomId" element={<MultiBeamRoom />} />
             <Route path="/app/profile" element={<Profile />} />
             <Route path="/app/settings" element={<Settings />} />
             <Route path="/app/settings/blocked" element={<BlockedModels />} />
@@ -215,6 +218,7 @@ function App() {
             <Route path="/model/onboarding" element={<ModelOnboarding />} />
             <Route path="/model/call/:callId" element={<ModelCallRoom />} />
             <Route path="/model/broadcast" element={<BroadcastRoom />} />
+            <Route path="/model/multi_beam/:roomId" element={<ModelMultiBeam />} />
             <Route path="/model/support" element={<Support />} />
           </Route>
 

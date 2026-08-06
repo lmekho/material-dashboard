@@ -1,0 +1,59 @@
+{
+  "summary": "Iter-23 Multi-beam Rooms tested end-to-end (backend + frontend). Wrote /app/backend/tests/test_iteration23_multibeam.py with 10 test functions; 8 passed, 1 CRITICAL FAILURE (mb gift endpoint returns 500 due to key mismatch), 1 skipped (kyc-pending model creation needs admin form). Frontend UI validated on preview URL — 2 multi-beam cards render on /app/live, room page renders host/admin/6 model tiles, model dashboard mb-join-1 flow claims slot + starts 60s timer countdown correctly.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "POST /api/multi_beam/rooms/{room_id}/gift",
+        "issue": "500 Internal Server Error on every call. Root cause: mb_send_gift (server.py L4139-4165) reads gift['coins'] but GIFTS constant (L781-788) items only have a 'cost' key — KeyError raised. All 5 occurrences of gift['coins']/gift['coins']*0.5/etc. must be gift['cost']. All other gift endpoints in server.py (L2107, 2653, 2999, etc.) already use gift['cost'].",
+        "priority": "CRITICAL"
+      }
+    ],
+    "minor": [
+      {
+        "endpoint": "GET /api/multi_beam/rooms/{id}",
+        "issue": "Endpoint is public (no auth). Ticket description asks to confirm behaviour — currently anyone can obtain an Agora token; consider whether unauthenticated Agora token issuance is acceptable."
+      },
+      {
+        "endpoint": "POST /api/multi_beam/rooms/{room_id}/claim (kind=host)",
+        "issue": "No check that caller is a USER (not a model). Code queries db.users only, so model tokens would 402, but a model with a matching id in users could theoretically bypass. Minor — current data isolates roles."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "Multi-beam gift (viewer → model)",
+        "issue": "Send-gift button will fail with toast error because backend returns 500 (see critical backend bug above). Frontend correctly surfaces the error, but the feature is unusable until backend is fixed.",
+        "affected_selectors": ["[data-testid=\"mb-gift\"]"]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration23_multibeam.py",
+    "/app/test_reports/pytest/iter23_results.xml"
+  ],
+  "action_items": [
+    "URGENT: In /app/backend/server.py mb_send_gift (~L4139-4165) replace every gift['coins'] with gift['cost']. Also fix the WS/broadcast payload key from 'coins': gift['coins'] to 'coins': gift['cost'] for consistency with existing gift flows.",
+    "Decide whether GET /api/multi_beam/rooms/{id} should require auth before issuing Agora tokens.",
+    "Optional: verify host-claim path can only be triggered by role='user'."
+  ],
+  "critical_code_review_comments": [
+    "server.py file is 4271 lines — should be split into modules (auth, gifts, calls, multi_beam, admin) for maintainability.",
+    "mb_send_gift bug is a classic contract-mismatch: two different in-memory representations for GIFTS (some use 'cost', new module uses 'coins'). A single Gift Pydantic model would prevent this class of bug.",
+    "mb_send_gift's response returns 'coins': updated['coins'] - gift['coins'] — that's double-decrement math; should be updated['coins'] since find_one_and_update with return_document=True already returns the post-update doc.",
+    "multibeam_sweeper uses async for over a cursor while deleting items in the same loop — safe with motor but consider .to_list() first to avoid cursor invalidation on some drivers.",
+    "Model timer TTL uses ISO strings compared via string < in sweeper query — ISO timestamps with same tz suffix sort correctly, but a native datetime field would be safer + indexable."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration23_multibeam.py (new)"
+  ],
+  "success_rate": {"backend": "80% (8/10 passed, 1 critical fail, 1 skipped)", "frontend": "100% of testable flows"},
+  "test_credentials": "demo@gomeet.com/Demo@123, isil@gomeet.com/Model@123, admin@gomeet.com/Admin@123",
+  "seed_data_creation": "None. Multi-beam rooms are auto-seeded on backend boot by _seed_multibeam_rooms.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Backend gift endpoint bug is the ONLY blocking issue. After fix (rename gift['coins']→gift['cost'] in mb_send_gift), re-run pytest backend/tests/test_iteration23_multibeam.py — should be 9/9 (skip test_non_approved_model_rejected unless admin can create pending model programmatically). Frontend already fully verified. The 60-second slot-expiry test is marked @pytest.mark.slow and was skipped in default run; enable via `-m slow` if needed. Alice (demo user) currently holds host slot in multi-beam-1 from testing — call POST /api/multi_beam/rooms/multi-beam-1/leave with her token to release.",
+  "rca of the issue": "MultiBeam gift 500: GIFTS dict schema uses key 'cost' (line 781-788), but new module mb_send_gift written in iter-23 (line 4139-4165) uses key 'coins' in 5 places. KeyError → 500. Reproduction: POST /api/multi_beam/rooms/multi-beam-1/gift with valid gift_id + to_model_id (model must be in the room). Fix: sed -i 's/gift\\[\"coins\"\\]/gift[\"cost\"]/g' on lines 4139-4165, then also fix the 'coins': updated['coins'] - gift['coins'] response to just updated['coins']."
+}

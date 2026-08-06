@@ -9,11 +9,13 @@ import { useAppWebSocket } from "@/lib/useAppWebSocket";
 
 export default function Live() {
   const [models, setModels] = useState([]);
+  const [mbRooms, setMbRooms] = useState([]);
   const nav = useNavigate();
   const { refreshWallet } = useAuth();
 
   const load = useCallback(() => {
     api.get("/live/sessions").then((r) => setModels(r.data)).catch(() => {});
+    api.get("/multi_beam/rooms").then((r) => setMbRooms(r.data || [])).catch(() => {});
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -47,6 +49,40 @@ export default function Live() {
       <div className="px-4 pt-4 pb-3">
         <h1 className="font-display text-3xl font-black text-white">Live Now</h1>
         <p className="text-white/60 text-sm">Join a broadcast or take a model private</p>
+      </div>
+
+      {/* Multi-beam rooms — always at the top */}
+      <div className="grid grid-cols-2 gap-3 px-3 mb-3">
+        {mbRooms.map((r) => (
+          <button
+            key={r.id}
+            data-testid={`mb-card-${r.id}`}
+            onClick={() => nav(`/app/multi_beam/${r.id}`)}
+            className="relative rounded-2xl overflow-hidden aspect-[3/4] bg-gradient-to-br from-[#FF2A9D]/25 via-[#7A1FA2]/20 to-[#0b0b12] border border-[#FF2A9D]/40 text-left"
+          >
+            <div className="absolute top-2 left-2 flex items-center gap-1 bg-[#FF2A9D] text-white text-[10px] font-black px-2 py-0.5 rounded-full">
+              MULTI-BEAM
+            </div>
+            <div className="absolute top-2 right-2 flex items-center gap-1 text-white/80 text-[10px]">
+              👥 {r.viewer_count}
+            </div>
+            <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/80 to-transparent">
+              <p className="font-display font-black text-white text-lg leading-tight">{r.name}</p>
+              <p className="text-white/70 text-xs mt-0.5">
+                {r.occupied_model_slots}/6 on stage · Tap to join
+              </p>
+            </div>
+            {/* Tiny model preview strip */}
+            <div className="absolute inset-x-3 top-16 grid grid-cols-3 gap-1 opacity-90">
+              {Array.from({ length: 6 }).map((_, i) => {
+                const s = (r.slots || []).find((x) => x.kind === "model" && x.slot_index === i);
+                return (
+                  <div key={i} className={`aspect-square rounded-md ${s ? "bg-[#FF2A9D]/40 border border-[#FF2A9D]" : "bg-white/[0.04] border border-white/10"}`} />
+                );
+              })}
+            </div>
+          </button>
+        ))}
       </div>
 
       <div className="grid grid-cols-2 gap-3 px-3">
