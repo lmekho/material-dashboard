@@ -4014,10 +4014,89 @@ async def mb_get_room(room_id: str, request: Request):
     if not room:
         raise HTTPException(404, "Room not found")
     state = await _mb_room_state(room)
+    # Live viewer count = presence rows updated in the last 30 s
+    cutoff = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
+    state["viewer_count"] = await db.mb_presence.count_documents({"room_id": room_id, "last_seen": {"$gte": cutoff}})
     # Provide Agora creds so the caller can join as audience
     uid = int(str(uuid.uuid4().int)[:9])
     state["agora"] = _mb_agora_creds(room["channel"], uid)
     return state
+
+
+class MBHeartbeatIn(BaseModel):
+    session_id: str
+
+
+@api.post("/multi_beam/rooms/{room_id}/heartbeat")
+async def mb_heartbeat(room_id: str, body: MBHeartbeatIn, authorization: Optional[str] = Header(None)):
+    """Client pings this every 15 s while inside a multi-beam room."""
+    subject_id = None
+    if authorization:
+        try:
+            payload = jwt.decode(authorization.split()[1], JWT_SECRET, algorithms=["HS256"])
+            subject_id = payload.get("sub")
+        except Exception:
+            pass
+    await db.mb_presence.update_one(
+        {"room_id": room_id, "session_id": body.session_id},
+        {"$set": {"room_id": room_id, "session_id": body.session_id, "subject_id": subject_id, "last_seen": now_iso()}},
+        upsert=True,
+    )
+    return {"ok": True}
+
+
+@api.post("/multi_beam/rooms/{room_id}/leave_viewer")
+async def mb_leave_viewer(room_id: str, body: MBHeartbeatIn):
+    await db.mb_presence.delete_one({"room_id": room_id, "session_id": body.session_id})
+    return {"ok": True}
+
+
+class MBChatIn(BaseModel):
+    text: str
+
+
+@api.post("/multi_beam/rooms/{room_id}/chat")
+async def mb_send_chat(room_id: str, body: MBChatIn, authorization: Optional[str] = Header(None)):
+    if not authorization:
+        raise HTTPException(401, "Not authenticated")
+    text = (body.text or "").strip()
+    if not text:
+        raise HTTPException(400, "Empty message")
+    if len(text) > 300:
+        text = text[:300]
+    try:
+        payload = jwt.decode(authorization.split()[1], JWT_SECRET, algorithms=["HS256"])
+        subject_id = payload["sub"]
+        role = payload.get("role", "user")
+    except Exception:
+        raise HTTPException(401, "Bad token")
+    if role == "model":
+        m = await db.models.find_one({"id": subject_id}, {"_id": 0, "name": 1, "photo_url": 1})
+        display_name = (m or {}).get("name") or "Model"
+        avatar = (m or {}).get("photo_url")
+    else:
+        u = await db.users.find_one({"id": subject_id}, {"_id": 0, "display_name": 1, "avatar_url": 1})
+        display_name = (u or {}).get("display_name") or "Fan"
+        avatar = (u or {}).get("avatar_url")
+    msg = {
+        "id": str(uuid.uuid4()),
+        "room_id": room_id,
+        "from_id": subject_id, "from_role": role,
+        "from_name": display_name, "from_avatar": avatar,
+        "text": text,
+        "created_at": now_iso(),
+    }
+    await db.mb_chat.insert_one(dict(msg)); msg.pop("_id", None)
+    await manager.broadcast_users({"type": "mb_chat", **msg})
+    await manager.broadcast_models({"type": "mb_chat", **msg})
+    return msg
+
+
+@api.get("/multi_beam/rooms/{room_id}/chat")
+async def mb_get_chat(room_id: str, limit: int = 50):
+    rows = await db.mb_chat.find({"room_id": room_id}, {"_id": 0}).sort("created_at", -1).limit(min(limit, 100)).to_list(min(limit, 100))
+    rows.reverse()
+    return rows
 
 
 class MBClaimIn(BaseModel):

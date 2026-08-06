@@ -15,8 +15,23 @@ export default function ModelMultiBeam() {
   const [slot, setSlot] = useState(null);
   const [secondsLeft, setSecondsLeft] = useState(60);
   const [error, setError] = useState(null);
+  const [muted, setMuted] = useState(false);
+  const [camOff, setCamOff] = useState(false);
   const agoraRef = useRef(null);
   const localRef = useRef(null);
+
+  const toggleMute = async () => {
+    const s = agoraRef.current;
+    if (!s?.micTrack) return;
+    try { await s.micTrack.setEnabled(muted); } catch {}
+    setMuted(!muted);
+  };
+  const toggleCam = async () => {
+    const s = agoraRef.current;
+    if (!s?.camTrack) return;
+    try { await s.camTrack.setEnabled(camOff); } catch {}
+    setCamOff(!camOff);
+  };
 
   useEffect(() => {
     (async () => {
@@ -96,7 +111,25 @@ export default function ModelMultiBeam() {
           <X size={14} weight="bold" /> Leave
         </button>
       </header>
-      <div className="absolute bottom-6 inset-x-0 text-center">
+      <div className="absolute bottom-6 inset-x-0 text-center px-4">
+        <div className="flex items-center justify-center gap-3 mb-3">
+          <button
+            data-testid="mb-model-mute"
+            onClick={toggleMute}
+            className={`w-12 h-12 rounded-full grid place-items-center backdrop-blur-md border ${muted ? "bg-white text-black border-white" : "bg-black/50 border-white/20 text-white"}`}
+            title={muted ? "Unmute" : "Mute"}
+          >
+            {muted ? "🚫🎤" : "🎤"}
+          </button>
+          <button
+            data-testid="mb-model-cam"
+            onClick={toggleCam}
+            className={`w-12 h-12 rounded-full grid place-items-center backdrop-blur-md border ${camOff ? "bg-white text-black border-white" : "bg-black/50 border-white/20 text-white"}`}
+            title={camOff ? "Turn camera on" : "Turn camera off"}
+          >
+            {camOff ? "🚫📷" : "📷"}
+          </button>
+        </div>
         <p className="text-white/80 text-xs">
           You're on stage in Multi-beam. Slot expires in {secondsLeft}s — someone else can then claim it.
         </p>

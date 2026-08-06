@@ -1,0 +1,33 @@
+{
+  "summary": "Iter-25 Set A end-to-end verification on the preview URL. Backend: added /app/backend/tests/test_iteration25_multibeam_setA.py with 10 tests covering the new viewer heartbeat/leave_viewer + chat endpoints — 10/10 PASS (serial). Regression test_iteration23_multibeam.py = 9/9 pass + 1 pre-existing skip. Frontend: verified with Playwright on 390x844 (mobile viewport, matches app design): (1) MultiBeamRoom.jsx renders mb-chat-feed / mb-chat-input / mb-chat-send, POST /chat fires, feed re-renders locally and via WS mb_chat from a second model client. (2) Header shows viewer_count (Users icon). Heartbeat is emitted on mount + every 15s — going from vc=0 -> 1 with 1 tab, 1 -> 2 with a 2nd tab. (3) SPA back button (mb-back) triggers unmount cleanup which POSTs /leave_viewer + /leave — viewer_count drops from 1 -> 0 immediately (verified via network capture + GET). (4) ModelMultiBeam.jsx (as isil) renders mb-model-mute + mb-model-cam, class attribute toggles on each click, no exceptions. Model chat POST via model token returns 200 with from_role='model'. Truncation to 300 chars, empty=400, unauth=401, chronological GET order all verified.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "MultiBeamRoom on desktop viewport (>=1024px height with fixed bottom nav)", "issues": ["Chat send/input row can be pushed below the fixed bottom nav on some viewports; must scroll to interact. App is mobile-first (max-w-lg) so this is expected but users on wider mobile emulators may need pb-24 -> pb-28. Not blocking."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration25_multibeam_setA.py",
+    "/app/backend/tests/test_iteration23_multibeam.py",
+    "/app/test_reports/pytest/iter25_setA_results.xml",
+    "/app/test_reports/pytest/iter25_regression_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "mb_get_chat GET orders by created_at desc + limit + .reverse() -> returns most-recent-N in ascending order. Correct.",
+    "MultiBeamRoom useEffect cleanup POSTs /leave_viewer + /leave sequentially as regular XHRs; on real tab-close browsers may cancel in-flight requests (Chrome). Consider navigator.sendBeacon or fetch({keepalive:true}) for hard tab-close reliability. 30s TTL on mb_presence covers this gracefully, so non-blocking.",
+    "sendChat in MultiBeamRoom.jsx swallows errors silently ('catch {}'); consider toasting on 400/401 so users know why nothing appeared. Non-blocking."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration25_multibeam_setA.py (new)"
+  ],
+  "success_rate": {"backend": "100% (10/10 iter-25 + 9/9 iter-23 regression)", "frontend": "100% for Set A scope (chat panel, viewer count, mic/cam toggles, SPA leave cleanup)"},
+  "test_credentials": "demo@gomeet.com / Demo@123, isil@gomeet.com / Model@123, admin@gomeet.com / Admin@123",
+  "seed_data_creation": "None new — TEST_ prefixed sessions/messages inserted and cleaned by fixture autouse teardown.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Iter-25 Set A (viewer heartbeat + leave_viewer + chat + model mic/cam) fully verified. Note when writing Playwright tests: use MOBILE viewport (390x844) since app is mobile-first — desktop viewport pushes the chat send button under the bottom nav. Also, page.goto()-based navigation aborts pending fire-and-forget XHRs; use in-app SPA navigation (click mb-back) to test unmount cleanup properly. Set B (iter-26 scope) still deferred: host camera publishing, model-sees-all-8-tiles, admin application flow, revenue-split changes.",
+  "rca of the issue": "N/A — no failing behavior. During initial exploration on desktop viewport (1280x900) the mb-chat-send click misfired because the button was below the fold; scrolling into view resolved it and this is a test-harness artifact, not a product bug."
+}

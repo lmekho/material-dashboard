@@ -21,10 +21,30 @@ export default function MultiBeamRoom() {
   const [selected, setSelected] = useState(null);   // model tile the user is interacting with
   const [showGift, setShowGift] = useState(false);
   const [gifts, setGifts] = useState([]);
+  const [chatMsgs, setChatMsgs] = useState([]);
+  const [chatText, setChatText] = useState("");
   const agoraRef = useRef(null);
   const tilesRef = useRef({}); // slot_index -> HTMLElement
+  const sessionIdRef = useRef(null);
+  if (!sessionIdRef.current) sessionIdRef.current = `sess-${Math.random().toString(36).slice(2)}`;
 
   useEffect(() => { api.get("/gifts").then((r) => setGifts(r.data)); }, []);
+  useEffect(() => {
+    api.get(`/multi_beam/rooms/${roomId}/chat`).then((r) => setChatMsgs(r.data || [])).catch(() => {});
+  }, [roomId]);
+
+  // Presence heartbeat + leave on unmount so the viewer count is accurate
+  useEffect(() => {
+    const beat = () => api.post(`/multi_beam/rooms/${roomId}/heartbeat`, { session_id: sessionIdRef.current }).catch(() => {});
+    beat();
+    const t = setInterval(beat, 15000);
+    return () => {
+      clearInterval(t);
+      api.post(`/multi_beam/rooms/${roomId}/leave_viewer`, { session_id: sessionIdRef.current }).catch(() => {});
+      // If the caller occupies any slot (host / admin / model), release it
+      api.post(`/multi_beam/rooms/${roomId}/leave`).catch(() => {});
+    };
+  }, [roomId]);
 
   const load = async () => {
     const { data } = await api.get(`/multi_beam/rooms/${roomId}`);
@@ -60,9 +80,21 @@ export default function MultiBeamRoom() {
 
   // WS refresh on slot changes so tiles re-render live
   useAppWebSocket((ev) => {
-    if (!ev || !ev.type || !ev.type.startsWith("mb_")) return;
+    if (!ev || !ev.type) return;
+    if (ev.type === "mb_chat" && ev.room_id === roomId) {
+      setChatMsgs((s) => [...s, ev].slice(-100));
+      return;
+    }
+    if (!ev.type.startsWith("mb_")) return;
     if (ev.room_id === roomId) load();
   });
+
+  const sendChat = async () => {
+    const t = chatText.trim();
+    if (!t) return;
+    setChatText("");
+    try { await api.post(`/multi_beam/rooms/${roomId}/chat`, { text: t }); } catch {}
+  };
 
   const claimHost = async () => {
     if (!window.confirm("Become host of this room for 200 🪙?")) return;
@@ -185,6 +217,37 @@ export default function MultiBeamRoom() {
             )}
           </div>
         ))}
+      </div>
+
+      {/* Chat panel */}
+      <div className="px-3 mt-2">
+        <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-2">
+          <div data-testid="mb-chat-feed" className="h-40 overflow-y-auto space-y-1 mb-2 pr-1">
+            {chatMsgs.length === 0 ? (
+              <p className="text-white/30 text-xs text-center py-6">Be the first to say hi 👋</p>
+            ) : chatMsgs.map((m) => (
+              <div key={m.id} className="flex items-start gap-1.5">
+                <span className={`text-[11px] font-black shrink-0 ${m.from_role === "model" ? "text-[#FF2A9D]" : "text-[#F59E0B]"}`}>{m.from_name}:</span>
+                <span className="text-white/80 text-[11px] break-words">{m.text}</span>
+              </div>
+            ))}
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              data-testid="mb-chat-input"
+              value={chatText}
+              onChange={(e) => setChatText(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && sendChat()}
+              placeholder="Say something…"
+              className="flex-1 h-9 bg-black/40 border border-white/15 rounded-full px-3 text-white text-sm outline-none focus:border-[#FF2A9D]"
+            />
+            <button
+              data-testid="mb-chat-send"
+              onClick={sendChat}
+              className="h-9 px-4 rounded-full brand-gradient text-white text-xs font-black"
+            >Send</button>
+          </div>
+        </div>
       </div>
 
       {/* Selected model actions sheet */}
