@@ -4140,29 +4140,29 @@ async def mb_send_gift(room_id: str, body: MBGiftIn, user=Depends(current_user))
     if not gift:
         raise HTTPException(400, "Unknown gift")
     updated = await db.users.find_one_and_update(
-        {"id": user["id"], "coins": {"$gte": gift["coins"]}},
-        {"$inc": {"coins": -gift["coins"]}},
+        {"id": user["id"], "coins": {"$gte": gift["cost"]}},
+        {"$inc": {"coins": -gift["cost"]}},
         return_document=True,
     )
     if not updated:
         raise HTTPException(402, "Insufficient coins")
-    model_share = int(gift["coins"] * 0.5)
+    model_share = int(gift["cost"] * 0.5)
     await db.models.update_one({"id": body.to_model_id}, {"$inc": {"earnings_coins": model_share}})
     await db.gift_transactions.insert_one({
         "id": str(uuid.uuid4()),
         "user_id": user["id"], "model_id": body.to_model_id,
-        "gift_id": body.gift_id, "coins": gift["coins"], "model_share": model_share,
+        "gift_id": body.gift_id, "coins": gift["cost"], "model_share": model_share,
         "source": "multi_beam", "room_id": room_id, "created_at": now_iso(),
     })
     await manager.send_to_model(body.to_model_id, {
         "type": "gift_received", "from_user": user.get("display_name"),
-        "gift": gift["name"], "emoji": gift["emoji"], "coins": gift["coins"], "source": "multi_beam", "room_id": room_id,
+        "gift": gift["name"], "emoji": gift["emoji"], "coins": gift["cost"], "source": "multi_beam", "room_id": room_id,
     })
     await manager.broadcast_users({
         "type": "mb_gift", "room_id": room_id, "to_model_id": body.to_model_id,
         "from_user": user.get("display_name"), "gift": gift["name"], "emoji": gift["emoji"],
     })
-    return {"ok": True, "coins": updated["coins"] - gift["coins"]}
+    return {"ok": True, "coins": updated["coins"]}
 
 
 @api.post("/multi_beam/rooms/{room_id}/invite_private/{model_id}")
