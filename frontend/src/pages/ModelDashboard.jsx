@@ -429,6 +429,7 @@ export default function ModelDashboard() {
                   className="h-11 rounded-full brand-gradient text-white font-black text-sm"
                 >Join Multi-beam 2</button>
               </div>
+              <MBAdminBadge />
             </div>
 
             <div className="rounded-3xl overflow-hidden relative p-6" style={{ background: "linear-gradient(135deg, #1a1a22 0%, #3d1a2a 100%)" }}>
@@ -1069,6 +1070,143 @@ function GiftsBreakdown() {
           ))}
         </div>
       </div>
+    </div>
+  );
+}
+
+
+function MBAdminBadge() {
+  const [status, setStatus] = useState(null);
+  const [applying, setApplying] = useState(false);
+  const [note, setNote] = useState("");
+  const [showNote, setShowNote] = useState(false);
+  const nav = useNavigate();
+
+  const load = async () => {
+    try {
+      const { data } = await api.get("/model/mb_admin/status");
+      setStatus(data);
+    } catch { setStatus({ status: "none" }); }
+  };
+  useEffect(() => { load(); }, []);
+
+  const apply = async () => {
+    setApplying(true);
+    try {
+      await api.post("/model/mb_admin/apply", { note });
+      toast.success("Application submitted — you'll be notified when reviewed");
+      setShowNote(false);
+      await load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Failed");
+    } finally { setApplying(false); }
+  };
+
+  const claim = async (roomId) => {
+    try {
+      await api.post(`/multi_beam/rooms/${roomId}/claim`, { kind: "admin" });
+      toast.success("You're now the admin host of this room");
+      nav(`/model/multi_beam/${roomId}`);
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Failed to claim admin slot");
+    }
+  };
+
+  if (!status) return null;
+  const s = status.status;
+  const earned = status.earnings_coins || 0;
+
+  if (s === "approved") {
+    return (
+      <div data-testid="mb-admin-approved-panel" className="mt-3 rounded-2xl bg-gradient-to-r from-[#F59E0B]/15 to-[#7A1FA2]/15 border border-[#F59E0B]/30 p-3">
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <div>
+            <p className="text-white font-black text-sm">Multi-beam Admin</p>
+            <p className="text-white/60 text-[11px]">Earned {earned.toLocaleString()} 🪙 as admin host</p>
+          </div>
+          <span className="text-[9px] font-black bg-[#00E676] text-black px-2 py-0.5 rounded-full">APPROVED</span>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            data-testid="mb-admin-claim-1"
+            onClick={() => claim("multi-beam-1")}
+            className="h-10 rounded-full bg-[#F59E0B] text-black font-black text-xs"
+          >Take Admin · Room 1</button>
+          <button
+            data-testid="mb-admin-claim-2"
+            onClick={() => claim("multi-beam-2")}
+            className="h-10 rounded-full bg-[#F59E0B] text-black font-black text-xs"
+          >Take Admin · Room 2</button>
+        </div>
+      </div>
+    );
+  }
+  if (s === "pending") {
+    return (
+      <div data-testid="mb-admin-pending" className="mt-3 rounded-2xl bg-black/40 border border-white/10 p-3">
+        <p className="text-white/80 text-xs">
+          <span className="font-black text-[#F59E0B]">Multi-beam Admin application under review.</span>{" "}
+          You'll get a notification once it's approved.
+        </p>
+      </div>
+    );
+  }
+  if (s === "rejected") {
+    return (
+      <div data-testid="mb-admin-rejected" className="mt-3 rounded-2xl bg-red-900/20 border border-red-500/30 p-3">
+        <p className="text-red-300 text-xs font-bold mb-1">Application not approved</p>
+        {status.reject_reason && <p className="text-white/60 text-[11px] mb-2">Reason: {status.reject_reason}</p>}
+        <button
+          data-testid="mb-admin-reapply"
+          onClick={() => setShowNote(true)}
+          className="h-9 px-3 rounded-full bg-white/10 text-white text-xs font-bold"
+        >Re-apply</button>
+        {showNote && (
+          <ApplyForm note={note} setNote={setNote} applying={applying} onSubmit={apply} />
+        )}
+      </div>
+    );
+  }
+  // none
+  return (
+    <div data-testid="mb-admin-none" className="mt-3 rounded-2xl bg-black/30 border border-white/10 p-3">
+      <div className="flex items-center justify-between gap-2 mb-1">
+        <div>
+          <p className="text-white font-black text-sm">Become a Multi-beam Admin</p>
+          <p className="text-white/50 text-[11px]">Earn a % share every time users tip/pay in your room</p>
+        </div>
+        {!showNote && (
+          <button
+            data-testid="mb-admin-apply-btn"
+            onClick={() => setShowNote(true)}
+            className="h-9 px-3 rounded-full brand-gradient text-white font-black text-xs"
+          >Apply</button>
+        )}
+      </div>
+      {showNote && (
+        <ApplyForm note={note} setNote={setNote} applying={applying} onSubmit={apply} />
+      )}
+    </div>
+  );
+}
+
+function ApplyForm({ note, setNote, applying, onSubmit }) {
+  return (
+    <div className="mt-2 space-y-2">
+      <textarea
+        data-testid="mb-admin-note"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="Tell the admin why you'd be a great multi-beam host…"
+        rows={3}
+        className="w-full bg-black/40 border border-white/15 rounded-xl p-2 text-white text-xs outline-none focus:border-[#FF2A9D] resize-none"
+      />
+      <button
+        data-testid="mb-admin-submit"
+        disabled={applying}
+        onClick={onSubmit}
+        className="w-full h-10 rounded-full brand-gradient text-white font-black text-xs disabled:opacity-50"
+      >{applying ? "Submitting…" : "Submit application"}</button>
     </div>
   );
 }

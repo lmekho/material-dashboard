@@ -2805,7 +2805,15 @@ async def tick_call(call_id: str, user=Depends(current_user)):
         await manager.send_to_model(call["model_id"], {"type": "call_ended", "call_id": call_id, "by": "system"})
         return {"ended": True, "reason": "insufficient_coins"}
     await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -rate}})
-    await db.models.update_one({"id": call["model_id"]}, {"$inc": {"total_earnings_coins": int(rate * MODEL_SHARE)}})
+    # Revenue split for Multi-beam private calls with a seated mb-admin: 50% model, 25% mb-admin, 25% system
+    mb_admin_id = call.get("mb_admin_id")
+    if mb_admin_id:
+        model_share = int(rate * MODEL_SHARE)
+        mb_admin_share = int(rate * 0.25)
+        await db.models.update_one({"id": call["model_id"]}, {"$inc": {"total_earnings_coins": model_share}})
+        await db.models.update_one({"id": mb_admin_id}, {"$inc": {"mb_admin_earnings_coins": mb_admin_share}})
+    else:
+        await db.models.update_one({"id": call["model_id"]}, {"$inc": {"total_earnings_coins": int(rate * MODEL_SHARE)}})
     await db.calls.update_one({"id": call_id}, {"$inc": {"coins_billed": rate}, "$set": {"last_billed_at": now, "rate_per_min": rate}})
     return {"billed": rate, "rate_per_min": rate}
 
@@ -3995,7 +4003,11 @@ async def _mb_room_state(room: dict):
         if s["kind"] == "model":
             m = await db.models.find_one({"id": s["occupant_id"]}, {"_id": 0, "name": 1, "id": 1, "photo_url": 1, "country_code": 1})
             s["occupant"] = m
-        else:  # host / admin — could be user or model
+        elif s["kind"] == "admin":
+            # mb-admins are always models
+            m = await db.models.find_one({"id": s["occupant_id"]}, {"_id": 0, "id": 1, "name": 1, "photo_url": 1})
+            s["occupant"] = {"id": m["id"], "display_name": m.get("name"), "avatar_url": m.get("photo_url")} if m else None
+        else:  # host — could be user or model
             u = await db.users.find_one({"id": s["occupant_id"]}, {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1})
             if not u:
                 m = await db.models.find_one({"id": s["occupant_id"]}, {"_id": 0, "id": 1, "name": 1, "photo_url": 1})
@@ -4012,6 +4024,106 @@ async def _mb_room_state(room: dict):
         "has_admin": any(s["kind"] == "admin" for s in slots),
         "viewer_count": room.get("viewer_count", 0),
     }
+
+
+async def _mb_admin_for_room(room_id: str) -> Optional[str]:
+    """Return the currently-seated Multi-beam Admin's model_id for this room, or None."""
+    slot = await db.multi_beam_slots.find_one({"room_id": room_id, "kind": "admin"})
+    if not slot:
+        return None
+    # Verify the occupant is still an approved mb-admin
+    m = await db.models.find_one({"id": slot["occupant_id"]}, {"_id": 0, "id": 1, "mb_admin_status": 1})
+    if not m or m.get("mb_admin_status") != "approved":
+        return None
+    return slot["occupant_id"]
+
+
+# -------- Multi-beam Admin: application flow --------
+
+class MBAdminApplyIn(BaseModel):
+    note: Optional[str] = ""
+
+
+@api.post("/model/mb_admin/apply")
+async def model_apply_mb_admin(body: MBAdminApplyIn, m=Depends(current_model)):
+    if m.get("mb_admin_status") == "approved":
+        raise HTTPException(400, "You're already a Multi-beam Admin")
+    if m.get("mb_admin_status") == "pending":
+        raise HTTPException(400, "Your application is already under review")
+    await db.models.update_one(
+        {"id": m["id"]},
+        {"$set": {
+            "mb_admin_status": "pending",
+            "mb_admin_note": (body.note or "").strip()[:500],
+            "mb_admin_applied_at": now_iso(),
+        }},
+    )
+    return {"status": "pending"}
+
+
+@api.get("/model/mb_admin/status")
+async def model_mb_admin_status(m=Depends(current_model)):
+    return {
+        "status": m.get("mb_admin_status") or "none",
+        "note": m.get("mb_admin_note") or "",
+        "applied_at": m.get("mb_admin_applied_at"),
+        "approved_at": m.get("mb_admin_approved_at"),
+        "reject_reason": m.get("mb_admin_reject_reason"),
+        "earnings_coins": m.get("mb_admin_earnings_coins") or 0,
+    }
+
+
+@api.get("/admin/mb_admin/applications")
+async def admin_list_mb_admin_apps(status: Optional[str] = None, _=Depends(require_admin)):
+    q = {"mb_admin_status": {"$in": ["pending", "approved", "rejected"]}}
+    if status:
+        q["mb_admin_status"] = status
+    rows = await db.models.find(
+        q,
+        {"_id": 0, "id": 1, "name": 1, "photo_url": 1, "email": 1, "login_email": 1,
+         "mb_admin_status": 1, "mb_admin_note": 1, "mb_admin_applied_at": 1,
+         "mb_admin_approved_at": 1, "mb_admin_reject_reason": 1, "mb_admin_earnings_coins": 1},
+    ).sort("mb_admin_applied_at", -1).to_list(200)
+    return rows
+
+
+@api.post("/admin/mb_admin/applications/{model_id}/approve")
+async def admin_approve_mb_admin(model_id: str, _=Depends(require_admin)):
+    m = await db.models.find_one({"id": model_id})
+    if not m:
+        raise HTTPException(404, "Model not found")
+    await db.models.update_one(
+        {"id": model_id},
+        {"$set": {
+            "mb_admin_status": "approved",
+            "mb_admin_approved_at": now_iso(),
+            "mb_admin_reject_reason": None,
+        }},
+    )
+    await manager.send_to_model(model_id, {"type": "mb_admin_approved"})
+    return {"approved": True}
+
+
+class MBAdminRejectIn(BaseModel):
+    reason: Optional[str] = ""
+
+
+@api.post("/admin/mb_admin/applications/{model_id}/reject")
+async def admin_reject_mb_admin(model_id: str, body: MBAdminRejectIn, _=Depends(require_admin)):
+    m = await db.models.find_one({"id": model_id})
+    if not m:
+        raise HTTPException(404, "Model not found")
+    await db.models.update_one(
+        {"id": model_id},
+        {"$set": {
+            "mb_admin_status": "rejected",
+            "mb_admin_reject_reason": (body.reason or "").strip()[:500],
+        }},
+    )
+    # Kick them out of any currently-occupied admin slot
+    await db.multi_beam_slots.delete_many({"kind": "admin", "occupant_id": model_id})
+    await manager.send_to_model(model_id, {"type": "mb_admin_rejected", "reason": body.reason})
+    return {"rejected": True}
 
 
 @api.get("/multi_beam/rooms")
@@ -4171,6 +4283,27 @@ async def mb_claim_slot(room_id: str, body: MBClaimIn, request: Request, authori
             raise HTTPException(402, "Need 200 coins to become host")
         # Charge
         await db.users.update_one({"id": subject_id}, {"$inc": {"coins": -MB_HOST_COST_COINS}})
+        # Revenue split: 50% mb-admin (if present in this room), 50% system.
+        # No mb-admin → 100% system.
+        mb_admin_id = await _mb_admin_for_room(room_id)
+        mb_admin_share = 0
+        if mb_admin_id:
+            mb_admin_share = int(MB_HOST_COST_COINS * 0.5)
+            await db.models.update_one(
+                {"id": mb_admin_id},
+                {"$inc": {"mb_admin_earnings_coins": mb_admin_share}},
+            )
+        await db.mb_revenue_ledger.insert_one({
+            "id": str(uuid.uuid4()),
+            "room_id": room_id,
+            "kind": "host_claim",
+            "user_id": subject_id,
+            "coins": MB_HOST_COST_COINS,
+            "mb_admin_id": mb_admin_id,
+            "mb_admin_share": mb_admin_share,
+            "system_share": MB_HOST_COST_COINS - mb_admin_share,
+            "created_at": now_iso(),
+        })
         # Replace any existing host
         await db.multi_beam_slots.delete_many({"room_id": room_id, "kind": "host"})
         uid = int(str(uuid.uuid4().int)[:9])
@@ -4184,10 +4317,17 @@ async def mb_claim_slot(room_id: str, body: MBClaimIn, request: Request, authori
         slot["agora"] = _mb_agora_creds(room["channel"], uid)
         await manager.broadcast_users({"type": "mb_host_changed", "room_id": room_id, "host_user_id": subject_id})
         return slot
-    # admin
+    # admin — only KYC-approved models with mb_admin_status='approved' can claim
+    if role != "model":
+        raise HTTPException(403, "Only Multi-beam Admin models can claim the admin slot")
+    m = await db.models.find_one({"id": subject_id})
+    if not m or m.get("mb_admin_status") != "approved":
+        raise HTTPException(403, "You must be an approved Multi-beam Admin. Apply from your model dashboard.")
     existing = await db.multi_beam_slots.find_one({"room_id": room_id, "kind": "admin"})
     if existing:
         raise HTTPException(409, "Admin slot already occupied")
+    # Kick any existing admin slot this model has in ANY room (only one at a time)
+    await db.multi_beam_slots.delete_many({"occupant_id": subject_id, "kind": "admin"})
     uid = int(str(uuid.uuid4().int)[:9])
     slot = {
         "id": str(uuid.uuid4()), "room_id": room_id, "kind": "admin", "slot_index": 0,
@@ -4197,6 +4337,7 @@ async def mb_claim_slot(room_id: str, body: MBClaimIn, request: Request, authori
     }
     await db.multi_beam_slots.insert_one(slot); slot.pop("_id", None)
     slot["agora"] = _mb_agora_creds(room["channel"], uid)
+    await manager.broadcast_users({"type": "mb_admin_changed", "room_id": room_id, "admin_id": subject_id})
     return slot
 
 
@@ -4237,12 +4378,26 @@ async def mb_send_gift(room_id: str, body: MBGiftIn, user=Depends(current_user))
     )
     if not updated:
         raise HTTPException(402, "Insufficient coins")
-    model_share = int(gift["cost"] * 0.5)
-    await db.models.update_one({"id": body.to_model_id}, {"$inc": {"earnings_coins": model_share}})
+    # Revenue split for Multi-beam gifts:
+    #  - mb-admin present in room: 50% model, 25% mb-admin, 25% system
+    #  - no mb-admin:              50% model, 50% system
+    mb_admin_id = await _mb_admin_for_room(room_id)
+    if mb_admin_id and mb_admin_id != body.to_model_id:
+        model_share = int(gift["cost"] * 0.5)
+        mb_admin_share = int(gift["cost"] * 0.25)
+    else:
+        model_share = int(gift["cost"] * 0.5)
+        mb_admin_share = 0
+    await db.models.update_one({"id": body.to_model_id}, {"$inc": {"total_earnings_coins": model_share, "earnings_coins": model_share}})
+    if mb_admin_share > 0:
+        await db.models.update_one({"id": mb_admin_id}, {"$inc": {"mb_admin_earnings_coins": mb_admin_share}})
     await db.gift_transactions.insert_one({
         "id": str(uuid.uuid4()),
         "user_id": user["id"], "model_id": body.to_model_id,
         "gift_id": body.gift_id, "coins": gift["cost"], "model_share": model_share,
+        "mb_admin_id": mb_admin_id if mb_admin_share > 0 else None,
+        "mb_admin_share": mb_admin_share,
+        "system_share": gift["cost"] - model_share - mb_admin_share,
         "source": "multi_beam", "room_id": room_id, "created_at": now_iso(),
     })
     await manager.send_to_model(body.to_model_id, {
@@ -4282,8 +4437,17 @@ async def mb_invite_private(room_id: str, model_id: str, user=Depends(current_us
     m = await db.models.find_one({"id": model_id})
     if not m:
         raise HTTPException(404, "Model not found")
-    # Model gets 50% share for the first minute upfront
-    await db.models.update_one({"id": model_id}, {"$inc": {"total_earnings_coins": int(MB_PRIVATE_DISCOUNT_RATE * MODEL_SHARE)}})
+    # Revenue split on the first-minute charge.
+    #  - mb-admin present: 50% model, 25% mb-admin, 25% system
+    #  - no mb-admin:      50% model, 50% system
+    mb_admin_id = await _mb_admin_for_room(room_id)
+    model_first_share = int(MB_PRIVATE_DISCOUNT_RATE * MODEL_SHARE)
+    if mb_admin_id and mb_admin_id != model_id:
+        mb_admin_first_share = int(MB_PRIVATE_DISCOUNT_RATE * 0.25)
+        await db.models.update_one({"id": mb_admin_id}, {"$inc": {"mb_admin_earnings_coins": mb_admin_first_share}})
+    else:
+        mb_admin_first_share = 0
+    await db.models.update_one({"id": model_id}, {"$inc": {"total_earnings_coins": model_first_share}})
     # Release her multi-beam slot so someone else can claim it while she takes the private call
     await db.multi_beam_slots.delete_one({"_id": slot["_id"]})
     await manager.broadcast_users({"type": "mb_slot_released", "room_id": room_id})
@@ -4305,6 +4469,7 @@ async def mb_invite_private(room_id: str, model_id: str, user=Depends(current_us
         "discount_seconds": MB_PRIVATE_DISCOUNT_SECONDS,
         "coins_billed": MB_PRIVATE_DISCOUNT_RATE,  # first minute already billed
         "caller": {"id": user["id"], "display_name": user.get("display_name")},
+        "mb_admin_id": mb_admin_id if mb_admin_id and mb_admin_id != model_id else None,
     }
     await db.calls.insert_one(call_doc); call_doc.pop("_id", None)
     await _set_model_busy(model_id, True)

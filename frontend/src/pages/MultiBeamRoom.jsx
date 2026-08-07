@@ -279,7 +279,13 @@ export default function MultiBeamRoom() {
                 </div>
               </button>
             ) : (
-              <div className="absolute inset-0 grid place-items-center bg-black/40 text-white/50 text-xs">Admin slot</div>
+              <div data-testid="mb-admin-empty" className="absolute inset-0 grid place-items-center bg-black/40 text-center px-2">
+                <div>
+                  <Star size={26} weight="fill" className="text-white/40 mx-auto" />
+                  <p className="text-white/70 text-[11px] font-black mt-1">No admin host</p>
+                  <p className="text-white/40 text-[9px]">Multi-beam Admins can claim this seat</p>
+                </div>
+              </div>
             )}
           </div>
         ))}

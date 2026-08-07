@@ -30,6 +30,7 @@ export default function AdminPanel() {
   const [historyModel, setHistoryModel] = useState(null);
   const [userSearch, setUserSearch] = useState("");
   const [tab, setTab] = useState("models");
+  const [mbApps, setMbApps] = useState([]);
 
   // Filter users client-side for instant feedback (server search is on refresh)
   const filteredUsers = React.useMemo(() => {
@@ -79,7 +80,7 @@ export default function AdminPanel() {
     statsQ.set("preset", statsPreset);
     if (statsFrom) statsQ.set("date_from", new Date(statsFrom).toISOString());
     if (statsTo) statsQ.set("date_to", new Date(statsTo + "T23:59:59").toISOString());
-    const [s, m, u, k, p, t, r] = await Promise.all([
+    const [s, m, u, k, p, t, r, mba] = await Promise.all([
       api.get(`/admin/stats?${statsQ.toString()}`),
       api.get("/models?include_offline=true"),
       api.get("/admin/users"),
@@ -87,6 +88,7 @@ export default function AdminPanel() {
       api.get("/admin/payouts"),
       api.get("/admin/tickets"),
       api.get("/admin/reports"),
+      api.get("/admin/mb_admin/applications"),
     ]);
     setStats(s.data);
     setModels(m.data);
@@ -95,6 +97,7 @@ export default function AdminPanel() {
     setPayouts(p.data);
     setTickets(t.data);
     setReports(r.data);
+    setMbApps(mba.data || []);
     if (activeTicket) {
       const fresh = t.data.find((x) => x.id === activeTicket.id);
       if (fresh) setActiveTicket(fresh);
@@ -329,6 +332,7 @@ export default function AdminPanel() {
           {[
             ["models", "Models"],
             ["kyc", `KYC${kycQueue.length ? ` (${kycQueue.length})` : ""}`],
+            ["mbadmin", `MB Admin${mbApps.filter((a) => a.mb_admin_status === "pending").length ? ` (${mbApps.filter((a) => a.mb_admin_status === "pending").length})` : ""}`],
             ["payouts", `Payouts${payouts.filter((p) => p.status === "pending").length ? ` (${payouts.filter((p) => p.status === "pending").length})` : ""}`],
             ["reports", `Reports${reports.filter((r) => r.status === "open").length ? ` (${reports.filter((r) => r.status === "open").length})` : ""}`],
             ["tickets", `Tickets${tickets.filter((t) => t.status !== "resolved" && t.status !== "closed").length ? ` (${tickets.filter((t) => t.status !== "resolved" && t.status !== "closed").length})` : ""}`],
@@ -500,6 +504,70 @@ export default function AdminPanel() {
             ))}
           </div>
         )}
+
+        {tab === "mbadmin" && (
+          <div className="space-y-3">
+            {mbApps.length === 0 && (
+              <div className="text-center py-14 text-white/50">
+                <p>No Multi-beam Admin applications yet.</p>
+              </div>
+            )}
+            {mbApps.map((m) => (
+              <div key={m.id} data-testid={`mba-${m.id}`} className="rounded-2xl bg-[#121217] border border-white/[0.06] p-5">
+                <div className="flex items-start gap-4">
+                  <img src={m.photo_url} className="w-14 h-14 rounded-2xl object-cover" alt="" />
+                  <div className="flex-1 min-w-0">
+                    <p className="font-display font-bold text-lg truncate">{m.name}</p>
+                    <p className="text-white/50 text-xs truncate">{m.login_email || m.email}</p>
+                    <p className="text-white/40 text-[11px] mt-1">
+                      Applied {m.mb_admin_applied_at && new Date(m.mb_admin_applied_at).toLocaleString()}
+                      {m.mb_admin_earnings_coins ? ` · Earned ${m.mb_admin_earnings_coins.toLocaleString()} 🪙` : ""}
+                    </p>
+                    {m.mb_admin_note && <p className="text-white/70 text-xs mt-2 whitespace-pre-wrap">{m.mb_admin_note}</p>}
+                    {m.mb_admin_reject_reason && <p className="text-red-300 text-xs mt-2">Rejected: {m.mb_admin_reject_reason}</p>}
+                  </div>
+                  <span
+                    className={`text-[9px] font-black px-2 py-0.5 rounded-full shrink-0 ${
+                      m.mb_admin_status === "approved" ? "bg-[#00E676] text-black" :
+                      m.mb_admin_status === "pending" ? "bg-[#F59E0B] text-black" : "bg-red-600 text-white"
+                    }`}
+                  >{(m.mb_admin_status || "").toUpperCase()}</span>
+                </div>
+                <div className="flex gap-2 mt-4">
+                  {m.mb_admin_status !== "approved" && (
+                    <button
+                      data-testid={`mba-approve-${m.id}`}
+                      onClick={async () => {
+                        try {
+                          await api.post(`/admin/mb_admin/applications/${m.id}/approve`);
+                          toast.success(`${m.name} is now a Multi-beam Admin`);
+                          loadAll();
+                        } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+                      }}
+                      className="h-9 px-4 rounded-full bg-[#00E676] text-black font-bold text-sm flex items-center gap-1"
+                    ><Check size={14} weight="bold" /> Approve</button>
+                  )}
+                  {m.mb_admin_status !== "rejected" && (
+                    <button
+                      data-testid={`mba-reject-${m.id}`}
+                      onClick={async () => {
+                        const reason = window.prompt("Reason for rejection (optional):", "");
+                        if (reason === null) return;
+                        try {
+                          await api.post(`/admin/mb_admin/applications/${m.id}/reject`, { reason });
+                          toast.success("Application rejected");
+                          loadAll();
+                        } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+                      }}
+                      className="h-9 px-4 rounded-full bg-red-600/20 text-red-400 border border-red-500/30 font-bold text-sm flex items-center gap-1"
+                    ><X size={14} weight="bold" /> Reject</button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
 
         {tab === "payouts" && (
           <div className="rounded-2xl bg-[#121217] border border-white/[0.06] overflow-hidden">

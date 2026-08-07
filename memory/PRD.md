@@ -8,7 +8,18 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
-## Feb-2026 iteration 12 (Multi-beam Set A: viewer count + chat + model mic/cam) — DONE
+## Feb-2026 iteration 13 (Multi-beam Set B) — DONE (Feb 7 2026)
+- **User Host camera publishes.** When a user claims the Host slot (200 🪙), `MultiBeamRoom.jsx` now switches from `joinAgoraAsAudience` to `joinAgoraChannel`, publishing local cam+mic to the room channel; local preview plays in the host tile. Adds mic/cam toggles + step-down button.
+- **Cleanup on unmount** — leave-viewer + leave (releases slot) always fire on back/nav; on host step-down local tracks are torn down instantly.
+- **Discounted private-call pricing rewritten.** `POST /api/multi_beam/rooms/{room_id}/invite_private/{model_id}` now charges 40 🪙 upfront for the first minute; call doc carries `rate_per_min=40, full_rate_per_min=120, discount_seconds=180`. `tick_call` respects the discount window and switches to full rate once elapsed ≥ 3 min. Decline refunds the first 40 🪙 via existing `coins_billed` logic. The invited model's beam slot is auto-released so a fresh model can claim it while she takes the private call.
+- **Multi-beam Admin role.** New model-side application flow (`POST /api/model/mb_admin/apply`, `GET /api/model/mb_admin/status`). System admin approves via `POST /api/admin/mb_admin/applications/{model_id}/{approve|reject}`. Only approved models can claim the admin slot in a Multi-beam room; empty admin tile now reads "No admin host". Revenue splits when a Multi-beam Admin is seated in the room:
+  - **Host claim (200 🪙):** 50% mb-admin, 50% system. No mb-admin → 100% system.
+  - **Gifts in room:** 50% model, 25% mb-admin, 25% system. No mb-admin → 50/50 model/system.
+  - **Discounted private calls:** 50% model, 25% mb-admin, 25% system every tick (first minute + subsequent minutes). No mb-admin → default 50/50.
+  - MB-admin earnings tracked in a new `mb_admin_earnings_coins` field and shown on ModelDashboard.
+- Admin Panel gets a new "MB Admin" tab with pending/approved/rejected filters, one-click approve/reject with reason, and earnings displayed.
+
+## Feb-2026 iteration 12 (Multi-beam Set A) — DONE
 - **Viewer count actually works.** New `mb_presence` collection + `/heartbeat` (POST every 15 s) + `/leave_viewer` (POST on unmount) endpoints. `GET /multi_beam/rooms/{id}` recomputes viewer_count from presence rows updated in the last 30 s.
 - **Chat inside the room.** New `POST /multi_beam/rooms/{id}/chat` + `GET .../chat` endpoints. Backend fires WS `mb_chat` to all users + models. Frontend renders a scrollable chat panel below the tile grid.
 - **Model mic/cam toggle** on `ModelMultiBeam.jsx` — `track.setEnabled()` for both mic and camera; buttons `mb-model-mute` and `mb-model-cam`.
