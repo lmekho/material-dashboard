@@ -2889,7 +2889,12 @@ async def model_decline_call(call_id: str, m=Depends(current_model)):
     refund = call.get("coins_billed", 0)
     if refund > 0:
         await db.users.update_one({"id": call["user_id"]}, {"$inc": {"coins": refund}})
-        await db.models.update_one({"id": call["model_id"]}, {"$inc": {"total_earnings_coins": -int(refund * MODEL_SHARE)}})
+        # If this call had a Multi-beam Admin cut, claw it back proportionally so nobody keeps a windfall
+        if call.get("mb_admin_id"):
+            await db.models.update_one({"id": call["model_id"]}, {"$inc": {"total_earnings_coins": -int(refund * MODEL_SHARE)}})
+            await db.models.update_one({"id": call["mb_admin_id"]}, {"$inc": {"mb_admin_earnings_coins": -int(refund * 0.25)}})
+        else:
+            await db.models.update_one({"id": call["model_id"]}, {"$inc": {"total_earnings_coins": -int(refund * MODEL_SHARE)}})
     await db.calls.update_one({"id": call_id}, {"$set": {"status": "declined", "ended_at": now_iso(), "ended_reason": "model_declined"}})
     call["status"] = "declined"
     await _set_model_busy(call["model_id"], False)
