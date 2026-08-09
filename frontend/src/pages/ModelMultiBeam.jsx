@@ -6,6 +6,7 @@ import { joinAgoraAsAudience, joinAgoraChannel } from "@/lib/agora";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import IncomingCallModal from "@/components/IncomingCallModal";
 import { playRingtone } from "@/lib/ringtone";
+import ViewerListDrawer from "@/components/ViewerListDrawer";
 import {
   ArrowLeft, Broadcast, Crown, Star, Users, Microphone, MicrophoneSlash,
   Camera, CameraSlash, Check, X, HandWaving, SignOut,
@@ -46,6 +47,7 @@ export default function ModelMultiBeam() {
   const onStageRef = useRef(false);
   const ringStopRef = useRef(null);
   const [incoming, setIncoming] = useState(null);
+  const [showViewers, setShowViewers] = useState(false);
   const sessionIdRef = useRef(`mbmod-${Math.random().toString(36).slice(2)}`);
 
   const hostSlot = useMemo(() => (room?.slots || []).find((s) => s.kind === "host"), [room]);
@@ -310,7 +312,17 @@ export default function ModelMultiBeam() {
   const toggleCam = async () => {
     const s = agoraRef.current;
     if (!s?.camTrack) return;
-    try { await s.camTrack.setEnabled(camOff); } catch {}
+    const turningOn = camOff;
+    try {
+      await s.camTrack.setEnabled(turningOn);
+      if (turningOn) {
+        // Re-play the local track after re-enable (Agora doesn't repaint automatically)
+        // Try admin tile first (for seated mb-admin), then model slot tile
+        const key = isSeatedAdmin ? "admin" : (mySlot?.slot_index ?? null);
+        const el = key !== null ? tilesRef.current[key] : null;
+        if (el && s.camTrack) { el.innerHTML = ""; s.camTrack.play(el); }
+      }
+    } catch (e) { console.warn("[mbmod] toggleCam failed", e); }
     setCamOff(!camOff);
   };
 
@@ -408,9 +420,13 @@ export default function ModelMultiBeam() {
           <ArrowLeft size={18} />
         </button>
         <h1 className="font-display font-black text-lg flex-1">{room.name}</h1>
-        <span data-testid="mb-viewer-count" className="text-white/50 text-xs flex items-center gap-1">
+        <button
+          data-testid="mb-model-viewer-count"
+          onClick={() => setShowViewers(true)}
+          className="text-white/80 text-xs flex items-center gap-1 bg-white/5 rounded-full px-2 py-1 hover:text-white"
+        >
           <Users size={14} weight="duotone" /> {room.viewer_count}
-        </span>
+        </button>
       </header>
 
       {/* Host + Admin row (compact) */}
@@ -543,49 +559,59 @@ export default function ModelMultiBeam() {
         </div>
       )}
 
-      {/* Chat */}
-      <div className="px-3 mt-2">
-        <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-2">
-          <div ref={chatFeedRef} data-testid="mb-model-chat-feed" className="h-40 overflow-y-auto space-y-1 mb-2 pr-1">
-            {chatMsgs.length === 0 ? (
-              <p className="text-white/30 text-xs text-center py-6">Chat is quiet — say hi 👋</p>
-            ) : chatMsgs.map((m) => (
-              <div key={m.id} className="flex items-start gap-1.5 group">
-                <span className={`text-[11px] font-black shrink-0 ${m.from_role === "model" ? "text-[#FF2A9D]" : "text-[#F59E0B]"}`}>{m.from_name}:</span>
-                <span className="text-white/80 text-[11px] break-words flex-1">{m.text}</span>
-                {isSeatedAdmin && m.from_role === "user" && m.from_id !== me?.id && (
-                  <div className="opacity-0 group-hover:opacity-100 flex gap-1 shrink-0">
-                    <button
-                      data-testid={`mb-mod-mute-user-${m.from_id}`}
-                      onClick={() => muteUser(m.from_id, m.from_name)}
-                      className="text-[9px] px-1.5 py-0.5 rounded bg-yellow-500 text-black font-bold"
-                    >mute</button>
-                    <button
-                      data-testid={`mb-mod-ban-user-${m.from_id}`}
-                      onClick={() => banUser(m.from_id, m.from_name)}
-                      className="text-[9px] px-1.5 py-0.5 rounded bg-red-600 text-white font-bold"
-                    >ban</button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-          <div className="flex items-center gap-2">
-            <input
-              data-testid="mb-model-chat-input"
-              value={chatText}
-              onChange={(e) => setChatText(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && sendChat()}
-              placeholder="Say something…"
-              className="flex-1 h-9 bg-black/40 border border-white/15 rounded-full px-3 text-white text-sm outline-none focus:border-[#FF2A9D]"
-            />
-            <button
-              data-testid="mb-model-chat-send"
-              onClick={sendChat}
-              className="h-9 px-4 rounded-full brand-gradient text-white text-xs font-black"
-            >Send</button>
-          </div>
-        </div>
+      {/* Transparent chat overlay — matches user side + Live/Private-call style */}
+      <div
+        ref={chatFeedRef}
+        className="px-3 mt-2 max-h-[35vh] overflow-y-auto space-y-1 pr-1"
+        style={{ WebkitMaskImage: "linear-gradient(to bottom, transparent, black 30%)", maskImage: "linear-gradient(to bottom, transparent, black 30%)" }}
+        data-testid="mb-model-chat-feed"
+      >
+        {chatMsgs.length === 0 ? null : chatMsgs.slice(-40).map((m) => (
+          m.kind === "system_join" ? (
+            <div key={m.id} className="text-xs">
+              <span className="inline-block rounded-full px-2 py-0.5 backdrop-blur-sm bg-[#00E676]/20 text-[#00E676] font-bold">
+                👋 {m.from_name} joined
+              </span>
+            </div>
+          ) : (
+            <div key={m.id} className="text-xs flex items-start gap-1 group">
+              <span className="inline-block max-w-full rounded-full px-2 py-0.5 backdrop-blur-sm bg-black/40">
+                <span className={`font-bold ${m.from_role === "model" ? "text-[#FF2A9D]" : "text-[#F59E0B]"}`}>{m.from_name}</span>
+                <span className="text-white/90 ml-2 break-words">{m.text}</span>
+              </span>
+              {isSeatedAdmin && m.from_role === "user" && m.from_id !== me?.id && (
+                <div className="opacity-0 group-hover:opacity-100 flex gap-1 shrink-0">
+                  <button
+                    data-testid={`mb-mod-mute-user-${m.from_id}`}
+                    onClick={() => muteUser(m.from_id, m.from_name)}
+                    className="text-[9px] px-1.5 py-0.5 rounded bg-yellow-500 text-black font-bold"
+                  >mute</button>
+                  <button
+                    data-testid={`mb-mod-ban-user-${m.from_id}`}
+                    onClick={() => banUser(m.from_id, m.from_name)}
+                    className="text-[9px] px-1.5 py-0.5 rounded bg-red-600 text-white font-bold"
+                  >ban</button>
+                </div>
+              )}
+            </div>
+          )
+        ))}
+      </div>
+
+      <div className="fixed bottom-16 left-3 right-3 z-20 flex items-center gap-2 max-w-lg mx-auto">
+        <input
+          data-testid="mb-model-chat-input"
+          value={chatText}
+          onChange={(e) => setChatText(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && sendChat()}
+          placeholder="Say something…"
+          className="flex-1 h-11 bg-black/50 backdrop-blur-md border border-white/20 rounded-full px-4 text-white text-sm outline-none focus:border-[#FF2A9D]"
+        />
+        <button
+          data-testid="mb-model-chat-send"
+          onClick={sendChat}
+          className="h-11 px-4 rounded-full brand-gradient text-white text-xs font-black"
+        >Send</button>
       </div>
 
       {/* Bottom action bar */}
@@ -647,6 +673,7 @@ export default function ModelMultiBeam() {
       </div>
 
       <IncomingCallModal call={incoming} onAccept={acceptIncoming} onDecline={declineIncoming} />
+      <ViewerListDrawer open={showViewers} onClose={() => setShowViewers(false)} roomId={roomId} />
     </div>
   );
 }

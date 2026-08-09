@@ -471,22 +471,45 @@ export default function ModelDashboard() {
                 Live room entry fee (coins)
               </label>
               <Input
-                data-testid="profile-live-entry-price" type="number" min="10" step="10"
+                data-testid="profile-live-entry-price" type="number" min="0" max="1000" step="10"
                 value={me.live_entry_price ?? 100}
                 onChange={async (e) => {
-                  const v = parseInt(e.target.value) || 100;
+                  const v = Math.max(0, Math.min(1000, parseInt(e.target.value) || 0));
                   setMe((m) => ({ ...m, live_entry_price: v }));
                 }}
                 onBlur={async (e) => {
-                  const v = Math.max(parseInt(e.target.value) || 100, 10);
+                  const v = Math.max(0, Math.min(1000, parseInt(e.target.value) || 0));
                   const { data } = await api.patch("/model/me", { live_entry_price: v });
                   setMe(data);
-                  toast.success(`Live entry set to ${v} coins`);
+                  toast.success(v === 0 ? "Live is now FREE to enter" : `Live entry set to ${v} coins`);
                 }}
                 className="mt-2 bg-black/40 border-white/10 text-white h-11"
               />
               <p className="text-white/40 text-[11px] mt-1">
-                One-time fee for viewers to enter your live broadcast. You earn 50%.
+                One-time fee for viewers to enter your live broadcast (0 = FREE, max 1000). You earn 50%.
+              </p>
+            </div>
+            <div>
+              <label className="text-white/50 text-xs uppercase tracking-widest font-bold">
+                "Take private" flat fee (coins)
+              </label>
+              <Input
+                data-testid="profile-take-private-fee" type="number" min="0" max="10000" step="50"
+                value={me.take_private_fee ?? 0}
+                onChange={(e) => {
+                  const v = Math.max(0, Math.min(10000, parseInt(e.target.value) || 0));
+                  setMe((m) => ({ ...m, take_private_fee: v }));
+                }}
+                onBlur={async (e) => {
+                  const v = Math.max(0, Math.min(10000, parseInt(e.target.value) || 0));
+                  const { data } = await api.patch("/model/me", { take_private_fee: v });
+                  setMe(data);
+                  toast.success(v === 0 ? "No take-private fee" : `Take-private fee: ${v} coins`);
+                }}
+                className="mt-2 bg-black/40 border-white/10 text-white h-11"
+              />
+              <p className="text-white/40 text-[11px] mt-1">
+                One-time bonus a viewer pays to pull you OUT of your live into a private call (0 = disabled, max 10000). You earn 50%.
               </p>
             </div>
             <div className="flex items-center justify-between p-3 bg-black/40 rounded-xl">

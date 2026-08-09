@@ -10,6 +10,7 @@ import {
   Camera, CameraSlash, PaperPlaneRight,
 } from "@phosphor-icons/react";
 import GiftDrawer from "@/components/GiftDrawer";
+import ViewerListDrawer from "@/components/ViewerListDrawer";
 
 /**
  * Multi-beam room — chromeless full-screen page.
@@ -32,6 +33,7 @@ export default function MultiBeamRoom() {
   const [chatText, setChatText] = useState("");
   const [muted, setMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
+  const [showViewers, setShowViewers] = useState(false);
   const [nowTick, setNowTick] = useState(Date.now()); // for client-side slot expiry
   const [banned, setBanned] = useState(null);          // set if backend banned us
   const [textMuted, setTextMuted] = useState(false);
@@ -210,7 +212,19 @@ export default function MultiBeamRoom() {
   const toggleCam = async () => {
     const s = agoraRef.current;
     if (!s?.camTrack) return;
-    try { await s.camTrack.setEnabled(camOff); } catch {}
+    const turningOn = camOff; // camOff=true means current state is OFF, we're turning ON
+    try {
+      await s.camTrack.setEnabled(turningOn);
+      if (turningOn) {
+        // Re-play the local track into the host tile — Agora doesn't auto-repaint
+        // after setEnabled(true), leaving a black tile.
+        const hostEl = tilesRef.current["host"];
+        if (hostEl && s.camTrack) {
+          hostEl.innerHTML = "";
+          s.camTrack.play(hostEl);
+        }
+      }
+    } catch (e) { console.warn("[mb] toggleCam failed", e); }
     setCamOff(!camOff);
   };
 
@@ -264,9 +278,13 @@ export default function MultiBeamRoom() {
           <ArrowLeft size={18} />
         </button>
         <h1 className="font-display font-black text-base flex-1 truncate">{room.name}</h1>
-        <span data-testid="mb-viewer-count" className="text-white/50 text-xs flex items-center gap-1">
+        <button
+          data-testid="mb-viewer-count"
+          onClick={() => setShowViewers(true)}
+          className="text-white/80 text-xs flex items-center gap-1 hover:text-white bg-white/5 rounded-full px-2 py-1"
+        >
           <Users size={14} weight="duotone" /> {room.viewer_count}
-        </span>
+        </button>
       </header>
 
       {/* Video grid — scrollable region */}
@@ -360,12 +378,20 @@ export default function MultiBeamRoom() {
         data-testid="mb-chat-feed"
       >
         {chatMsgs.length === 0 ? null : chatMsgs.slice(-40).map((m) => (
-          <div key={m.id} className="text-xs">
-            <span className={`inline-block max-w-full rounded-full px-2 py-0.5 backdrop-blur-sm bg-black/40`}>
-              <span className={`font-bold ${m.from_role === "model" ? "text-[#FF2A9D]" : "text-[#F59E0B]"}`}>{m.from_name}</span>
-              <span className="text-white/90 ml-2 break-words">{m.text}</span>
-            </span>
-          </div>
+          m.kind === "system_join" ? (
+            <div key={m.id} className="text-xs">
+              <span className="inline-block rounded-full px-2 py-0.5 backdrop-blur-sm bg-[#00E676]/20 text-[#00E676] font-bold">
+                👋 {m.from_name} joined
+              </span>
+            </div>
+          ) : (
+            <div key={m.id} className="text-xs">
+              <span className={`inline-block max-w-full rounded-full px-2 py-0.5 backdrop-blur-sm bg-black/40`}>
+                <span className={`font-bold ${m.from_role === "model" ? "text-[#FF2A9D]" : "text-[#F59E0B]"}`}>{m.from_name}</span>
+                <span className="text-white/90 ml-2 break-words">{m.text}</span>
+              </span>
+            </div>
+          )
         ))}
       </div>
 
@@ -442,6 +468,8 @@ export default function MultiBeamRoom() {
         gifts={gifts}
         onSend={doGift}
       />
+
+      <ViewerListDrawer open={showViewers} onClose={() => setShowViewers(false)} roomId={roomId} />
     </div>
   );
 }

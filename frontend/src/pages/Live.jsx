@@ -27,11 +27,19 @@ export default function Live() {
       event.type === "live_started" ||
       event.type === "live_ended" ||
       event.type === "busy_state" ||
-      event.type === "presence"
+      event.type === "presence" ||
+      event.type?.startsWith("mb_")
     ) {
       load();
     }
   });
+
+  // Re-poll every 15s so occupancy/viewer counts on the Multi-beam cards stay fresh
+  // even when we don't get an explicit WS event.
+  useEffect(() => {
+    const t = setInterval(load, 15000);
+    return () => clearInterval(t);
+  }, [load]);
 
   const requestPrivate = async (modelId) => {
     try {
@@ -53,36 +61,65 @@ export default function Live() {
 
       {/* Multi-beam rooms — always at the top */}
       <div className="grid grid-cols-2 gap-3 px-3 mb-3">
-        {mbRooms.map((r) => (
-          <button
-            key={r.id}
-            data-testid={`mb-card-${r.id}`}
-            onClick={() => nav(`/app/multi_beam/${r.id}`)}
-            className="relative rounded-2xl overflow-hidden aspect-[3/4] bg-gradient-to-br from-[#FF2A9D]/25 via-[#7A1FA2]/20 to-[#0b0b12] border border-[#FF2A9D]/40 text-left"
-          >
-            <div className="absolute top-2 left-2 flex items-center gap-1 bg-[#FF2A9D] text-white text-[10px] font-black px-2 py-0.5 rounded-full">
-              MULTI-BEAM
-            </div>
-            <div className="absolute top-2 right-2 flex items-center gap-1 text-white/80 text-[10px]">
-              👥 {r.viewer_count}
-            </div>
-            <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/80 to-transparent">
-              <p className="font-display font-black text-white text-lg leading-tight">{r.name}</p>
-              <p className="text-white/70 text-xs mt-0.5">
-                {r.occupied_model_slots}/6 on stage · Tap to join
-              </p>
-            </div>
-            {/* Tiny model preview strip */}
-            <div className="absolute inset-x-3 top-16 grid grid-cols-3 gap-1 opacity-90">
-              {Array.from({ length: 6 }).map((_, i) => {
-                const s = (r.slots || []).find((x) => x.kind === "model" && x.slot_index === i);
-                return (
-                  <div key={i} className={`aspect-square rounded-md ${s ? "bg-[#FF2A9D]/40 border border-[#FF2A9D]" : "bg-white/[0.04] border border-white/10"}`} />
-                );
-              })}
-            </div>
-          </button>
-        ))}
+        {mbRooms.map((r) => {
+          const adminSlot = (r.slots || []).find((x) => x.kind === "admin");
+          const modelsOnStage = (r.slots || []).filter((x) => x.kind === "model");
+          return (
+            <button
+              key={r.id}
+              data-testid={`mb-card-${r.id}`}
+              onClick={() => nav(`/app/multi_beam/${r.id}`)}
+              className="relative rounded-2xl overflow-hidden aspect-[3/4] bg-gradient-to-br from-[#FF2A9D]/25 via-[#7A1FA2]/20 to-[#0b0b12] border border-[#FF2A9D]/40 text-left"
+            >
+              {adminSlot?.occupant?.avatar_url && (
+                <img
+                  src={adminSlot.occupant.avatar_url}
+                  alt=""
+                  className="absolute inset-0 w-full h-full object-cover opacity-50"
+                />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
+              <div className="absolute top-2 left-2 flex items-center gap-1 bg-[#FF2A9D] text-white text-[10px] font-black px-2 py-0.5 rounded-full">
+                MULTI-BEAM
+              </div>
+              <div className="absolute top-2 right-2 flex items-center gap-1 bg-black/60 backdrop-blur-sm text-white/90 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                👥 {r.viewer_count || 0}
+              </div>
+              {adminSlot?.occupant && (
+                <div className="absolute inset-x-3 top-9 flex items-center gap-2 bg-black/50 backdrop-blur-sm rounded-full py-1 px-2">
+                  <img
+                    src={adminSlot.occupant.avatar_url}
+                    alt=""
+                    className="w-6 h-6 rounded-full object-cover border-2 border-[#F59E0B]"
+                  />
+                  <span className="text-[10px] font-black text-[#F59E0B] truncate">Hosted by {adminSlot.occupant.display_name}</span>
+                </div>
+              )}
+              <div className="absolute inset-x-0 bottom-0 p-3">
+                <p className="font-display font-black text-white text-lg leading-tight">{r.name}</p>
+                <p className="text-white/80 text-xs mt-0.5">
+                  {modelsOnStage.length}/6 on stage · Tap to join
+                </p>
+              </div>
+              {/* Model preview strip — live avatars when someone's on stage */}
+              <div className="absolute inset-x-3 bottom-14 grid grid-cols-6 gap-1">
+                {Array.from({ length: 6 }).map((_, i) => {
+                  const s = modelsOnStage.find((x) => x.slot_index === i);
+                  return (
+                    <div
+                      key={i}
+                      className={`aspect-square rounded-md overflow-hidden ${s ? "border border-[#FF2A9D]" : "bg-white/[0.05] border border-white/10"}`}
+                    >
+                      {s?.occupant?.photo_url ? (
+                        <img src={s.occupant.photo_url} alt="" className="w-full h-full object-cover" />
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </button>
+          );
+        })}
       </div>
 
       <div className="grid grid-cols-2 gap-3 px-3">

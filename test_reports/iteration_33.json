@@ -1,0 +1,35 @@
+{
+  "summary": "Iter-33 (GoMeet iteration 19 — Live/Multi-beam/Take-Private) fully verified. NEW backend suite /app/backend/tests/test_iteration33.py = 11/11 GREEN covering: PATCH /model/me clamp for live_entry_price 0..1000 (high & low), take_private_fee 0..10000 (high & low); POST /calls/start returns 409 with 'broadcasting live' when model.is_live=True; POST /live/{id}/private_request charges take_private_fee+first_min (500+240=740), flips is_live→false + is_busy→true, and broadcasts live_ended to viewer WS clients; POST /live/{id}/private_request with take_private_fee=0 charges only 240; POST /live/{id}/join succeeds for a user with 0 coins when entry_price=0 (FREE); mb_heartbeat inserts system_join on FRESH session, is idempotent on same session_id, and yields a distinct system_join for a NEW session; GET /multi_beam/rooms/{id}/viewers returns {users, models, total} with id+display_name+avatar_url each. Regression on iter-31 (8/8 GREEN) — no breakage in the mb_* broadcast plumbing. FRONTEND playwright verified end-to-end: profile-call button label flips to 'Watch Live' when model.is_live=True and clicking it (through confirm dialog) navigates to /app/live/{model_id}; on LiveRoom the live-take-private button is visible with the take_fee badge '500🪙'; on /app/multi_beam/multi-beam-1 the mb-viewer-count in header is a button that opens mb-viewer-drawer with mb-viewer-tab-users + mb-viewer-tab-models rendering correct counts (Users 0 / Models 1) and the Mally row visible under Models. system_join pills render in the transparent chat overlay. Data-testids are correctly wired via template literals `mb-viewer-tab-${k}`.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ModelProfile.jsx", "issue": "The 'Watch Live' button is disabled when a live model is also is_busy or !is_online. Line 212: `disabled={model.is_busy || !model.is_online}` should be gated by !model.is_live so a live model is always joinable (currently a stale is_busy=true from a prior private call makes 'Watch Live' un-clickable — reproduced during setup).", "selector": "[data-testid=\"profile-call\"]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration33.py",
+    "/app/test_reports/pytest/iter33.xml",
+    "/app/test_reports/pytest/iter33_regr_iter31.xml"
+  ],
+  "action_items": [
+    "Consider fixing ModelProfile.jsx line 212: `disabled={!model.is_live && (model.is_busy || !model.is_online)}` so a live model is always joinable even if her is_busy flag is stale.",
+    "No admin/cleanup endpoint for stale active calls; long-running preview environments accumulate is_busy=true state. Consider a nightly sweep or make call heartbeat expiry-driven."
+  ],
+  "critical_code_review_comments": [
+    "server.py is now ~5000 lines. Extract multi-beam (routes + helpers, ~900+ lines) into a separate module — flagged repeatedly.",
+    "mb_heartbeat still does an extra find_one before the upsert to decide `is_new`. Use update_one(..., upsert=True).raw_result.get('upserted') for one round-trip.",
+    "mb_list_viewers issues N+1 DB queries (one users find_one + one models find_one per presence row). For a large room this is O(N). Batch with $in.",
+    "ModelProfile.jsx `disabled` prop does not account for is_live — user is bounced into 'Watch Live' text but the button is inert if is_busy is stale. Minor but user-visible."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration33.py (NEW — 11 tests, all green)"
+  ],
+  "success_rate": {"backend": "100% (11/11 new + 8/8 iter31 regression)", "frontend": "100% on all in-scope flows visually + testid-verified"},
+  "test_credentials": "demo@gomeet.com/Demo@123 · mally@gomeet.com/Model@123 · isil@gomeet.com/Model@123 · bebel@gomeet.com/Model@123",
+  "seed_data_creation": "test_iteration33 autouse module fixture resets mb_presence/mb_chat for room multi-beam-1, resets isil.is_live/is_busy/session flags and take_private_fee=0 + live_entry_price=20 + private_price_per_min=240, tops demo.coins to 100000. Fixture leaves state clean at teardown. Also patched demo/isil during playwright run (isil is_busy=false, ended stale calls) — no other seed data introduced.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "iter-33 backend suite must be run with `-o addopts=''` to disable pytest-xdist (parallel workers race on the shared demo user coin balance). All new testids introduced: live-take-private, profile-call (label switch), profile-live-entry-price, profile-take-private-fee, mb-viewer-count, mb-model-viewer-count, mb-viewer-drawer, mb-viewer-drawer-close, mb-viewer-tab-users, mb-viewer-tab-models. Reuse ViewerListDrawer testids for future room-viewer flows. The ModelProfile disable-when-live is a known UX bug flagged to main agent — worth addressing before deep-testing the take-private happy path from a stale-state account."
+}

@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import {
-  ArrowLeft, PaperPlaneRight, Gift, Users, Coins, Heart, Broadcast,
+  ArrowLeft, PaperPlaneRight, Gift, Users, Coins, Heart, Broadcast, Lock,
 } from "@phosphor-icons/react";
 import { useAuth } from "@/context/AuthContext";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
@@ -424,6 +424,31 @@ export default function LiveRoom() {
           className="w-12 h-12 rounded-full bg-[#FF2A9D]/25 backdrop-blur-md border border-[#FF2A9D]/50 grid place-items-center active:scale-90 transition-transform"
         >
           <Heart size={20} weight="fill" className="text-[#FF2A9D]" />
+        </button>
+        <button
+          data-testid="live-take-private"
+          onClick={async () => {
+            const takeFee = session.model?.take_private_fee || 0;
+            const perMin = session.model?.private_price_per_min || 240;
+            const total = takeFee + perMin;
+            const desc = takeFee > 0
+              ? `Take ${session.model?.name} PRIVATE?\n\n• ${takeFee} 🪙 one-time take fee\n• Then ${perMin} 🪙 /min\n\nYou'll be charged ${total} 🪙 now to start.`
+              : `Take ${session.model?.name} PRIVATE?\n\n• ${perMin} 🪙 /min\n\nYou'll be charged ${perMin} 🪙 now for the first minute.`;
+            if (!window.confirm(desc)) return;
+            try {
+              const { data } = await api.post(`/live/${modelId}/private_request`);
+              toast.success("Taking her private…");
+              sessionStorage.setItem(`gm_agora_${data.id}`, JSON.stringify(data.agora));
+              nav(`/app/call/${data.id}`);
+            } catch (e) { toast.error(e.response?.data?.detail || "Failed to take private"); }
+          }}
+          className="w-12 h-12 rounded-full bg-[#00E676] grid place-items-center shadow-lg relative"
+          title="Take private"
+        >
+          <Lock size={20} weight="fill" className="text-black" />
+          {(session.model?.take_private_fee || 0) > 0 && (
+            <span className="absolute -top-1 -right-1 bg-black text-[8px] font-black text-white rounded-full px-1 py-0.5">{session.model.take_private_fee}🪙</span>
+          )}
         </button>
         <button
           data-testid="live-gift"

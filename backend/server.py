@@ -694,6 +694,7 @@ class ModelUpdateIn(BaseModel):
     bio: Optional[str] = None
     languages: Optional[List[str]] = None
     private_price_per_min: Optional[int] = None
+    take_private_fee: Optional[int] = None  # flat coin cost for a viewer to pull the model out of a live into private
     photo_url: Optional[str] = None
     tags: Optional[List[str]] = None
     is_online: Optional[bool] = None
@@ -1500,7 +1501,11 @@ async def admin_delete_model(model_id: str, _=Depends(require_admin)):
 async def admin_update_model(model_id: str, body: dict, _=Depends(require_admin)):
     body.pop("id", None); body.pop("_id", None)
     if "private_price_per_min" in body:
-        body["private_price_per_min"] = min(int(body["private_price_per_min"]), 240)
+        body["private_price_per_min"] = max(1, min(int(body["private_price_per_min"]), 240))
+    if "live_entry_price" in body:
+        body["live_entry_price"] = max(0, min(int(body["live_entry_price"]), 1000))
+    if "take_private_fee" in body:
+        body["take_private_fee"] = max(0, min(int(body["take_private_fee"]), 10000))
     await db.models.update_one({"id": model_id}, {"$set": body})
     m = await db.models.find_one({"id": model_id}, {"_id": 0})
     return m
@@ -1926,9 +1931,13 @@ async def model_me(m=Depends(current_model)):
 @api.patch("/model/me")
 async def model_update_me(body: ModelUpdateIn, m=Depends(current_model)):
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
-    # Enforce max private price
+    # Enforce sane bounds on model-settable prices
     if "private_price_per_min" in updates:
-        updates["private_price_per_min"] = min(int(updates["private_price_per_min"]), 240)
+        updates["private_price_per_min"] = max(1, min(int(updates["private_price_per_min"]), 240))
+    if "live_entry_price" in updates:
+        updates["live_entry_price"] = max(0, min(int(updates["live_entry_price"]), 1000))
+    if "take_private_fee" in updates:
+        updates["take_private_fee"] = max(0, min(int(updates["take_private_fee"]), 10000))
     if updates:
         await db.models.update_one({"id": m["id"]}, {"$set": updates})
     doc = await db.models.find_one({"id": m["id"]}, {"_id": 0, "password_hash": 0})
@@ -2724,6 +2733,8 @@ async def start_call(body: CallStartIn, user=Depends(current_user)):
         raise HTTPException(404, "Model not found")
     if not model.get("is_online"):
         raise HTTPException(400, "Model is offline")
+    if model.get("is_live"):
+        raise HTTPException(409, f"{model.get('name', 'Model')} is broadcasting live — join her live and take her private from there")
     if model.get("is_busy"):
         raise HTTPException(409, f"{model.get('name', 'Model')} is currently in another call. Please try again shortly.")
     if await _is_blocked(body.model_id, user["id"]):
@@ -3082,33 +3093,59 @@ async def live_sessions():
     docs = await db.models.find({"is_live": True}, {"_id": 0, "password_hash": 0}).to_list(50)
     return docs
 
+async def _end_live_session(model_id: str, reason: str = "ended"):
+    """End a model's live broadcast: flip flags, close the session, kick every viewer."""
+    m = await db.models.find_one({"id": model_id})
+    if not m or not m.get("is_live"):
+        return
+    sid = m.get("live_session_id")
+    if sid:
+        await db.live_sessions.update_one({"id": sid}, {"$set": {"status": "ended", "ended_at": now_iso(), "end_reason": reason}})
+        sess = await db.live_sessions.find_one({"id": sid}, {"_id": 0}) or {}
+        for vid in sess.get("viewers", []):
+            await manager.send_to_user(vid, {"type": "live_ended", "model_id": model_id, "reason": reason})
+    await db.models.update_one({"id": model_id}, {"$set": {"is_live": False, "live_session_id": None, "live_channel": None}})
+    await manager.broadcast_users({"type": "live_ended", "model_id": model_id, "reason": reason})
+
+
 @api.post("/live/{model_id}/private_request")
 async def private_request(model_id: str, user=Depends(current_user)):
+    """
+    Pull the model OUT of her live broadcast into a private 1:1 call.
+    Cost = flat `take_private_fee` (set by the model, default 0) + first minute at her per-minute rate.
+    Ends the live for all other viewers as soon as she accepts.
+    """
     await _ensure_user_active(user)
     model = await db.models.find_one({"id": model_id})
     if not model:
         raise HTTPException(404, "Model not found")
     if model.get("is_busy"):
         raise HTTPException(409, f"{model.get('name', 'Model')} is currently in another call")
-    price = model.get("private_price_per_min", 240)
-    if user.get("coins", 0) < price:
-        raise HTTPException(402, f"Need at least {price} coins for private show")
+    take_fee = max(0, int(model.get("take_private_fee") or 0))
+    price = int(model.get("private_price_per_min", 240))
+    total_upfront = take_fee + price
+    if user.get("coins", 0) < total_upfront:
+        raise HTTPException(402, f"Need at least {total_upfront} coins to take {model.get('name','model')} private ({take_fee} take fee + {price} first min)")
     call = {
         "id": str(uuid.uuid4()),
         "user_id": user["id"],
         "model_id": model_id,
-        "kind": "private",
+        "kind": "private_from_live",
         "rate_per_min": price,
+        "take_private_fee": take_fee,
         "status": "live",
-        "coins_billed": price,
+        "coins_billed": total_upfront,
         "started_at": now_iso(),
         "last_billed_at": int(time.time()),
         "channel": f"priv-{uuid.uuid4().hex[:12]}",
     }
-    await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -price}})
-    await db.models.update_one({"id": model_id}, {"$inc": {"total_earnings_coins": int(price * MODEL_SHARE)}})
+    await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -total_upfront}})
+    await db.models.update_one({"id": model_id}, {"$inc": {"total_earnings_coins": int(total_upfront * MODEL_SHARE)}})
     await db.calls.insert_one(call); call.pop("_id", None)
     await _set_model_busy(model_id, True)
+    # End the live NOW so other viewers get kicked out. If the model later declines,
+    # she can start a new live via /model/live/toggle.
+    await _end_live_session(model_id, reason="taken_private")
     uid = int(str(uuid.uuid4().int)[:9])
     call["agora"] = {
         "app_id": os.environ.get("AGORA_APP_ID", ""),
@@ -3117,13 +3154,13 @@ async def private_request(model_id: str, user=Depends(current_user)):
         "channel": call["channel"],
     }
     # 🔔 CRITICAL: notify the model so she leaves her broadcast + joins the private channel.
-    # Without this the user's Agora session sits alone in the priv-* channel → BLACK SCREEN.
     await manager.send_to_model(model_id, {
         "type": "incoming_call",
         "call_id": call["id"],
         "channel": call["channel"],
-        "kind": "private",
+        "kind": "private_from_live",
         "rate_per_min": price,
+        "take_private_fee": take_fee,
         "caller": {
             "id": user["id"],
             "display_name": user.get("display_name"),
@@ -3133,7 +3170,7 @@ async def private_request(model_id: str, user=Depends(current_user)):
     if not await is_model_ws_connected(model_id):
         await send_push_to_user(model_id,
             title=f"🔒 Private show request · {user.get('display_name') or 'A viewer'}",
-            body=f"{price} coins/min · Tap to accept",
+            body=f"{take_fee} take fee + {price} coins/min · Tap to accept",
             data={"type": "incoming_call", "call_id": call["id"]},
         )
     return call
@@ -4215,6 +4252,33 @@ async def mb_heartbeat(room_id: str, body: MBHeartbeatIn, authorization: Optiona
         cutoff = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
         count = await db.mb_presence.count_documents({"room_id": room_id, "last_seen": {"$gte": cutoff}})
         await manager.broadcast_all({"type": "mb_viewer_count", "room_id": room_id, "viewer_count": count})
+        # Announce the join in chat (system message) — mirrors the "X joined" toast in Live rooms
+        display_name = None
+        role = None
+        if subject_id:
+            u = await db.users.find_one({"id": subject_id}, {"_id": 0, "display_name": 1})
+            if u:
+                display_name = u.get("display_name")
+                role = "user"
+            else:
+                mm = await db.models.find_one({"id": subject_id}, {"_id": 0, "name": 1})
+                if mm:
+                    display_name = mm.get("name")
+                    role = "model"
+        if display_name:
+            join_msg = {
+                "id": str(uuid.uuid4()),
+                "type": "mb_chat",
+                "kind": "system_join",
+                "room_id": room_id,
+                "from_id": subject_id,
+                "from_name": display_name,
+                "from_role": role or "user",
+                "text": f"{display_name} joined the room",
+                "created_at": now_iso(),
+            }
+            await db.mb_chat.insert_one({**join_msg, "system": True})
+            await manager.broadcast_all(join_msg)
     return {"ok": True}
 
 
@@ -4226,6 +4290,29 @@ async def mb_leave_viewer(room_id: str, body: MBHeartbeatIn):
         count = await db.mb_presence.count_documents({"room_id": room_id, "last_seen": {"$gte": cutoff}})
         await manager.broadcast_all({"type": "mb_viewer_count", "room_id": room_id, "viewer_count": count})
     return {"ok": True}
+
+
+@api.get("/multi_beam/rooms/{room_id}/viewers")
+async def mb_list_viewers(room_id: str):
+    """Return all currently-present users + models in this multi-beam room, split by role."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
+    rows = await db.mb_presence.find({"room_id": room_id, "last_seen": {"$gte": cutoff}}, {"_id": 0}).to_list(500)
+    seen_ids = set()
+    users = []
+    models = []
+    for r in rows:
+        sid = r.get("subject_id")
+        if not sid or sid in seen_ids:
+            continue
+        seen_ids.add(sid)
+        u = await db.users.find_one({"id": sid}, {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1})
+        if u:
+            users.append(u)
+            continue
+        m = await db.models.find_one({"id": sid}, {"_id": 0, "id": 1, "name": 1, "photo_url": 1})
+        if m:
+            models.append({"id": m["id"], "display_name": m.get("name"), "avatar_url": m.get("photo_url")})
+    return {"users": users, "models": models, "total": len(users) + len(models)}
 
 
 class MBChatIn(BaseModel):

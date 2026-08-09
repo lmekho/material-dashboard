@@ -199,6 +199,12 @@ export default function ModelProfile() {
         <button
           data-testid="profile-call"
           onClick={() => {
+            if (model.is_live) {
+              if (window.confirm(`${model.name} is broadcasting live. Join her live room to watch or take her private?`)) {
+                nav(`/app/live/${modelId}`);
+              }
+              return;
+            }
             if (model.is_busy) { toast.error(`${model.name} is in another call — try again in a bit`); return; }
             if (!model.is_online) { toast.error(`${model.name} is offline`); return; }
             nav(`/app/call/new/${modelId}`);
@@ -207,7 +213,7 @@ export default function ModelProfile() {
           className="flex-[2] h-12 rounded-full brand-gradient text-white font-black flex items-center justify-center gap-2 shadow-lg disabled:opacity-50"
         >
           <VideoCamera size={20} weight="fill" />
-          {model.is_busy ? "Busy" : !model.is_online ? "Offline" : "Start Video Call"}
+          {model.is_live ? "Watch Live" : model.is_busy ? "Busy" : !model.is_online ? "Offline" : "Start Video Call"}
         </button>
       </div>
 
