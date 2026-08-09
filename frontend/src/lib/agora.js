@@ -177,41 +177,54 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
     /**
      * Turn the OUTGOING camera on/off in a way remote peers can see.
      *
-     * Off:
-     *   1. Set canvas pipeline `paused=true` → draw loop paints black frames
-     *      into the published canvas stream (so remote peers see BLACK, not a
-     *      frozen last-frame).
-     *   2. Pause the source `<video>` element and `setEnabled(false)` the raw
-     *      camera track (kills the camera LED / saves battery).
-     *   3. `client.unpublish(publishedTrack)` so remotes get an immediate
-     *      `user-unpublished` event.
+     * The chain is:  rawCam → MediaStreamTrack → MediaStream → <video>.srcObject
+     *              → canvas draws from <video> → captureStream() → publishedTrack
      *
-     * On:
-     *   1. `setEnabled(true)` the raw camera track and call `video.play()` to
-     *      resume capturing frames into the pipeline.
-     *   2. Wait for a fresh frame (`loadeddata` or 400 ms timeout) so the
-     *      canvas is drawing real camera pixels — NOT a stale black frame —
-     *      before we tell remotes to resubscribe.
-     *   3. Unpause the draw loop and force `client.unpublish` +
-     *      `client.publish` so every remote peer receives a fresh
-     *      `user-published` event and resumes rendering.
+     * The trap is that on Chromium (esp. Android + prod builds) once the raw
+     * MediaStreamTrack has been disabled the `<video>` element stops delivering
+     * frames to the canvas, and re-enabling the track alone does NOT resume
+     * frame delivery — the browser has released its decoder pipeline. So on
+     * "on" we must (a) re-enable the raw cam, (b) hand the `<video>` element
+     * a FRESH MediaStream that contains the (now-enabled) MediaStreamTrack,
+     * (c) `.play()` and await a real frame, (d) unpause the canvas draw loop,
+     * and (e) unpublish + republish so remote peers get a fresh
+     * `user-published` event and resubscribe.
      */
     setCameraOn: async (on) => {
       if (canvasPipeline) {
         const cp = canvasPipeline;
         if (on) {
-          try { await cp.rawCam?.setEnabled?.(true); } catch {}
+          // 1) Re-enable raw camera track
+          try { await cp.rawCam?.setEnabled?.(true); } catch (e) { console.warn("[agora] rawCam.setEnabled(true) failed", e); }
+          // 2) 🔑 Re-attach the fresh MediaStreamTrack to the <video> element.
+          //    Without this, the video element stays "frozen" from the point
+          //    it was paused / the track was disabled — canvas therefore
+          //    draws the same stale frame forever.
+          try {
+            const freshMst = cp.rawCam?.getMediaStreamTrack?.();
+            if (freshMst) {
+              cp.video.srcObject = new MediaStream([freshMst]);
+            }
+          } catch (e) { console.warn("[agora] re-attach srcObject failed", e); }
+          // 3) Kick the video element into playback and wait for a real frame
           try { await cp.video?.play?.(); } catch {}
           await new Promise((resolve) => {
-            const t = setTimeout(resolve, 400);
+            const t = setTimeout(resolve, 500);
             const cb = () => { clearTimeout(t); try { cp.video.removeEventListener("loadeddata", cb); } catch {} resolve(); };
             try { cp.video?.addEventListener?.("loadeddata", cb); } catch { clearTimeout(t); resolve(); }
           });
+          // 4) Give the canvas 2 extra frames so the first republish frame is
+          //    guaranteed to be a real camera pixel and not a stale black
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          // 5) Unpause the draw loop (canvas now draws camera again)
           cp.paused = false;
+          // 6) Force unpublish + republish so remote peers get a fresh
+          //    `user-published` event and resubscribe
           try { await client.unpublish(cp.publishedTrack); } catch {}
           await new Promise((r) => setTimeout(r, 120));
           try { await client.publish(cp.publishedTrack); } catch (e) { console.warn("[agora] republish failed", e); }
         } else {
+          // Off: paint black on canvas, pause <video>, disable raw cam, unpublish
           cp.paused = true;
           try { cp.video?.pause?.(); } catch {}
           try { await cp.rawCam?.setEnabled?.(false); } catch {}
