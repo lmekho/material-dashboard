@@ -4400,9 +4400,10 @@ async def mb_claim_slot(room_id: str, body: MBClaimIn, request: Request, authori
 async def mb_leave(room_id: str, kind: Optional[str] = None, authorization: Optional[str] = Header(None)):
     """
     Release slots owned by the caller in this room.
-    Optional `kind` query param ('model' | 'host' | 'admin') restricts to a single slot type,
-    which lets clients (e.g. ModelMultiBeam) release only their model slot without accidentally
-    dropping a 6-hour admin seat on page nav.
+    Optional `kind` query param ('model' | 'host' | 'admin') restricts to a single slot type.
+
+    Special case: if the caller was seated in the admin slot, leaving the admin slot AUTO-ENDS the
+    entire room (kicks everyone, expires pending stage requests, broadcasts `mb_room_ended`).
     """
     if not authorization:
         raise HTTPException(401, "Not authenticated")
@@ -4411,6 +4412,17 @@ async def mb_leave(room_id: str, kind: Optional[str] = None, authorization: Opti
         subject_id = payload["sub"]
     except Exception:
         raise HTTPException(401, "Bad token")
+    # Detect an admin-seat departure BEFORE any deletes
+    admin_slot = await db.multi_beam_slots.find_one({"room_id": room_id, "kind": "admin", "occupant_id": subject_id})
+    admin_leaving = bool(admin_slot) and (kind in (None, "admin"))
+    if admin_leaving:
+        await db.multi_beam_slots.delete_many({"room_id": room_id})
+        await db.mb_slot_requests.update_many(
+            {"room_id": room_id, "status": "pending"},
+            {"$set": {"status": "expired"}},
+        )
+        await manager.broadcast_users({"type": "mb_room_ended", "room_id": room_id, "reason": "admin_left"})
+        return {"released": 1, "room_ended": True}
     q = {"room_id": room_id, "occupant_id": subject_id}
     if kind in ("model", "host", "admin"):
         q["kind"] = kind

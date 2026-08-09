@@ -1057,6 +1057,7 @@ function GiftsBreakdown() {
 
 function MBAdminBadge() {
   const [status, setStatus] = useState(null);
+  const [liveRooms, setLiveRooms] = useState([]);
   const [applying, setApplying] = useState(false);
   const [note, setNote] = useState("");
   const [showNote, setShowNote] = useState(false);
@@ -1067,8 +1068,16 @@ function MBAdminBadge() {
       const { data } = await api.get("/model/mb_admin/status");
       setStatus(data);
     } catch { setStatus({ status: "none" }); }
+    try {
+      const { data } = await api.get("/multi_beam/rooms");
+      setLiveRooms(data || []);
+    } catch { setLiveRooms([]); }
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 20000); // refresh every 20s so newly-hosted rooms appear
+    return () => clearInterval(t);
+  }, []);
 
   const apply = async () => {
     setApplying(true);
@@ -1096,8 +1105,45 @@ function MBAdminBadge() {
   const s = status.status;
   const earned = status.earnings_coins || 0;
 
+  // Regardless of mb-admin status, show every currently-hosted room so regular
+  // models can jump in as viewers (and request a stage slot). mb-admins get an
+  // unfiltered list from the backend, so filter to only truly-hosted rooms here.
+  const hostedRooms = (liveRooms || []).filter(
+    (r) => r.has_admin === true || (r.slots || []).some((s) => s.kind === "admin")
+  );
+  const liveRoomsPanel = hostedRooms.length > 0 ? (
+    <div data-testid="mb-live-rooms" className="mt-3 space-y-2">
+      {hostedRooms.map((r) => {
+        const adminSlot = (r.slots || []).find((x) => x.kind === "admin");
+        return (
+          <button
+            key={r.id}
+            data-testid={`mb-live-card-${r.id}`}
+            onClick={() => nav(`/model/multi_beam/${r.id}`)}
+            className="w-full rounded-2xl bg-gradient-to-r from-[#FF2A9D]/20 via-[#7A1FA2]/15 to-black border border-[#FF2A9D]/40 p-3 flex items-center gap-3 text-left"
+          >
+            <div className="relative shrink-0">
+              <img
+                src={adminSlot?.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${r.id}`}
+                alt=""
+                className="w-12 h-12 rounded-2xl object-cover"
+              />
+              <span className="absolute -bottom-1 -right-1 bg-red-500 text-white text-[8px] font-black rounded-full px-1.5 py-0.5 animate-pulse">LIVE</span>
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="font-black text-white truncate">{r.name}</p>
+              <p className="text-white/60 text-[11px] truncate">Hosted by {adminSlot?.occupant?.display_name || "Admin"} · {r.viewer_count || 0} viewers</p>
+            </div>
+            <span className="text-white/50 text-xs">Join →</span>
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+
+  let adminCard;
   if (s === "approved") {
-    return (
+    adminCard = (
       <div data-testid="mb-admin-approved-panel" className="mt-3 rounded-2xl bg-gradient-to-r from-[#F59E0B]/15 to-[#7A1FA2]/15 border border-[#F59E0B]/30 p-3">
         <div className="flex items-center justify-between gap-2 mb-2">
           <div>
@@ -1120,9 +1166,8 @@ function MBAdminBadge() {
         </div>
       </div>
     );
-  }
-  if (s === "pending") {
-    return (
+  } else if (s === "pending") {
+    adminCard = (
       <div data-testid="mb-admin-pending" className="mt-3 rounded-2xl bg-black/40 border border-white/10 p-3">
         <p className="text-white/80 text-xs">
           <span className="font-black text-[#F59E0B]">Multi-beam Admin application under review.</span>{" "}
@@ -1130,9 +1175,8 @@ function MBAdminBadge() {
         </p>
       </div>
     );
-  }
-  if (s === "rejected") {
-    return (
+  } else if (s === "rejected") {
+    adminCard = (
       <div data-testid="mb-admin-rejected" className="mt-3 rounded-2xl bg-red-900/20 border border-red-500/30 p-3">
         <p className="text-red-300 text-xs font-bold mb-1">Application not approved</p>
         {status.reject_reason && <p className="text-white/60 text-[11px] mb-2">Reason: {status.reject_reason}</p>}
@@ -1146,27 +1190,35 @@ function MBAdminBadge() {
         )}
       </div>
     );
-  }
-  // none
-  return (
-    <div data-testid="mb-admin-none" className="mt-3 rounded-2xl bg-black/30 border border-white/10 p-3">
-      <div className="flex items-center justify-between gap-2 mb-1">
-        <div>
-          <p className="text-white font-black text-sm">Become a Multi-beam Admin</p>
-          <p className="text-white/50 text-[11px]">Earn a % share every time users tip/pay in your room</p>
+  } else {
+    // none
+    adminCard = (
+      <div data-testid="mb-admin-none" className="mt-3 rounded-2xl bg-black/30 border border-white/10 p-3">
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <div>
+            <p className="text-white font-black text-sm">Become a Multi-beam Admin</p>
+            <p className="text-white/50 text-[11px]">Earn a % share every time users tip/pay in your room</p>
+          </div>
+          {!showNote && (
+            <button
+              data-testid="mb-admin-apply-btn"
+              onClick={() => setShowNote(true)}
+              className="h-9 px-3 rounded-full brand-gradient text-white font-black text-xs"
+            >Apply</button>
+          )}
         </div>
-        {!showNote && (
-          <button
-            data-testid="mb-admin-apply-btn"
-            onClick={() => setShowNote(true)}
-            className="h-9 px-3 rounded-full brand-gradient text-white font-black text-xs"
-          >Apply</button>
+        {showNote && (
+          <ApplyForm note={note} setNote={setNote} applying={applying} onSubmit={apply} />
         )}
       </div>
-      {showNote && (
-        <ApplyForm note={note} setNote={setNote} applying={applying} onSubmit={apply} />
-      )}
-    </div>
+    );
+  }
+
+  return (
+    <>
+      {liveRoomsPanel}
+      {adminCard}
+    </>
   );
 }
 

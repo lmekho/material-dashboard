@@ -98,8 +98,26 @@ export default function ModelMultiBeam() {
     beat();
     const t = setInterval(beat, 15000);
     const sid = sessionIdRef.current;
+    // Fire /leave via sendBeacon on tab close so an admin leaving auto-ends the room
+    const onBeforeUnload = () => {
+      try {
+        const url = `${api.defaults.baseURL}/multi_beam/rooms/${roomId}/leave`;
+        const token = localStorage.getItem("gm_token") || "";
+        const blob = new Blob([JSON.stringify({ token })], { type: "application/json" });
+        // sendBeacon can't set Authorization header — the backend gracefully handles missing token as 401.
+        // We fall back to a synchronous fetch keepalive so the token is delivered.
+        fetch(url, {
+          method: "POST",
+          keepalive: true,
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: "{}",
+        }).catch(() => {});
+      } catch {}
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
     return () => {
       clearInterval(t);
+      window.removeEventListener("beforeunload", onBeforeUnload);
       api.post(`/multi_beam/rooms/${roomId}/leave_viewer`, { session_id: sid }).catch(() => {});
       // Only release the MODEL slot on unmount — never the admin/host seat, which the
       // model has explicit-release paths for. Guards against StrictMode double-invoke
@@ -372,7 +390,17 @@ export default function ModelMultiBeam() {
   return (
     <div className="min-h-screen bg-[#0b0b12] text-white pb-40">
       <header className="sticky top-0 z-30 backdrop-blur-md bg-black/40 px-3 py-2 flex items-center gap-2 border-b border-white/10">
-        <button data-testid="mb-model-back" onClick={() => nav("/model/dashboard")} className="w-9 h-9 grid place-items-center rounded-full hover:bg-white/10">
+        <button
+          data-testid="mb-model-back"
+          onClick={async () => {
+            if (isSeatedAdmin) {
+              if (!window.confirm("Leave the Multi-beam room? This will end the room for everyone.")) return;
+              try { await api.post(`/multi_beam/rooms/${roomId}/leave?kind=admin`); } catch {}
+            }
+            nav("/model/dashboard");
+          }}
+          className="w-9 h-9 grid place-items-center rounded-full hover:bg-white/10"
+        >
           <ArrowLeft size={18} />
         </button>
         <h1 className="font-display font-black text-lg flex-1">{room.name}</h1>

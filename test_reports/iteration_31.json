@@ -1,0 +1,29 @@
+{
+  "summary": "Iter-30 (2 new user-reported issues) verified fixed. Backend: NEW test_iteration30_admin_auto_end.py (10/10) + regression across iter-26/27/27req/28/29 (76/76) = 86/86 backend tests GREEN. Frontend: all 4 flows pass — (1) isil pre-claim dashboard shows mb-admin-none + apply-btn, NO mb-live-rooms panel; (2) after curl-mally-claim, isil dashboard auto-refreshes within 20s and shows mb-live-card-multi-beam-1 → clicking navigates to /model/multi_beam/multi-beam-1; (3) mally dashboard shows mb-live-rooms with ONLY room1 card (room2 correctly filtered out because it has no seated admin) AND mb-admin-approved-panel with Take-Admin buttons; (4) mally → /model/multi_beam/multi-beam-1 → mb-model-back → window.confirm accepted → nav to /model/dashboard, backend anon /multi_beam/rooms==[] (slots wiped), and mally can immediately reclaim admin with 200 (no 409). Small FE fix applied by me: ModelDashboard MBAdminBadge now filters liveRooms by has_admin===true so mb-admins (who get the unfiltered list from GET /multi_beam/rooms) don't see empty rooms in the live-rooms panel.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_iteration30_admin_auto_end.py",
+    "/app/test_reports/pytest/iter30_auto_end.xml",
+    "/app/test_reports/pytest/iter30_regression.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is now 4896 lines. Multi-beam module (routes + helpers ~900 lines) really should be extracted to /app/backend/multi_beam.py — every new iteration is layering on a monolith that is expensive to review.",
+    "mb_leave endpoint decodes JWT inline (same pattern as mb_get_rooms). Extract a shared `optional_auth` / `required_auth` dependency to DRY up ~5 endpoints.",
+    "beforeunload handler uses fetch(keepalive:true) with Authorization header — good, but the sendBeacon branch in the code comment is misleading. Consider removing the dead comment lines about sendBeacon since we deliberately don't use it.",
+    "ModelMultiBeam back button uses window.confirm — inconsistent with the rest of the app which uses shadcn Dialogs (already flagged in iter-30 review).",
+    "GET /multi_beam/rooms returns ALL rooms to mb-admins (including empty ones) — the FE has to compensate by filtering. Consider adding a query param (?hosted_only=true) so the dashboard live-panel can request the filtered set instead of relying on client-side filter."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration30_admin_auto_end.py (NEW — 10 tests)",
+    "/app/frontend/src/pages/ModelDashboard.jsx (MBAdminBadge — filter liveRooms by has_admin so unhosted rooms don't render in the mb-live-rooms panel for mb-admins)"
+  ],
+  "success_rate": {"backend": "100% (86/86)", "frontend": "100% (4/4 flows verified)"},
+  "test_credentials": "mally@gomeet.com/Model@123 (mb_admin_status='approved' via reset fixture), isil@gomeet.com/Model@123 (regular model), bebel@gomeet.com/Model@123, demo@gomeet.com/Demo@123",
+  "seed_data_creation": "test_iteration30_admin_auto_end.py autouse fixture resets multi_beam_slots, mb_slot_requests, mb_room_bans, mb_room_mutes and sets mally.mb_admin_status='approved', isil.mb_admin_status=None. For the FE test I also ran the same reset via one-shot python. DB left clean after each run.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Multi-beam feature is now feature-complete through iter-30 (admin-leave auto-ends room + regular-model live-rooms panel on ModelDashboard). Total 86 stable backend tests across 6 files. Always run pytest with `-p no:xdist -o addopts=''`. New testids this iter: mb-live-rooms (panel container), mb-live-card-{room_id} (per-room card). ModelDashboard MBAdminBadge now filters `liveRooms` client-side by `has_admin===true` because GET /multi_beam/rooms returns ALL rooms to approved mb-admins (iter-29 behavior). ModelMultiBeam mb-model-back button triggers window.confirm and POSTs /leave?kind=admin when seated as admin (backend then auto-ends the room). beforeunload handler on ModelMultiBeam also fires /leave via fetch(keepalive:true) with Bearer header — pretty robust.",
+  "rca of the issue": "Root cause of the two reported bugs: (1) admin re-entry 409 — original mb_leave only deleted the caller's own slot rows; when an mb-admin closed the tab or navigated away, her admin slot doc lingered in db.multi_beam_slots and the next claim hit 409 'Admin slot already occupied'. Fix: mb_leave now detects when the caller's slot in the room is `kind==admin` and (a) wipes ALL slots for that room, (b) marks all pending mb_slot_requests expired, (c) broadcasts mb_room_ended. Returns {released:1, room_ended:true}. Verified: after mally POST /leave?kind=admin, db.multi_beam_slots.count({room:room1})==0 and mally re-POST /claim {kind:'admin'} → 200. (2) Regular models couldn't discover live multi-beam sessions — ModelDashboard only rendered the MB-admin badge for approved admins. Fix: MBAdminBadge now also polls GET /multi_beam/rooms every 20s and renders a `mb-live-rooms` panel above the admin card. Any model tapping a card navigates to /model/multi_beam/{id} and can then request a stage slot via the existing request_slot flow. My additional filter (has_admin===true) prevents the panel from showing empty rooms to mb-admins."
+}
