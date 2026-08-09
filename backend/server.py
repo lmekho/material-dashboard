@@ -4228,6 +4228,37 @@ async def mb_get_chat(room_id: str, limit: int = 50):
     return rows
 
 
+async def _mb_seat_model(room: dict, model_id: str):
+    """Seat a KYC-approved model into the first available multi-beam slot (60-s TTL)."""
+    room_id = room["id"]
+    m = await db.models.find_one({"id": model_id})
+    if not m or m.get("kyc_status") != "approved":
+        raise HTTPException(403, "Only KYC-approved models can be seated")
+    # Kick any existing slot this model has in ANY room
+    await db.multi_beam_slots.delete_many({"occupant_id": model_id, "kind": "model"})
+    taken = {s["slot_index"] async for s in db.multi_beam_slots.find({"room_id": room_id, "kind": "model"})}
+    idx = next((i for i in range(MB_MODEL_SLOTS) if i not in taken), None)
+    if idx is None:
+        raise HTTPException(409, "All model slots are taken — try again shortly")
+    expires = datetime.now(timezone.utc) + timedelta(seconds=MB_MODEL_SLOT_TTL_S)
+    uid = int(str(uuid.uuid4().int)[:9])
+    slot = {
+        "id": str(uuid.uuid4()),
+        "room_id": room_id,
+        "kind": "model",
+        "slot_index": idx,
+        "occupant_id": model_id,
+        "occupied_at": now_iso(),
+        "expires_at": expires.isoformat(),
+        "agora_uid": uid,
+    }
+    await db.multi_beam_slots.insert_one(slot)
+    slot.pop("_id", None)
+    slot["agora"] = _mb_agora_creds(room["channel"], uid)
+    await manager.broadcast_users({"type": "mb_slot_claimed", "room_id": room_id, "slot_index": idx})
+    return slot
+
+
 class MBClaimIn(BaseModel):
     kind: Literal["model", "host", "admin"]
 
@@ -4254,33 +4285,12 @@ async def mb_claim_slot(room_id: str, body: MBClaimIn, request: Request, authori
     except Exception:
         raise HTTPException(401, "Bad token")
     if body.kind == "model":
-        m = await db.models.find_one({"id": subject_id})
-        if not m or m.get("kyc_status") != "approved":
-            raise HTTPException(403, "Only KYC-approved models can claim a beam slot")
-        # Kick any existing slot this model has in ANY room
-        await db.multi_beam_slots.delete_many({"occupant_id": subject_id, "kind": "model"})
-        # Find an empty model slot 0..5
-        taken = {s["slot_index"] async for s in db.multi_beam_slots.find({"room_id": room_id, "kind": "model"})}
-        idx = next((i for i in range(MB_MODEL_SLOTS) if i not in taken), None)
-        if idx is None:
-            raise HTTPException(409, "All model slots taken — try again in a moment")
-        expires = datetime.now(timezone.utc) + timedelta(seconds=MB_MODEL_SLOT_TTL_S)
-        uid = int(str(uuid.uuid4().int)[:9])
-        slot = {
-            "id": str(uuid.uuid4()),
-            "room_id": room_id,
-            "kind": "model",
-            "slot_index": idx,
-            "occupant_id": subject_id,
-            "occupied_at": now_iso(),
-            "expires_at": expires.isoformat(),
-            "agora_uid": uid,
-        }
-        await db.multi_beam_slots.insert_one(slot)
-        slot.pop("_id", None)
-        slot["agora"] = _mb_agora_creds(room["channel"], uid)
-        await manager.broadcast_users({"type": "mb_slot_claimed", "room_id": room_id, "slot_index": idx})
-        return slot
+        # If a Multi-beam Admin is seated in this room, direct claims are BLOCKED — the
+        # model must request a slot via /request_slot which the admin then approves.
+        mb_admin_id = await _mb_admin_for_room(room_id)
+        if mb_admin_id:
+            raise HTTPException(403, "A Multi-beam Admin is on stage — use POST /multi_beam/rooms/{id}/request_slot to request approval")
+        return await _mb_seat_model(room, subject_id)
     if body.kind == "host":
         # Must be a user (not a model) and must have >= 200 coins. Kicks previous host.
         u = await db.users.find_one({"id": subject_id, "coins": {"$gte": MB_HOST_COST_COINS}})
@@ -4506,6 +4516,137 @@ async def mb_invite_private(room_id: str, model_id: str, user=Depends(current_us
         "channel": channel,
     }
     return {"call_id": call_id, "channel": channel, "agora": user_agora, "coins": updated["coins"]}
+
+
+# ---------- Multi-beam: Request-to-Stage flow ----------
+
+@api.post("/multi_beam/rooms/{room_id}/request_slot")
+async def mb_request_slot(room_id: str, m=Depends(current_model)):
+    """
+    Model requests a Multi-beam grid slot.
+    - If NO Multi-beam Admin is seated in this room, we fall back to instant seating.
+    - If an MB Admin IS seated, we create a pending request the admin can approve/reject.
+    """
+    room = await db.multi_beam_rooms.find_one({"id": room_id})
+    if not room:
+        raise HTTPException(404, "Room not found")
+    if m.get("kyc_status") != "approved":
+        raise HTTPException(403, "Only KYC-approved models can request a slot")
+    # Already on-stage?
+    existing_slot = await db.multi_beam_slots.find_one({"room_id": room_id, "kind": "model", "occupant_id": m["id"]})
+    if existing_slot:
+        raise HTTPException(409, "You're already on stage in this room")
+
+    mb_admin_id = await _mb_admin_for_room(room_id)
+    if not mb_admin_id:
+        slot = await _mb_seat_model(room, m["id"])
+        return {"seated": True, "slot": slot}
+
+    # Free slot check up-front so we don't queue useless requests
+    taken = {s["slot_index"] async for s in db.multi_beam_slots.find({"room_id": room_id, "kind": "model"})}
+    if len([i for i in range(MB_MODEL_SLOTS) if i not in taken]) == 0:
+        raise HTTPException(409, "All model slots are taken — try again shortly")
+
+    # Deduplicate — one pending request per model per room
+    pending = await db.mb_slot_requests.find_one({"room_id": room_id, "model_id": m["id"], "status": "pending"})
+    if pending:
+        return {"pending": True, "request_id": pending["id"]}
+
+    req = {
+        "id": str(uuid.uuid4()),
+        "room_id": room_id,
+        "model_id": m["id"],
+        "model_name": m.get("name"),
+        "model_photo_url": m.get("photo_url"),
+        "status": "pending",
+        "created_at": now_iso(),
+        "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat(),
+    }
+    await db.mb_slot_requests.insert_one(req); req.pop("_id", None)
+    await manager.send_to_model(mb_admin_id, {"type": "mb_slot_request", "room_id": room_id, "request": req})
+    await manager.broadcast_users({"type": "mb_slot_request_created", "room_id": room_id})
+    return {"pending": True, "request_id": req["id"]}
+
+
+@api.get("/multi_beam/rooms/{room_id}/slot_requests")
+async def mb_list_slot_requests(room_id: str, m=Depends(current_model)):
+    """Only the seated Multi-beam Admin of this room can see pending requests."""
+    mb_admin_id = await _mb_admin_for_room(room_id)
+    if mb_admin_id != m["id"]:
+        raise HTTPException(403, "Only the seated Multi-beam Admin can view requests")
+    rows = await db.mb_slot_requests.find(
+        {"room_id": room_id, "status": "pending"}, {"_id": 0}
+    ).sort("created_at", 1).to_list(50)
+    # Filter out expired
+    now_dt = datetime.now(timezone.utc)
+    fresh = []
+    for r in rows:
+        try:
+            exp = datetime.fromisoformat(r["expires_at"].replace("Z", "+00:00"))
+            if exp <= now_dt:
+                await db.mb_slot_requests.update_one({"id": r["id"]}, {"$set": {"status": "expired"}})
+                continue
+        except Exception:
+            pass
+        fresh.append(r)
+    return fresh
+
+
+@api.post("/multi_beam/rooms/{room_id}/slot_requests/{request_id}/approve")
+async def mb_approve_slot_request(room_id: str, request_id: str, m=Depends(current_model)):
+    mb_admin_id = await _mb_admin_for_room(room_id)
+    if mb_admin_id != m["id"]:
+        raise HTTPException(403, "Only the seated Multi-beam Admin can approve requests")
+    req = await db.mb_slot_requests.find_one({"id": request_id, "room_id": room_id})
+    if not req:
+        raise HTTPException(404, "Request not found")
+    if req.get("status") != "pending":
+        raise HTTPException(409, f"Request already {req.get('status')}")
+    room = await db.multi_beam_rooms.find_one({"id": room_id})
+    try:
+        slot = await _mb_seat_model(room, req["model_id"])
+    except HTTPException as e:
+        await db.mb_slot_requests.update_one({"id": request_id}, {"$set": {"status": "rejected", "reject_reason": e.detail}})
+        raise
+    await db.mb_slot_requests.update_one(
+        {"id": request_id},
+        {"$set": {"status": "approved", "approved_at": now_iso(), "approved_by": m["id"]}},
+    )
+    await manager.send_to_model(req["model_id"], {"type": "mb_slot_approved", "room_id": room_id, "slot": slot})
+    await manager.broadcast_users({"type": "mb_slot_request_resolved", "room_id": room_id})
+    return {"approved": True, "slot": slot}
+
+
+class MBRejectSlotIn(BaseModel):
+    reason: Optional[str] = ""
+
+
+@api.post("/multi_beam/rooms/{room_id}/slot_requests/{request_id}/reject")
+async def mb_reject_slot_request(room_id: str, request_id: str, body: MBRejectSlotIn, m=Depends(current_model)):
+    mb_admin_id = await _mb_admin_for_room(room_id)
+    if mb_admin_id != m["id"]:
+        raise HTTPException(403, "Only the seated Multi-beam Admin can reject requests")
+    req = await db.mb_slot_requests.find_one({"id": request_id, "room_id": room_id})
+    if not req:
+        raise HTTPException(404, "Request not found")
+    if req.get("status") != "pending":
+        raise HTTPException(409, f"Request already {req.get('status')}")
+    await db.mb_slot_requests.update_one(
+        {"id": request_id},
+        {"$set": {"status": "rejected", "reject_reason": (body.reason or "").strip()[:200], "rejected_at": now_iso()}},
+    )
+    await manager.send_to_model(req["model_id"], {"type": "mb_slot_rejected", "room_id": room_id, "reason": body.reason or ""})
+    await manager.broadcast_users({"type": "mb_slot_request_resolved", "room_id": room_id})
+    return {"rejected": True}
+
+
+@api.get("/multi_beam/rooms/{room_id}/my_request")
+async def mb_my_slot_request(room_id: str, m=Depends(current_model)):
+    """Model checks the status of her own pending request in this room."""
+    req = await db.mb_slot_requests.find_one(
+        {"room_id": room_id, "model_id": m["id"], "status": "pending"}, {"_id": 0}
+    )
+    return req or {"status": "none"}
 
 
 # ---------- Safety sweeper: auto-clear stuck busy models ----------

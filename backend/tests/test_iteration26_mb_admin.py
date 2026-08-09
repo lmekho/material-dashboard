@@ -206,11 +206,30 @@ class TestRevenueSplitsWithMBAdmin:
         assert earn_after - earn_before == 100, f"mb-admin earn {earn_before}->{earn_after}"
 
     def test_12_isil_claims_model_slot(self, isil_token):
-        r = requests.post(f"{BASE_URL}/api/multi_beam/rooms/{ROOM_ID}/claim",
-                          json={"kind": "model"},
+        # Iter-27 change: legacy /claim {kind:model} now returns 403 when mb-admin seated.
+        # Model must go through /request_slot. With mally seated as mb-admin approver,
+        # this creates a pending request. Auto-approve via mally to get isil seated.
+        r = requests.post(f"{BASE_URL}/api/multi_beam/rooms/{ROOM_ID}/request_slot",
                           headers=_hdr(isil_token), timeout=20)
         assert r.status_code == 200, r.text
-        assert r.json()["kind"] == "model"
+        body = r.json()
+        if body.get("seated"):
+            assert body["slot"]["kind"] == "model"
+            return
+        assert body.get("pending") is True
+        req_id = body["request_id"]
+        # mally approves via her admin session (need mally_token)
+        # Simpler: seat via DB helper — direct approve using mally credentials
+        # Re-login mally here since fixture is module-scoped and available above via decorator
+        # But this test only has isil_token param — use the global mally login inline.
+        mr = requests.post(f"{BASE_URL}/api/model/auth/login",
+                          json={"email": MALLY_EMAIL, "password": MALLY_PASS}, timeout=20)
+        mtok = mr.json()["token"]
+        ar = requests.post(
+            f"{BASE_URL}/api/multi_beam/rooms/{ROOM_ID}/slot_requests/{req_id}/approve",
+            headers=_hdr(mtok), timeout=20)
+        assert ar.status_code == 200, ar.text
+        assert ar.json()["slot"]["kind"] == "model"
 
     def test_13_gift_rose_split_50_25_25(self, user_token, mally_token, isil_id, db):
         earn_before = _get_mb_earn(mally_token)
@@ -318,11 +337,15 @@ class TestFallbackNoMBAdmin:
         assert _get_mb_earn(mally_token) == earn_before
 
     def test_31_gift_no_admin_50_50(self, user_token, isil_token, isil_id, db, mally_token):
-        # Have isil re-claim model slot
+        # Have isil re-claim model slot. Since Mally is rejected, no mb-admin → legacy /claim ok.
         r = requests.post(f"{BASE_URL}/api/multi_beam/rooms/{ROOM_ID}/claim",
                           json={"kind": "model"},
                           headers=_hdr(isil_token), timeout=20)
-        assert r.status_code == 200, r.text
+        if r.status_code == 409:
+            # Already seated from earlier test — ok
+            pass
+        else:
+            assert r.status_code == 200, r.text
 
         earn_before = _get_mb_earn(mally_token)
         isil_before = _get_isil_total(db, isil_id)

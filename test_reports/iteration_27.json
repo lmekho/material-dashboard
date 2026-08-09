@@ -1,0 +1,56 @@
+{
+  "summary": "Iter-27 (Multi-beam Request-to-Stage) tested end-to-end. BACKEND: created /app/backend/tests/test_iteration27_request_slot.py with 15 tests — all PASS. Covers (1) NO mb-admin → /request_slot auto-seats isil with slot.kind='model', valid slot_index, agora creds, DB slot persisted; (2) mally approved+seated as mb-admin, isil /request_slot → {pending:true, request_id}, NO slot doc yet; (3) duplicate /request_slot returns SAME request_id (dedupe); (4) mally GET /slot_requests returns row with model_id, model_name, status=pending; non-admin bebel GET returns 403; (5) legacy POST /claim {kind:'model'} with mb-admin seated returns 403 with 'request_slot' hint; (6) mally approve → {approved:true, slot:{kind:'model',occupant_id=isil}}, slot exists in DB, request status flipped to 'approved'; (7) reject flow with reason, bebel /my_request returns {status:'none'}; (8) all-slots-full → /request_slot returns 409 up-front. FRONTEND: Isil viewer flow ✓ — 8-tile grid (mb-model-host-tile, mb-model-admin-tile, mb-model-slot-0..5), chat input/send, mb-model-request-slot bottom bar. Click Request Slot with NO admin → she gets seated instantly, mb-model-timer starts at 57s, mb-model-mute + mb-model-cam + mb-model-leave-stage all appear. Bebel pending flow ✓ — with mally seated as admin, Request Slot flips bottom bar to mb-model-pending ('Waiting for Admin approval…'). ALSO fixed 4 tests in iter-26 that were legitimately broken by the new spec (legacy /claim {kind:model} → 403 when admin seated); all 14 iter-26 tests now pass again with the fix. BLOCKER: mb-admin cannot see mb-admin-requests-panel via /model/multi_beam/:roomId — see rca below.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "ModelMultiBeam.jsx",
+        "issue": "useEffect cleanup at line 82-86 unconditionally calls POST /multi_beam/rooms/{roomId}/leave on unmount. Due to React.StrictMode dev double-invoke, this fires on the FIRST mount (mount → cleanup → mount). The /leave endpoint (server.py L4368) deletes ALL slots owned by the current model — INCLUDING her admin slot. Effect: an approved mb-admin who navigates to /model/multi_beam/multi-beam-1 is instantly kicked from the admin slot before the UI paints. mb-admin-requests-panel therefore never renders (admin tile flips back to 'No admin host'). In production (no StrictMode), the bug still manifests every time the admin navigates AWAY from the room — she loses her 6-hour admin seat unintentionally.",
+        "selector": "mb-admin-requests-panel",
+        "priority": "CRITICAL"
+      }
+    ],
+    "integration_issues": [
+      {
+        "flow": "MB-Admin approve request via UI",
+        "issue": "Cannot reach the approve/reject UI because the admin is auto-kicked on page mount (see above). Backend approve/reject endpoints themselves work fine (verified via curl + pytest).",
+        "affected_selectors": ["mb-admin-requests-panel", "mb-req-approve-<id>", "mb-req-reject-<id>"]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration27_request_slot.py",
+    "/app/backend/tests/test_iteration26_mb_admin.py",
+    "/app/test_reports/pytest/iter27_results.xml"
+  ],
+  "action_items": [
+    "FIX ModelMultiBeam.jsx unmount cleanup: only call POST /leave when the model is currently on stage as kind='model' (guard with `if (mySlot && mySlot.kind === 'model')`). Do NOT auto-release the admin slot on page navigation — admin has an explicit 6-hour TTL and its own explicit release path.",
+    "OPTIONAL: tighten backend /multi_beam/rooms/{room_id}/leave to only delete kind='model' slots by default, and add an explicit /leave_admin endpoint. Admin seat release should require deliberate action.",
+    "OPTIONAL: guard the cleanup against StrictMode dev double-invoke using a mount-count ref (only run cleanup on real unmount)."
+  ],
+  "critical_code_review_comments": [
+    "ModelMultiBeam.jsx line 85 — /leave call is a foot-gun: it silently invalidates the mb-admin's 6h seat whenever the model navigates. Combined with StrictMode this is an immediate blocker in dev and a subtle UX bug in prod.",
+    "server.py L4368 /leave endpoint's DELETE-ALL semantic (`{room_id, occupant_id}`) makes it impossible for the client to release only one kind of slot. Consider adding a `kind` query param.",
+    "server.py is now 4703 lines — MultiBeam module (~700 lines) should really be extracted into /app/backend/multi_beam.py.",
+    "test_iteration27_request_slot.py depends on module-scoped state ordering (isil auto-seat → leave → pending) — kept intentional for realism but relies on default pytest test order. If iter-27 test file grows, split into more focused modules with explicit fixtures.",
+    "iter-26 test_12 (isil_claims_model_slot via /claim) was broken by the new spec — updated to use /request_slot + admin approve path. Any future test iteration that adds a model to the multi-beam grid while an mb-admin is seated MUST use /request_slot, not /claim."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration27_request_slot.py (new — 15 tests)",
+    "/app/backend/tests/test_iteration26_mb_admin.py (test_12 + test_31 patched for new spec)"
+  ],
+  "success_rate": {
+    "backend": "100% (15/15 iter-27 + 14/14 iter-26)",
+    "frontend": "80% — viewer layout ✓, model auto-seat ✓, model pending state ✓, chat input/send ✓; mb-admin approve/reject panel ✗ (blocked by /leave-on-unmount bug)"
+  },
+  "test_credentials": "mally@gomeet.com/Model@123, isil@gomeet.com/Model@123, bebel@gomeet.com/Model@123, admin@gomeet.com/Admin@123",
+  "seed_data_creation": "Test suite resets Mally's mb_admin_status + wipes multi_beam_slots and mb_slot_requests on setUp and tearDown (autouse module fixture). Frontend flow used a live setup: pytest test_10_approve_mally_as_mb_admin left Mally approved; frontend browser sessions used curl to (a) claim admin slot as Mally and (b) create bebel's pending request before opening the browser.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Backend endpoints are all solid — 15 iter-27 + 14 iter-26 pass with -o addopts='' (serial). Run with REACT_APP_BACKEND_URL exported OR keep the load_dotenv('/app/frontend/.env') line at the top. The ONLY remaining issue is the frontend /leave-on-unmount bug in ModelMultiBeam.jsx — once E1 guards that cleanup, retest the mb-admin approve path via the UI (Mally login → /model/multi_beam/multi-beam-1 → mb-admin-requests-panel visible → mb-req-approve-<id> click → bebel gets mb_slot_approved WS + timer starts).",
+  "rca of the issue": "REPRODUCTION: 1) Set mally.mb_admin_status='approved' + POST /api/multi_beam/rooms/multi-beam-1/claim {kind:'admin'} as mally → admin slot inserted in DB (verified). 2) Have bebel POST /request_slot → pending row created (verified). 3) Login as mally in browser, navigate to /model/multi_beam/multi-beam-1. Observed: within 200ms of page load the network log shows `POST /api/multi_beam/rooms/multi-beam-1/leave` — Mally's admin slot is deleted, admin tile flips to 'No admin host', mb-admin-requests-panel disappears (or never renders). ROOT CAUSE: ModelMultiBeam.jsx L82-86 registers a useEffect cleanup that always calls /leave. Because /app/frontend/src/index.js wraps <App/> in React.StrictMode (L18-22), React dev double-invokes effects (mount → cleanup → mount) so the cleanup runs during the initial render pass. server.py L4368 then does `db.multi_beam_slots.delete_many({room_id, occupant_id})` which nukes the admin row. MITIGATION: (a) In ModelMultiBeam.jsx wrap the /leave call in `if (mySlotRef.current?.kind === 'model')` — use a ref because state changes between mount/cleanup aren't observed. (b) OR pass ?kind=model as a query and have the backend filter. (c) OR guard against StrictMode's double-invoke using a mount-count ref."
+}
