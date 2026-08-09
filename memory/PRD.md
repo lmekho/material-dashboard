@@ -8,6 +8,13 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 18 (Multi-beam live-broadcast fan-out fixes) — DONE (Feb 10 2026)
+- **Viewer-count ticker updates live for everyone.** `mb_heartbeat` now detects fresh sessions and broadcasts `mb_viewer_count` via `broadcast_all`; `mb_leave_viewer` does the same on departure. Existing 15-s refreshes no longer spam the ws. Frontend WS handlers in both `MultiBeamRoom.jsx` and `ModelMultiBeam.jsx` update `room.viewer_count` in place.
+- **Models now receive Multi-beam room-state events.** New `manager.broadcast_all()` helper fans out to BOTH user AND model connections. All Multi-beam WS events (`mb_slot_claimed`, `mb_slot_released`, `mb_host_changed`, `mb_admin_changed`, `mb_room_ended`, `mb_slot_request_created`, `mb_slot_request_resolved`, `mb_gift`, `mb_viewer_count`) switched from `broadcast_users` (users-only) to `broadcast_all`.
+  - Fixes: when user takes model to private call, other viewers (including models) now see her tile disappear immediately.
+  - Fixes: when mb-admin ends the room, models in the room now get kicked out (previously only users did).
+- Testing agent iteration 32: **94/94 backend pass** + WS-driven live-update verified 2-way. New suite `test_iteration31_viewer_count_broadcast.py` (8/8) asserts fresh-session heartbeat broadcasts, dedup on same-session refresh, and the new broadcast_all reach for `mb_slot_released` + `mb_room_ended`.
+
 ## Feb-2026 iteration 17 (MB Admin auto-end + Model Dashboard live-rooms) — DONE (Feb 10 2026)
 - **Multi-beam Admin leaving auto-ends the room.** `POST /api/multi_beam/rooms/{room_id}/leave` now detects when the caller is seated in the admin slot; in that case it deletes ALL slots for the room, expires any pending slot requests, and broadcasts `mb_room_ended`. Fixes the "Admin slot already occupied" error the user hit when trying to re-enter after leaving. Frontend `mb-model-back` button prompts for confirmation ("Leave the Multi-beam room? This will end the room for everyone.") and `beforeunload` fetch-keepalive fires the leave call on tab close.
 - **Live Multi-beam card on Model Dashboard.** `MBAdminBadge` in `ModelDashboard.jsx` now also fetches `/api/multi_beam/rooms` (auto-refresh every 20 s) and renders an `mb-live-rooms` panel with per-room `mb-live-card-{room_id}` tiles showing the hosting admin's avatar + viewer count. Non-mb-admin models can now discover hosted rooms and tap in to request a stage slot.
