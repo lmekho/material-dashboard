@@ -35,6 +35,7 @@ export default function ModelMultiBeam() {
   const agoraRef = useRef(null);
   const localTileRef = useRef(null);
   const tilesRef = useRef({});
+  const onStageRef = useRef(false); // kept in sync so cleanup can inspect latest state
   const sessionIdRef = useRef(`mbmod-${Math.random().toString(36).slice(2)}`);
 
   const hostSlot = useMemo(() => (room?.slots || []).find((s) => s.kind === "host"), [room]);
@@ -45,6 +46,7 @@ export default function ModelMultiBeam() {
   );
   const isSeatedAdmin = !!me && adminSlot?.occupant_id === me.id;
   const isOnStage = !!me && !!mySlot;
+  useEffect(() => { onStageRef.current = isOnStage; }, [isOnStage]);
 
   const loadMe = async () => {
     try { const { data } = await api.get("/model/me"); setMe(data); } catch {}
@@ -82,7 +84,12 @@ export default function ModelMultiBeam() {
     return () => {
       clearInterval(t);
       api.post(`/multi_beam/rooms/${roomId}/leave_viewer`, { session_id: sid }).catch(() => {});
-      api.post(`/multi_beam/rooms/${roomId}/leave`).catch(() => {});
+      // Only release the MODEL slot on unmount — never the admin/host seat, which the
+      // model has explicit-release paths for. Guards against StrictMode double-invoke
+      // kicking a seated mb-admin off her 6-hour admin slot.
+      if (onStageRef.current) {
+        api.post(`/multi_beam/rooms/${roomId}/leave?kind=model`).catch(() => {});
+      }
     };
   }, [roomId]);
 
@@ -185,7 +192,7 @@ export default function ModelMultiBeam() {
   };
 
   const leaveStage = async () => {
-    try { await api.post(`/multi_beam/rooms/${roomId}/leave`); } catch {}
+    try { await api.post(`/multi_beam/rooms/${roomId}/leave?kind=model`); } catch {}
     try { await agoraRef.current?.cleanup?.(); } catch {}
     setMySlot(null);
     await loadRoom();

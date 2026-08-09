@@ -4357,7 +4357,13 @@ async def mb_claim_slot(room_id: str, body: MBClaimIn, request: Request, authori
 
 
 @api.post("/multi_beam/rooms/{room_id}/leave")
-async def mb_leave(room_id: str, authorization: Optional[str] = Header(None)):
+async def mb_leave(room_id: str, kind: Optional[str] = None, authorization: Optional[str] = Header(None)):
+    """
+    Release slots owned by the caller in this room.
+    Optional `kind` query param ('model' | 'host' | 'admin') restricts to a single slot type,
+    which lets clients (e.g. ModelMultiBeam) release only their model slot without accidentally
+    dropping a 6-hour admin seat on page nav.
+    """
     if not authorization:
         raise HTTPException(401, "Not authenticated")
     try:
@@ -4365,7 +4371,10 @@ async def mb_leave(room_id: str, authorization: Optional[str] = Header(None)):
         subject_id = payload["sub"]
     except Exception:
         raise HTTPException(401, "Bad token")
-    result = await db.multi_beam_slots.delete_many({"room_id": room_id, "occupant_id": subject_id})
+    q = {"room_id": room_id, "occupant_id": subject_id}
+    if kind in ("model", "host", "admin"):
+        q["kind"] = kind
+    result = await db.multi_beam_slots.delete_many(q)
     await manager.broadcast_users({"type": "mb_slot_released", "room_id": room_id})
     return {"released": result.deleted_count}
 

@@ -1,0 +1,38 @@
+{
+  "summary": "Iter-27 RE-TEST after the /leave-on-unmount blocker fix. Both backend fix (optional `kind` query param on POST /multi_beam/rooms/{room_id}/leave) and frontend fix (onStageRef + guarded cleanup posting /leave?kind=model only when actively on stage) verified 100%. Backend: 33/33 pass (15 iter-27 + 14 iter-26 + 4 NEW iter-27 leave-kind regression tests). Frontend: Mally logged in via /model/login, navigated to /model/multi_beam/multi-beam-1 — she stays seated in the admin tile through initial mount, StrictMode double-invoke, and a full nav-away-and-back cycle. Network log shows ZERO POST /leave calls (only /leave_viewer for presence, which is expected). mb-admin-requests-panel renders with Isil's pending row and the approve button (mb-req-approve-<id>) works: clicking it moves Isil into model slot 0 with the 57s timer, panel disappears, admin tile still shows Mally, and a success toast fires. Backend DB confirms admin slot untouched throughout.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration27_leave_kind.py",
+    "/app/backend/tests/test_iteration27_request_slot.py",
+    "/app/backend/tests/test_iteration26_mb_admin.py",
+    "/app/test_reports/pytest/iter27_retest.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is now ~4703 lines — MultiBeam module (~700 lines) should be extracted into /app/backend/multi_beam.py for maintainability.",
+    "Backend tests must be run SERIALLY (pytest -p no:xdist -o addopts=''). The default pytest.ini in /app/backend has xdist enabled which breaks ordering-dependent tests. Consider splitting into class-scoped autouse fixtures with unique data-per-worker OR removing xdist from default addopts.",
+    "ModelMultiBeam.jsx uses `onStageRef` to bridge closure-captured state into the cleanup — correct fix, well-commented. Consider unifying with other pages that have the same 'nav-away leaves seat' hazard (they may still have the naked /leave call).",
+    "The `leave_viewer` presence heartbeat still fires unconditionally on unmount — fine, but note it's a different endpoint from /leave so no collision with the fix."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration27_leave_kind.py (NEW — 4 tests: leave?kind=host untouched, leave?kind=model no-slot untouched, leave without kind still releases model slot (backward-compat), leave?kind=model releases only model slot when owner has both)"
+  ],
+  "success_rate": {
+    "backend": "100% (33/33: 15 iter-27 + 14 iter-26 + 4 leave-kind regression)",
+    "frontend": "100% — mb-admin stays seated through nav & StrictMode; requests panel renders; approve UI seats requester and preserves admin seat"
+  },
+  "test_credentials": "mally@gomeet.com/Model@123 (approved mb-admin), isil@gomeet.com/Model@123, bebel@gomeet.com/Model@123, admin@gomeet.com/Admin@123, demo@gomeet.com/Demo@123",
+  "seed_data_creation": "Backend tests reset multi_beam_slots, mb_slot_requests, and mally.mb_admin_* on module setUp/tearDown. Frontend flow used pytest to leave Mally approved+seated as mb-admin, then a fresh isil /request_slot curl to create a pending row before opening the browser.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Iter-27 is fully green. Backend has 33 stable tests across 3 files. Any future MultiBeam test iteration MUST run serially (pytest -p no:xdist -o addopts=''). If more nav-away scenarios are added, verify that /leave (naked) is not being called from any cleanup — the pattern should always be /leave?kind=<explicit>. Files touched by main agent (server.py L4359 mb_leave; ModelMultiBeam.jsx L38-49 onStageRef + L84-93 guarded cleanup + L195 explicit leaveStage) all verified.",
+  "rca of the issue": "PREVIOUS BUG (iter-27): ModelMultiBeam.jsx useEffect cleanup unconditionally POSTed /multi_beam/rooms/{room_id}/leave on unmount. Backend /leave endpoint used `delete_many({room_id, occupant_id})` which nuked ALL slots — including the mb-admin's 6h admin seat. React 18 StrictMode double-invoke made this fire on FIRST mount, kicking a seated mb-admin off before mb-admin-requests-panel could render. FIX VERIFIED: (1) Backend now accepts optional `kind` query param — verified via test_iteration27_leave_kind.py that /leave?kind=host and /leave?kind=model leave the admin slot intact, and that naked /leave still works for backward-compat. (2) Frontend ModelMultiBeam.jsx now uses `onStageRef` (kept in sync with isOnStage state) and its cleanup ONLY posts /leave?kind=model when onStageRef.current is true — verified by inspecting the network log during a full Mally seat→nav-away→nav-back→approve cycle: ZERO /leave calls fired, admin slot persisted, requests panel rendered, approve worked end-to-end."
+}
