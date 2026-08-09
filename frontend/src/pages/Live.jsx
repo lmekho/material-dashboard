@@ -140,14 +140,18 @@ export default function Live() {
             </div>
             <div className="absolute bottom-3 left-3 right-3">
               <p className="font-display font-bold text-white">{m.name}</p>
-              <p className="text-white/70 text-xs">{m.country}</p>
+              {m.live_title ? (
+                <p data-testid={`live-title-${m.id}`} className="text-white text-xs font-bold italic truncate mt-0.5">🎬 {m.live_title}</p>
+              ) : (
+                <p className="text-white/70 text-xs">{m.country}</p>
+              )}
               <div className="mt-2 flex gap-2">
                 <button
                   data-testid={`live-join-${m.id}`}
                   onClick={() => nav(`/app/live/${m.id}`)}
                   className="flex-1 h-9 rounded-full brand-gradient text-white text-xs font-bold flex items-center justify-center gap-1 shadow-lg"
                 >
-                  <VideoCamera size={14} weight="fill" /> {m.live_entry_price || 100} 🪙 Enter
+                  <VideoCamera size={14} weight="fill" /> {m.live_entry_price === 0 ? "FREE" : `${m.live_entry_price ?? 100} 🪙 Enter`}
                 </button>
                 <button
                   data-testid={`live-private-${m.id}`}

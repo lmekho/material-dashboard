@@ -1,0 +1,31 @@
+{
+  "summary": "GoMeet iteration-34 (issues 3/4/5/6) verified end-to-end. New backend suite /app/backend/tests/test_iteration34.py = 11/11 GREEN covering: (a) PATCH /model/me now accepts `name` and `live_title` — <2 chars returns 400, >60 chars is truncated to 60, live_title stored & echoed. (b) /api/models returns both live_title and live_entry_price=0 correctly (the `... or DEFAULT` truthy-check bug is fixed — 0 stays 0). (c) POST /live/{id}/private_request charges take_private_fee+first_min (500+240=740) and DOES NOT end the live nor flip is_busy (verified is_live still True, is_busy still False after the request). (d) NEW POST /api/model/calls/{id}/accept — for private_from_live: sets accepted_at, flips is_busy True, calls _end_live_session so is_live becomes False; for a regular `private` call: only flips is_busy True and does not touch a (non-existent) live. (e) POST /calls/{id}/end refunds coins_billed=740 back to demo user when call was never accepted, and correctly does NOT refund when the model already accepted. (f) POST /model/calls/{id}/decline refunds and keeps the live running. FRONTEND playwright verified end-to-end: profile-name + profile-live-title testids render on ModelDashboard profile tab, both patch on blur; Live tab shows `live-title-{id}` italic pill '🎬 Friday karaoke' when live_title is set, and `live-join-{id}` button text flips to 'FREE' when live_entry_price=0 (screenshot confirmed the visible card). Deferred issues 1+2 (Agora publish for host + cam-toggle remote) were NOT tested per plan.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration34.py",
+    "/app/test_reports/pytest/iter34.xml"
+  ],
+  "action_items": [
+    "Follow-up session must debug the two DEFERRED Agora publish bugs (host cam not reaching models on Multi-beam; cam-off→on stays black on remote peers). Hypothesis in plan (unpublish+republish video track) is correct — needs Agora SDK track lifecycle work.",
+    "Consider surfacing the truncated-name behaviour to the user via a toast (currently silently truncates to 60 chars server-side, UI has maxLength=60 so this is only reachable via API)."
+  ],
+  "critical_code_review_comments": [
+    "server.py is now 5031 lines — the multi-beam module (~1000 lines) and calls/live module (~700 lines) each warrant extraction. Flagged repeatedly since iter-31.",
+    "_end_live_session iterates viewers and sends per-viewer WS payloads AND broadcasts to all users — double-delivery to viewers. Not a bug but wasteful; drop the per-viewer loop and rely on broadcast_users (viewers filter client-side via model_id).",
+    "model_accept_call at L2916 doesn't guard `call.kind != 'live'`-side: it will happily flip is_busy for any call kind including group_video — probably intended but worth a comment. Also does not emit a `call_accepted` WS event to the user, so demo client can't know when the model has entered the room; UI relies on Agora presence which is fine but a small race window exists between accept-server-write and Agora publish.",
+    "end_call refund path (L2887-2893) clawbacks total_earnings by refund*MODEL_SHARE — but for private_from_live the earnings were credited on request (total_upfront * MODEL_SHARE). If the model already accepted, we correctly skip the refund; but if accept happened AND the user hangs up 1 minute later, the model keeps 50% of 740 (correct behaviour). Sanity-checked — no bug, just noting the accounting is subtle.",
+    "ModelUpdateIn.live_title max length: BaseModel doesn't declare a max_length; enforced only in the route via string slicing. Consider `constr(min_length=0, max_length=80)` for schema-level docs."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration34.py (NEW — 11 tests, all green)"],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "100% on in-scope UI (profile inputs render + persist; Live card FREE + title badge visible)"},
+  "test_credentials": "demo@gomeet.com/Demo@123 · isil@gomeet.com/Model@123 · mally@gomeet.com/Model@123 · bebel@gomeet.com/Model@123",
+  "seed_data_creation": "test_iteration34 autouse module fixture resets isil.take_private_fee=500, private_price_per_min=240, live_entry_price=20, live_title='', ensures isil is not live/busy at start and cleanup at teardown. demo user coins topped up via admin API (fallback path) to at least 2000 for each take-private test. Playwright cleanup toggled isil.is_live=False after visual verification.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run iter-34 suite with `-o addopts=''` (pytest-xdist causes coin-balance races on shared demo user). Preserved testids: profile-name, profile-live-title, live-title-{id}, live-join-{id} (label now 'FREE' when entry=0). Issues 1 + 2 remain OPEN and are Agora SDK bugs — needs a session focused on AgoraRTC track publish/unpublish lifecycle in the multi-beam broadcaster and cam-toggle path. Backend model_accept_call endpoint is new — ModelCallRoom.jsx fires this on mount; no user-facing errors observed."
+}

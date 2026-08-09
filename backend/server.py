@@ -691,10 +691,12 @@ class ModelLoginIn(BaseModel):
     password: str
 
 class ModelUpdateIn(BaseModel):
+    name: Optional[str] = None
     bio: Optional[str] = None
     languages: Optional[List[str]] = None
     private_price_per_min: Optional[int] = None
     take_private_fee: Optional[int] = None  # flat coin cost for a viewer to pull the model out of a live into private
+    live_title: Optional[str] = None  # what the model calls this live session (shown on Live-tab card)
     photo_url: Optional[str] = None
     tags: Optional[List[str]] = None
     is_online: Optional[bool] = None
@@ -1938,6 +1940,13 @@ async def model_update_me(body: ModelUpdateIn, m=Depends(current_model)):
         updates["live_entry_price"] = max(0, min(int(updates["live_entry_price"]), 1000))
     if "take_private_fee" in updates:
         updates["take_private_fee"] = max(0, min(int(updates["take_private_fee"]), 10000))
+    if "name" in updates:
+        v = str(updates["name"]).strip()[:60]
+        if len(v) < 2:
+            raise HTTPException(400, "Name must be at least 2 characters")
+        updates["name"] = v
+    if "live_title" in updates:
+        updates["live_title"] = str(updates["live_title"]).strip()[:80]
     if updates:
         await db.models.update_one({"id": m["id"]}, {"$set": updates})
     doc = await db.models.find_one({"id": m["id"]}, {"_id": 0, "password_hash": 0})
@@ -1956,7 +1965,7 @@ async def model_toggle_live(m=Depends(current_model)):
             "id": str(uuid.uuid4()),
             "model_id": m["id"],
             "channel": f"live-{uuid.uuid4().hex[:12]}",
-            "entry_price": int(m.get("live_entry_price") or LIVE_ENTRY_PRICE_DEFAULT),
+            "entry_price": int(LIVE_ENTRY_PRICE_DEFAULT if m.get("live_entry_price") is None else m.get("live_entry_price")),
             "goal_coins": int(m.get("live_goal_coins") or 0),
             "goal_progress": 0,
             "banned_users": [],
@@ -1964,6 +1973,7 @@ async def model_toggle_live(m=Depends(current_model)):
             "started_at": now_iso(),
             "viewers": [],
             "status": "live",
+            "title": m.get("live_title") or "",
         }
         await db.live_sessions.insert_one(session)
         updates["live_session_id"] = session["id"]
@@ -1990,7 +2000,7 @@ async def model_toggle_live(m=Depends(current_model)):
         uid = int(str(uuid.uuid4().int)[:9])
         resp["session_id"] = updates["live_session_id"]
         resp["channel"] = updates["live_channel"]
-        resp["entry_price"] = int(m.get("live_entry_price") or LIVE_ENTRY_PRICE_DEFAULT)
+        resp["entry_price"] = int(LIVE_ENTRY_PRICE_DEFAULT if m.get("live_entry_price") is None else m.get("live_entry_price"))
         resp["goal_coins"] = int(m.get("live_goal_coins") or 0)
         resp["agora"] = {
             "app_id": os.environ.get("AGORA_APP_ID", ""),
@@ -2874,6 +2884,13 @@ async def end_call(call_id: str, user=Depends(current_user)):
         raise HTTPException(404, "Call not found")
     if call["user_id"] != user["id"]:
         raise HTTPException(403, "Not your call")
+    # If the model never accepted this call (accepted_at absent), refund the upfront
+    # amount so the caller isn't charged for a call that never actually happened.
+    if not call.get("accepted_at"):
+        refund = call.get("coins_billed", 0)
+        if refund > 0:
+            await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": refund}})
+            await db.models.update_one({"id": call["model_id"]}, {"$inc": {"total_earnings_coins": -int(refund * MODEL_SHARE)}})
     await db.calls.update_one({"id": call_id}, {"$set": {"status": "ended", "ended_at": now_iso(), "ended_reason": "user"}})
     call["status"] = "ended"
     await _set_model_busy(call["model_id"], False)
@@ -2895,6 +2912,23 @@ async def model_end_call(call_id: str, m=Depends(current_model)):
     await manager.send_to_user(call["user_id"], {"type": "call_ended", "call_id": call_id, "by": "model", "chip": chip})
     await manager.send_to_model(call["model_id"], {"type": "call_ended", "call_id": call_id, "by": "model", "chip": chip})
     return {"ended": True}
+
+@api.post("/model/calls/{call_id}/accept")
+async def model_accept_call(call_id: str, m=Depends(current_model)):
+    """Called by the model client when she navigates into the call room.
+    For `private_from_live` calls, this ends her live broadcast (kicks other viewers)
+    and flips her `is_busy` flag on."""
+    call = await db.calls.find_one({"id": call_id, "model_id": m["id"]})
+    if not call:
+        raise HTTPException(404, "Call not found")
+    if call.get("status") != "live":
+        return {"accepted": True, "already": True}
+    await db.calls.update_one({"id": call_id}, {"$set": {"accepted_at": now_iso()}})
+    await _set_model_busy(m["id"], True)
+    if call.get("kind") == "private_from_live":
+        await _end_live_session(m["id"], reason="taken_private")
+    return {"accepted": True}
+
 
 @api.post("/model/calls/{call_id}/decline")
 async def model_decline_call(call_id: str, m=Depends(current_model)):
@@ -3142,10 +3176,9 @@ async def private_request(model_id: str, user=Depends(current_user)):
     await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -total_upfront}})
     await db.models.update_one({"id": model_id}, {"$inc": {"total_earnings_coins": int(total_upfront * MODEL_SHARE)}})
     await db.calls.insert_one(call); call.pop("_id", None)
-    await _set_model_busy(model_id, True)
-    # End the live NOW so other viewers get kicked out. If the model later declines,
-    # she can start a new live via /model/live/toggle.
-    await _end_live_session(model_id, reason="taken_private")
+    # Note: do NOT end the live here. If the model declines or doesn't answer, the
+    # user gets refunded and the live keeps running. Live is ended when the model
+    # accepts via POST /api/model/calls/{id}/accept.
     uid = int(str(uuid.uuid4().int)[:9])
     call["agora"] = {
         "app_id": os.environ.get("AGORA_APP_ID", ""),

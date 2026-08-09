@@ -58,6 +58,9 @@ export default function ModelCallRoom() {
         } catch {}
       }
       setCall(callData || { id: callId, kind: "standard", rate_per_min: 120, caller: {}, model_id: user?.id });
+      // Notify backend that the model has connected — this triggers end-live for
+      // `private_from_live` calls and flips is_busy = True on the model.
+      try { await api.post(`/model/calls/${callId}/accept`); } catch {}
 
       // Give mobile Chrome ~600ms breathing room to release the camera from the
       // previous broadcast session before we re-acquire it. Without this, some

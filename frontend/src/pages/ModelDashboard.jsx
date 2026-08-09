@@ -446,6 +446,22 @@ export default function ModelDashboard() {
             <PhotoGallery me={me} onChange={(m) => setMe(m)} />
             <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-5 space-y-4">
             <div>
+              <label className="text-white/50 text-xs uppercase tracking-widest font-bold">Display name</label>
+              <Input
+                data-testid="profile-name"
+                value={me.name || ""}
+                onChange={(e) => setMe((m) => ({ ...m, name: e.target.value }))}
+                onBlur={async (e) => {
+                  const v = e.target.value.trim();
+                  if (v.length < 2) { toast.error("Name too short"); return; }
+                  try { const { data } = await api.patch("/model/me", { name: v }); setMe(data); toast.success("Name updated"); }
+                  catch (err) { toast.error(err.response?.data?.detail || "Failed"); }
+                }}
+                maxLength={60}
+                className="mt-2 bg-black/40 border-white/10 text-white h-11"
+              />
+            </div>
+            <div>
               <label className="text-white/50 text-xs uppercase tracking-widest font-bold">Bio</label>
               <Textarea
                 data-testid="profile-bio"
@@ -465,6 +481,23 @@ export default function ModelDashboard() {
               <p className="text-white/40 text-[11px] mt-1">
                 You earn 50% of every coin billed. Standard rate: 120 coins/min. <span className="text-[#F59E0B]">Max private price: 240 coins/min.</span>
               </p>
+            </div>
+            <div>
+              <label className="text-white/50 text-xs uppercase tracking-widest font-bold">
+                Live title (shown on your Live card)
+              </label>
+              <Input
+                data-testid="profile-live-title"
+                value={me.live_title || ""}
+                onChange={(e) => setMe((m) => ({ ...m, live_title: e.target.value }))}
+                onBlur={async (e) => {
+                  try { const { data } = await api.patch("/model/me", { live_title: e.target.value.trim() }); setMe(data); toast.success("Live title updated"); }
+                  catch (err) { toast.error(err.response?.data?.detail || "Failed"); }
+                }}
+                maxLength={80}
+                placeholder="e.g., Friday karaoke night 🎤"
+                className="mt-2 bg-black/40 border-white/10 text-white h-11"
+              />
             </div>
             <div>
               <label className="text-white/50 text-xs uppercase tracking-widest font-bold">
