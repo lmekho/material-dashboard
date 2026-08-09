@@ -231,28 +231,15 @@ export default function MultiBeamRoom() {
   };
   const toggleCam = async () => {
     const s = agoraRef.current;
-    if (!s?.camTrack) return;
-    const turningOn = camOff; // camOff=true means current state is OFF, we're turning ON
+    if (!s?.setCameraOn) return;
+    const turningOn = camOff; // camOff=true → we're turning ON
     try {
+      await s.setCameraOn(turningOn);
       if (turningOn) {
-        // 1) Re-enable raw camera capture
-        await s.camTrack.setEnabled(true);
-        // 2) Force unpublish + republish of the outgoing track so every
-        //    remote peer receives a fresh `user-published` event and
-        //    resumes rendering the video. setEnabled alone doesn't
-        //    reliably wake up peers that already saw the mute event.
-        try { await s.unpublishVideo?.(); } catch {}
-        await new Promise((r) => setTimeout(r, 120));
-        try { await s.republishVideo?.(); } catch {}
-        // 3) Re-play the local track into the host tile (Agora doesn't
-        //    auto-repaint the local view after re-enable).
+        // Repaint local preview from the raw camera (the tile mirrors the
+        // camera, not the published canvas)
         const hostEl = tilesRef.current["host"];
         if (hostEl && s.camTrack) { hostEl.innerHTML = ""; s.camTrack.play(hostEl); }
-      } else {
-        // Turning OFF: unpublish first so remotes get `user-unpublished`
-        // immediately, then disable the raw camera.
-        try { await s.unpublishVideo?.(); } catch {}
-        await s.camTrack.setEnabled(false);
       }
     } catch (e) { console.warn("[mb] toggleCam failed", e); }
     setCamOff(!camOff);

@@ -83,11 +83,20 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
       const canvas = document.createElement("canvas");
       canvas.width = w; canvas.height = h;
       const ctx = canvas.getContext("2d");
-      const state = { canvas, video, raf: 0, canvasStream: null, publishedTrack: null, cssFilter: "none", rawCam };
+      const state = { canvas, video, raf: 0, canvasStream: null, publishedTrack: null, cssFilter: "none", rawCam, paused: false };
       const draw = () => {
         try {
-          ctx.filter = state.cssFilter || "none";
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          if (state.paused) {
+            // Camera is off — paint solid black onto canvas so remote peers
+            // (who see the published canvas stream) get a proper black frame
+            // instead of a frozen last-frame from the camera.
+            ctx.filter = "none";
+            ctx.fillStyle = "#000";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+          } else {
+            ctx.filter = state.cssFilter || "none";
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          }
         } catch {}
         state.raf = requestAnimationFrame(draw);
       };
@@ -166,25 +175,61 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
       // No canvas pipeline (e.g. audio-only fallback) — silently no-op
     },
     /**
-     * Force-unpublish the outgoing video track.
-     * Used by camera toggle so remote peers receive a `user-unpublished`
-     * event and can gracefully drop the video tile.
+     * Turn the OUTGOING camera on/off in a way remote peers can see.
+     *
+     * Off:
+     *   1. Set canvas pipeline `paused=true` → draw loop paints black frames
+     *      into the published canvas stream (so remote peers see BLACK, not a
+     *      frozen last-frame).
+     *   2. Pause the source `<video>` element and `setEnabled(false)` the raw
+     *      camera track (kills the camera LED / saves battery).
+     *   3. `client.unpublish(publishedTrack)` so remotes get an immediate
+     *      `user-unpublished` event.
+     *
+     * On:
+     *   1. `setEnabled(true)` the raw camera track and call `video.play()` to
+     *      resume capturing frames into the pipeline.
+     *   2. Wait for a fresh frame (`loadeddata` or 400 ms timeout) so the
+     *      canvas is drawing real camera pixels — NOT a stale black frame —
+     *      before we tell remotes to resubscribe.
+     *   3. Unpause the draw loop and force `client.unpublish` +
+     *      `client.publish` so every remote peer receives a fresh
+     *      `user-published` event and resumes rendering.
      */
-    unpublishVideo: async () => {
-      const track = canvasPipeline?.publishedTrack || camTrack;
-      if (!track) return;
-      try { await client.unpublish(track); } catch (e) { console.warn("[agora] unpublishVideo failed", e); }
-    },
-    /**
-     * Force-republish the outgoing video track.
-     * Used after re-enabling the camera so remote peers receive a fresh
-     * `user-published` event and resume rendering (setEnabled alone
-     * doesn't always trigger a fresh event on all peers).
-     */
-    republishVideo: async () => {
-      const track = canvasPipeline?.publishedTrack || camTrack;
-      if (!track) return;
-      try { await client.publish(track); } catch (e) { console.warn("[agora] republishVideo failed", e); }
+    setCameraOn: async (on) => {
+      if (canvasPipeline) {
+        const cp = canvasPipeline;
+        if (on) {
+          try { await cp.rawCam?.setEnabled?.(true); } catch {}
+          try { await cp.video?.play?.(); } catch {}
+          await new Promise((resolve) => {
+            const t = setTimeout(resolve, 400);
+            const cb = () => { clearTimeout(t); try { cp.video.removeEventListener("loadeddata", cb); } catch {} resolve(); };
+            try { cp.video?.addEventListener?.("loadeddata", cb); } catch { clearTimeout(t); resolve(); }
+          });
+          cp.paused = false;
+          try { await client.unpublish(cp.publishedTrack); } catch {}
+          await new Promise((r) => setTimeout(r, 120));
+          try { await client.publish(cp.publishedTrack); } catch (e) { console.warn("[agora] republish failed", e); }
+        } else {
+          cp.paused = true;
+          try { cp.video?.pause?.(); } catch {}
+          try { await cp.rawCam?.setEnabled?.(false); } catch {}
+          try { await client.unpublish(cp.publishedTrack); } catch (e) { console.warn("[agora] unpublish failed", e); }
+        }
+        return;
+      }
+      // No canvas pipeline (audio-only fallback / caller-provided track)
+      if (!camTrack) return;
+      if (on) {
+        try { await camTrack.setEnabled(true); } catch {}
+        try { await client.unpublish(camTrack); } catch {}
+        await new Promise((r) => setTimeout(r, 120));
+        try { await client.publish(camTrack); } catch (e) { console.warn("[agora] republish failed", e); }
+      } else {
+        try { await client.unpublish(camTrack); } catch (e) { console.warn("[agora] unpublish failed", e); }
+        try { await camTrack.setEnabled(false); } catch {}
+      }
     },
     cleanup: async () => {
       if (canvasPipeline) {

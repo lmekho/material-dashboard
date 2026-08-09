@@ -327,23 +327,15 @@ export default function ModelMultiBeam() {
   };
   const toggleCam = async () => {
     const s = agoraRef.current;
-    if (!s?.camTrack) return;
+    if (!s?.setCameraOn) return;
     const turningOn = camOff;
     try {
+      await s.setCameraOn(turningOn);
       if (turningOn) {
-        // Re-enable capture, then force unpublish+republish so remote
-        // viewers get a fresh `user-published` event and resume rendering.
-        await s.camTrack.setEnabled(true);
-        try { await s.unpublishVideo?.(); } catch {}
-        await new Promise((r) => setTimeout(r, 120));
-        try { await s.republishVideo?.(); } catch {}
-        // Repaint local tile
+        // Repaint local preview from the raw camera
         const key = isSeatedAdmin ? "admin" : (mySlot?.slot_index ?? null);
         const el = key !== null ? (localTileRef.current || tilesRef.current[key]) : null;
         if (el && s.camTrack) { el.innerHTML = ""; s.camTrack.play(el); }
-      } else {
-        try { await s.unpublishVideo?.(); } catch {}
-        await s.camTrack.setEnabled(false);
       }
     } catch (e) { console.warn("[mbmod] toggleCam failed", e); }
     setCamOff(!camOff);
