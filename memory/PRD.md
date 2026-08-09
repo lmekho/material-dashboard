@@ -8,6 +8,21 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 14 (Model viewer-mode + Request-to-Stage) — DONE (Feb 9 2026)
+- **Model viewer mode.** `ModelMultiBeam.jsx` rewritten. Models now enter a Multi-beam room as viewers with the SAME 8-tile grid (host + admin + 6 model tiles) + live chat that regular users see, instead of auto-claiming a slot on mount.
+- **Request-to-Stage flow.** New endpoints:
+  - `POST /api/multi_beam/rooms/{room_id}/request_slot` (model auth). If NO Multi-beam Admin seated → auto-seats the model (fallback). If MB Admin seated → creates a pending request and WS-notifies the admin.
+  - `GET /api/multi_beam/rooms/{room_id}/slot_requests` — only the seated MB Admin can list pending requests. Auto-expires requests older than 2 minutes.
+  - `POST /api/multi_beam/rooms/{room_id}/slot_requests/{req_id}/approve` — seats the requesting model; WS-notifies her with `mb_slot_approved`.
+  - `POST /api/multi_beam/rooms/{room_id}/slot_requests/{req_id}/reject` — with reason; WS `mb_slot_rejected`.
+  - `GET /api/multi_beam/rooms/{room_id}/my_request` — model checks her own pending request.
+- The legacy `POST /claim {kind:'model'}` now returns 403 when an MB Admin is seated, forcing use of `/request_slot`.
+- Dedupe: multiple `request_slot` calls from the same model return the SAME `request_id`.
+- **Cleanup safety fix.** `POST /multi_beam/rooms/{room_id}/leave` now accepts optional `?kind=model|host|admin` query param. Frontend cleanup on ModelMultiBeam unmount only fires when the model is actually on stage AND with `kind=model`, preventing StrictMode double-invoke from kicking a seated mb-admin off her 6-hour admin seat.
+- MB Admin UI on ModelMultiBeam: floating "Slot requests (n)" panel (`mb-admin-requests-panel`) with per-row Approve/Reject buttons and pending-request badges.
+- Model bottom action bar has 3 states: `Request a stage slot` → `⏳ Waiting for Admin approval…` → on-stage controls (mic/cam/leave-stage + countdown timer).
+- Testing agent iteration 28: **33/33 backend + 6/6 frontend flows pass** including StrictMode double-invoke, nav-and-return, and end-to-end approve/reject through UI.
+
 ## Feb-2026 iteration 13 (Multi-beam Set B) — DONE (Feb 7 2026)
 - **User Host camera publishes.** When a user claims the Host slot (200 🪙), `MultiBeamRoom.jsx` now switches from `joinAgoraAsAudience` to `joinAgoraChannel`, publishing local cam+mic to the room channel; local preview plays in the host tile. Adds mic/cam toggles + step-down button.
 - **Cleanup on unmount** — leave-viewer + leave (releases slot) always fire on back/nav; on host step-down local tracks are torn down instantly.
