@@ -5,13 +5,14 @@ import { toast } from "sonner";
 import { X } from "@phosphor-icons/react";
 import { useAuth } from "@/context/AuthContext";
 
-export default function GiftDrawer({ open, onClose, modelId, inCall = false, callId = null, liveMode = false, onSent }) {
+export default function GiftDrawer({ open, onClose, modelId, inCall = false, callId = null, liveMode = false, onSent, onSend, gifts: giftsProp }) {
   const [gifts, setGifts] = useState([]);
   const { user, refreshWallet } = useAuth();
 
   useEffect(() => {
+    if (giftsProp?.length) { setGifts(giftsProp); return; }
     if (open) api.get("/gifts").then((r) => setGifts(r.data));
-  }, [open]);
+  }, [open, giftsProp]);
 
   const send = async (g) => {
     if ((user?.coins ?? 0) < g.cost) {
@@ -19,7 +20,10 @@ export default function GiftDrawer({ open, onClose, modelId, inCall = false, cal
       return;
     }
     try {
-      if (liveMode) {
+      if (onSend) {
+        // Caller-provided handler (e.g. Multi-beam room uses /multi_beam/rooms/{id}/gift)
+        await onSend(g);
+      } else if (liveMode) {
         // In a live room, gifts are broadcast to all viewers via the live endpoint
         await api.post(`/live/${modelId}/message`, { gift_id: g.id });
       } else {

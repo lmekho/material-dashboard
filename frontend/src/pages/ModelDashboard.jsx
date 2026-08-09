@@ -408,29 +408,9 @@ export default function ModelDashboard() {
 
         {tab === "overview" && earnings && (
           <div className="mt-4 space-y-4">
-            {/* Multi-beam quick-join */}
-            <div className="rounded-3xl bg-gradient-to-br from-[#FF2A9D]/15 via-[#7A1FA2]/10 to-[#0b0b12] border border-[#FF2A9D]/30 p-4">
-              <div className="flex items-center justify-between mb-2">
-                <div>
-                  <p className="text-white font-black text-lg">Multi-beam stage</p>
-                  <p className="text-white/60 text-xs">Jump on for 60 s · earn gifts from the crowd</p>
-                </div>
-                <span className="text-[10px] font-black bg-[#FF2A9D] text-white px-2 py-0.5 rounded-full">HOT</span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  data-testid="mb-join-1"
-                  onClick={() => nav("/model/multi_beam/multi-beam-1")}
-                  className="h-11 rounded-full brand-gradient text-white font-black text-sm"
-                >Join Multi-beam 1</button>
-                <button
-                  data-testid="mb-join-2"
-                  onClick={() => nav("/model/multi_beam/multi-beam-2")}
-                  className="h-11 rounded-full brand-gradient text-white font-black text-sm"
-                >Join Multi-beam 2</button>
-              </div>
-              <MBAdminBadge />
-            </div>
+            {/* Multi-beam — visible ONLY when the model is an approved Multi-beam Admin.
+                Regular models cannot see or join these rooms; they can only apply below. */}
+            <MBAdminBadge />
 
             <div className="rounded-3xl overflow-hidden relative p-6" style={{ background: "linear-gradient(135deg, #1a1a22 0%, #3d1a2a 100%)" }}>
               <div className="absolute -top-10 -right-10 w-40 h-40 rounded-full bg-[#F59E0B]/30 blur-3xl" />

@@ -4,9 +4,11 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { joinAgoraAsAudience, joinAgoraChannel } from "@/lib/agora";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
+import IncomingCallModal from "@/components/IncomingCallModal";
+import { playRingtone } from "@/lib/ringtone";
 import {
   ArrowLeft, Broadcast, Crown, Star, Users, Microphone, MicrophoneSlash,
-  Camera, CameraSlash, Check, X, HandWaving,
+  Camera, CameraSlash, Check, X, HandWaving, SignOut,
 } from "@phosphor-icons/react";
 
 /**
@@ -24,6 +26,10 @@ export default function ModelMultiBeam() {
   const [me, setMe] = useState(null);
   const [room, setRoom] = useState(null);
   const [chatMsgs, setChatMsgs] = useState([]);
+  const chatFeedRef = useRef(null);
+  useEffect(() => {
+    if (chatFeedRef.current) chatFeedRef.current.scrollTop = chatFeedRef.current.scrollHeight;
+  }, [chatMsgs]);
   const [chatText, setChatText] = useState("");
   const [pendingReq, setPendingReq] = useState(null);   // my own pending slot request
   const [adminReqs, setAdminReqs] = useState([]);       // requests visible to seated mb-admin
@@ -35,7 +41,11 @@ export default function ModelMultiBeam() {
   const agoraRef = useRef(null);
   const localTileRef = useRef(null);
   const tilesRef = useRef({});
-  const onStageRef = useRef(false); // kept in sync so cleanup can inspect latest state
+  const roomRef = useRef(null);
+  const remoteTracksRef = useRef({});
+  const onStageRef = useRef(false);
+  const ringStopRef = useRef(null);
+  const [incoming, setIncoming] = useState(null);
   const sessionIdRef = useRef(`mbmod-${Math.random().toString(36).slice(2)}`);
 
   const hostSlot = useMemo(() => (room?.slots || []).find((s) => s.kind === "host"), [room]);
@@ -59,7 +69,7 @@ export default function ModelMultiBeam() {
     try { const { data } = await api.get("/model/me"); setMe(data); } catch {}
   };
   const loadRoom = async () => {
-    try { const { data } = await api.get(`/multi_beam/rooms/${roomId}`); setRoom(data); return data; }
+    try { const { data } = await api.get(`/multi_beam/rooms/${roomId}`); setRoom(data); roomRef.current = data; return data; }
     catch { return null; }
   };
   const loadChat = async () => {
@@ -110,12 +120,14 @@ export default function ModelMultiBeam() {
       agoraRef.current = null;
 
       const playRemoteIntoTile = (remote) => {
-        const slot = (room.slots || []).find((s) => s.agora_uid === remote.uid);
+        remoteTracksRef.current[remote.uid] = remote;
+        const slot = (roomRef.current?.slots || []).find((s) => String(s.agora_uid) === String(remote.uid));
         if (!slot) return;
         const key = slot.kind === "model" ? slot.slot_index : slot.kind;
         const el = tilesRef.current[key];
         if (el) { el.innerHTML = ""; remote.videoTrack?.play(el); }
       };
+      const onRemoteLeft = (remote) => { delete remoteTracksRef.current[remote.uid]; };
 
       try {
         // Priority: publish own video if on stage (model slot) OR seated as mb-admin
@@ -127,6 +139,7 @@ export default function ModelMultiBeam() {
             token: publishSlot.agora.token,
             uid: publishSlot.agora.uid,
             onRemoteVideo: playRemoteIntoTile,
+            onRemoteLeft,
           });
           if (cancelled) { await session.cleanup?.(); return; }
           const key = publishSlot.kind === "model" ? publishSlot.slot_index : publishSlot.kind;
@@ -140,6 +153,7 @@ export default function ModelMultiBeam() {
             token: room.agora.token,
             uid: room.agora.uid,
             onRemoteVideo: playRemoteIntoTile,
+            onRemoteLeft,
           });
         }
         agoraRef.current = session;
@@ -161,10 +175,42 @@ export default function ModelMultiBeam() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mySlot?.expires_at]);
 
+  // Re-play stored remote video tracks whenever the room state changes
+  useEffect(() => {
+    if (!room) return;
+    for (const [uid, remote] of Object.entries(remoteTracksRef.current)) {
+      const slot = (room.slots || []).find((s) => String(s.agora_uid) === String(uid));
+      if (!slot || !remote?.videoTrack) continue;
+      const key = slot.kind === "model" ? slot.slot_index : slot.kind;
+      const el = tilesRef.current[key];
+      if (el && !el.querySelector("video")) {
+        try { el.innerHTML = ""; remote.videoTrack.play(el); } catch {}
+      }
+    }
+  }, [room]);
+
   // WS listener
   useAppWebSocket((ev) => {
     if (!ev?.type) return;
     if (ev.type === "mb_chat" && ev.room_id === roomId) { setChatMsgs((s) => [...s, ev].slice(-100)); return; }
+    if (ev.type === "incoming_call") {
+      setIncoming(ev);
+      try { ringStopRef.current?.(); } catch {}
+      ringStopRef.current = playRingtone();
+      return;
+    }
+    if (ev.type === "call_cancelled" || ev.type === "call_ended") {
+      if (incoming && ev.call_id === incoming.call_id) {
+        try { ringStopRef.current?.(); } catch {}
+        setIncoming(null);
+      }
+      return;
+    }
+    if (ev.type === "mb_room_ended" && ev.room_id === roomId) {
+      toast("This Multi-beam room has ended");
+      setTimeout(() => nav("/model/dashboard"), 1500);
+      return;
+    }
     if (ev.type === "mb_slot_approved" && ev.room_id === roomId && ev.slot) {
       setPendingReq(null);
       setMySlot(ev.slot);
@@ -291,6 +337,34 @@ export default function ModelMultiBeam() {
       await api.post(`/multi_beam/rooms/${roomId}/mod/mute_user/${targetId}`);
       toast.success(`Muted ${name || "user"}`);
     } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+  };
+  const endStream = async () => {
+    if (!window.confirm("End this Multi-beam room for everyone?")) return;
+    try {
+      await api.post(`/multi_beam/rooms/${roomId}/mod/end_stream`);
+      toast.success("Room ended");
+      try { await agoraRef.current?.cleanup?.(); } catch {}
+      setTimeout(() => nav("/model/dashboard"), 500);
+    } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+  };
+  const acceptIncoming = async () => {
+    if (!incoming) return;
+    try { ringStopRef.current?.(); } catch {}
+    try {
+      const { data: calls } = await api.get("/model/incoming_calls");
+      const c = calls.find((x) => x.id === incoming.call_id);
+      if (!c) { toast.error("Call no longer active"); setIncoming(null); return; }
+      sessionStorage.setItem(`gm_agora_${c.id}`, JSON.stringify(c.agora));
+      try { await agoraRef.current?.cleanup?.(); } catch {}
+      setIncoming(null);
+      nav(`/model/call/${c.id}`);
+    } catch { toast.error("Failed to join private show"); setIncoming(null); }
+  };
+  const declineIncoming = async () => {
+    if (!incoming) return;
+    try { ringStopRef.current?.(); } catch {}
+    try { await api.post(`/model/calls/${incoming.call_id}/decline`); } catch {}
+    setIncoming(null);
   };
 
   if (!room) return <div className="p-6 text-white/60">Loading room…</div>;
@@ -440,7 +514,7 @@ export default function ModelMultiBeam() {
       {/* Chat */}
       <div className="px-3 mt-2">
         <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-2">
-          <div data-testid="mb-model-chat-feed" className="h-40 overflow-y-auto space-y-1 mb-2 pr-1">
+          <div ref={chatFeedRef} data-testid="mb-model-chat-feed" className="h-40 overflow-y-auto space-y-1 mb-2 pr-1">
             {chatMsgs.length === 0 ? (
               <p className="text-white/30 text-xs text-center py-6">Chat is quiet — say hi 👋</p>
             ) : chatMsgs.map((m) => (
@@ -514,14 +588,22 @@ export default function ModelMultiBeam() {
             className="rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/40 text-[#F59E0B] font-black text-sm h-12 grid place-items-center"
           >⏳ Waiting for Admin approval…</div>
         ) : isSeatedAdmin ? (
-          <div
-            data-testid="mb-model-admin-badge"
-            className="rounded-full bg-gradient-to-r from-[#FF2A9D]/20 to-[#F59E0B]/20 border border-[#FF2A9D]/40 text-white font-black text-sm h-12 grid place-items-center px-4"
-          >
-            <span className="inline-flex items-center gap-2">
-              <Star size={14} weight="fill" className="text-[#FF2A9D]" />
-              You're the Multi-beam Admin · manage the room
-            </span>
+          <div className="flex items-center gap-2">
+            <div
+              data-testid="mb-model-admin-badge"
+              className="flex-1 rounded-full bg-gradient-to-r from-[#FF2A9D]/20 to-[#F59E0B]/20 border border-[#FF2A9D]/40 text-white font-black text-sm h-12 grid place-items-center px-4"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Star size={14} weight="fill" className="text-[#FF2A9D]" />
+                You're the Multi-beam Admin · manage the room
+              </span>
+            </div>
+            <button
+              data-testid="mb-model-end-stream"
+              onClick={endStream}
+              className="h-12 px-4 rounded-full bg-red-600 text-white font-black text-sm inline-flex items-center gap-1"
+              title="End the entire Multi-beam room"
+            ><SignOut size={14} weight="fill" /> End</button>
           </div>
         ) : (
           <button
@@ -531,6 +613,8 @@ export default function ModelMultiBeam() {
           ><HandWaving size={16} weight="fill" /> Request a stage slot</button>
         )}
       </div>
+
+      <IncomingCallModal call={incoming} onAccept={acceptIncoming} onDecline={declineIncoming} />
     </div>
   );
 }

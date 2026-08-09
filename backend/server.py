@@ -4132,9 +4132,30 @@ async def admin_reject_mb_admin(model_id: str, body: MBAdminRejectIn, _=Depends(
 
 
 @api.get("/multi_beam/rooms")
-async def mb_list_rooms():
+async def mb_list_rooms(authorization: Optional[str] = Header(None)):
+    """
+    Multi-beam rooms are only surfaced when a Multi-beam Admin is currently seated.
+    Approved Multi-beam Admins (via ?as=admin) see ALL rooms, seated or empty, so they
+    can pick one to host.
+    """
+    caller_is_mb_admin = False
+    caller_role = None
+    if authorization:
+        try:
+            payload = jwt.decode(authorization.split()[1], JWT_SECRET, algorithms=["HS256"])
+            caller_role = payload.get("role")
+            if caller_role == "model":
+                m = await db.models.find_one({"id": payload.get("sub")}, {"_id": 0, "mb_admin_status": 1})
+                if m and m.get("mb_admin_status") == "approved":
+                    caller_is_mb_admin = True
+        except Exception:
+            pass
     rooms = await db.multi_beam_rooms.find({}, {"_id": 0}).sort("id", 1).to_list(10)
-    return [await _mb_room_state(r) for r in rooms]
+    states = [await _mb_room_state(r) for r in rooms]
+    if caller_is_mb_admin:
+        return states
+    # Regular users + non-mb-admin models: only rooms with a seated mb-admin are visible
+    return [s for s in states if s.get("has_admin")]
 
 
 @api.get("/multi_beam/rooms/{room_id}")
@@ -4555,6 +4576,20 @@ async def mb_mod_force_mute_model(room_id: str, target_model_id: str, m=Depends(
     await _require_seated_mb_admin(room_id, m["id"])
     await manager.send_to_model(target_model_id, {"type": "mb_force_mute", "room_id": room_id})
     return {"ok": True}
+
+
+@api.post("/multi_beam/rooms/{room_id}/mod/end_stream")
+async def mb_mod_end_stream(room_id: str, m=Depends(current_model)):
+    """The seated Multi-beam Admin closes the entire room: kicks all models and host,
+    releases the admin slot, and broadcasts a `mb_room_ended` event."""
+    await _require_seated_mb_admin(room_id, m["id"])
+    await db.multi_beam_slots.delete_many({"room_id": room_id})
+    await db.mb_slot_requests.update_many(
+        {"room_id": room_id, "status": "pending"},
+        {"$set": {"status": "expired"}},
+    )
+    await manager.broadcast_users({"type": "mb_room_ended", "room_id": room_id})
+    return {"ended": True}
 
 
 @api.get("/multi_beam/rooms/{room_id}/mod/bans")

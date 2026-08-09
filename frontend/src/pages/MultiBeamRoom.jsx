@@ -38,6 +38,8 @@ export default function MultiBeamRoom() {
   const agoraRef = useRef(null);
   const tilesRef = useRef({});
   const chatFeedRef = useRef(null);
+  const roomRef = useRef(null);
+  const remoteTracksRef = useRef({}); // uid → remote user (persists across room state updates)
   const sessionIdRef = useRef(null);
   if (!sessionIdRef.current) sessionIdRef.current = `sess-${Math.random().toString(36).slice(2)}`;
 
@@ -63,7 +65,7 @@ export default function MultiBeamRoom() {
 
   useEffect(() => {
     if (chatFeedRef.current) chatFeedRef.current.scrollTop = chatFeedRef.current.scrollHeight;
-  }, [chatMsgs.length]);
+  }, [chatMsgs]);
 
   // Presence heartbeat
   useEffect(() => {
@@ -81,10 +83,25 @@ export default function MultiBeamRoom() {
   const load = async () => {
     const { data } = await api.get(`/multi_beam/rooms/${roomId}`);
     setRoom(data);
+    roomRef.current = data;
     return data;
   };
 
   useEffect(() => { load(); /* eslint-disable-line react-hooks/exhaustive-deps */ }, [roomId]);
+
+  // Re-play stored remote video tracks whenever the room state changes (new slot arrivals)
+  useEffect(() => {
+    if (!room) return;
+    for (const [uid, remote] of Object.entries(remoteTracksRef.current)) {
+      const slot = (room.slots || []).find((s) => String(s.agora_uid) === String(uid));
+      if (!slot || !remote?.videoTrack) continue;
+      const key = slot.kind === "model" ? slot.slot_index : slot.kind;
+      const el = tilesRef.current[key];
+      if (el && !el.querySelector("video")) {
+        try { el.innerHTML = ""; remote.videoTrack.play(el); } catch {}
+      }
+    }
+  }, [room]);
 
   // Agora — publisher when host, audience otherwise
   useEffect(() => {
@@ -95,11 +112,15 @@ export default function MultiBeamRoom() {
       try { await agoraRef.current?.cleanup?.(); } catch {}
       agoraRef.current = null;
       const playRemoteIntoTile = (remote) => {
-        const slot = (room.slots || []).find((s) => s.agora_uid === remote.uid);
+        remoteTracksRef.current[remote.uid] = remote;
+        const slot = (roomRef.current?.slots || []).find((s) => String(s.agora_uid) === String(remote.uid));
         if (!slot) return;
         const key = slot.kind === "model" ? slot.slot_index : slot.kind;
         const el = tilesRef.current[key];
         if (el) { el.innerHTML = ""; remote.videoTrack?.play(el); }
+      };
+      const onRemoteLeft = (remote) => {
+        delete remoteTracksRef.current[remote.uid];
       };
       try {
         if (isUserHost) {
@@ -107,6 +128,7 @@ export default function MultiBeamRoom() {
             appId: room.agora.app_id, channel: room.agora.channel,
             token: room.agora.token, uid: room.agora.uid,
             onRemoteVideo: playRemoteIntoTile,
+            onRemoteLeft,
           });
           if (cancelled) { await session.cleanup?.(); return; }
           const hostEl = tilesRef.current["host"];
@@ -117,6 +139,7 @@ export default function MultiBeamRoom() {
             appId: room.agora.app_id, channel: room.agora.channel,
             token: room.agora.token, uid: room.agora.uid,
             onRemoteVideo: playRemoteIntoTile,
+            onRemoteLeft,
           });
         }
         agoraRef.current = session;
@@ -139,6 +162,11 @@ export default function MultiBeamRoom() {
     if (ev.type === "mb_muted" && ev.room_id === roomId) {
       setTextMuted(true);
       toast.warning("You've been muted by the Multi-beam Admin");
+      return;
+    }
+    if (ev.type === "mb_room_ended" && ev.room_id === roomId) {
+      toast("This Multi-beam room has ended");
+      setTimeout(() => nav("/app/live"), 1500);
       return;
     }
     if (!ev.type.startsWith("mb_")) return;
@@ -199,12 +227,9 @@ export default function MultiBeamRoom() {
 
   const doGift = async (gift) => {
     if (!selected) return;
-    try {
-      await api.post(`/multi_beam/rooms/${roomId}/gift`, { gift_id: gift.id, to_model_id: selected.occupant_id });
-      toast.success(`Sent ${gift.emoji} to ${selected.occupant?.display_name || selected.occupant?.name}`);
-      setShowGift(false);
-      setSelected(null);
-    } catch (e) { toast.error(e.response?.data?.detail || "Failed to gift"); }
+    // GiftDrawer handles the success toast + closes itself. We just clear selection.
+    await api.post(`/multi_beam/rooms/${roomId}/gift`, { gift_id: gift.id, to_model_id: selected.occupant_id });
+    setSelected(null);
   };
 
   const selectSlot = (slot, kind) => {

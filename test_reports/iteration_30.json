@@ -1,0 +1,32 @@
+{
+  "summary": "Iter-29 (6 new user-reported bugs) all verified fixed. Backend: NEW test_iteration29_visibility.py (17/17) + iter-26/27/28 regression (59/59) = 76/76 backend tests green. Frontend: all 7 tested flows PASS — (1) Live has no mb cards when no admin seated, (2) after mally claims admin: Live shows ONLY mb-card-multi-beam-1 (has_admin=true), (3) gift to mb-admin succeeds with success toast, no 'user not found', (4) chat auto-scrolls to bottom on new messages (measured scrollTop==scrollHeight-clientHeight), (5) isil (non-mb-admin) dashboard shows 'Become a Multi-beam Admin — Apply' with NO quick-join card, (6) mally (approved mb-admin) dashboard shows mb-admin-approved-panel with Take Admin Room 1/Room 2 buttons and NO quick-join card, (7) mally clicks mb-model-end-stream → 'Room ended' toast → navigate to /model/dashboard → DB slots for room1 wiped and anon /multi_beam/rooms returns [].",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_iteration29_visibility.py",
+    "/app/backend/tests/test_iteration28_moderation.py",
+    "/app/backend/tests/test_iteration27_request_slot.py",
+    "/app/backend/tests/test_iteration27_leave_kind.py",
+    "/app/backend/tests/test_iteration26_mb_admin.py",
+    "/app/test_reports/pytest/iter29_visibility.xml",
+    "/app/test_reports/pytest/iter29_full_regression.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "GET /multi_beam/rooms decodes JWT inline in the endpoint — extract into a shared `optional_auth` dependency so the same logic (used again in mb_get_room) is DRY.",
+    "server.py is now ~4884 lines. Multi-beam module (routes + state helpers ~800 lines total) really should be extracted to /app/backend/multi_beam.py; carrying every new fix on top of this monolith is getting expensive to review.",
+    "mb_mod_end_stream does NOT delete `mb_presence` rows for the room. Not a bug (they expire in 30s naturally), but if 'end stream' is meant to be an immediate hard-reset it would be cleaner to clear presence too.",
+    "ModelMultiBeam.jsx `endStream` uses window.confirm — consider a shadcn Dialog for consistency with the rest of the app.",
+    "GiftDrawer.jsx passes `giftsProp` correctly, but if `open` toggles without a fresh fetch and `giftsProp` is empty, it will keep the old cached list. Minor — current callers always pass fresh."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration29_visibility.py (NEW — 17 tests)"
+  ],
+  "success_rate": {"backend": "100% (76/76)", "frontend": "100% (7/7 flows verified)"},
+  "test_credentials": "mally@gomeet.com/Model@123 (mb_admin_status='approved' via reset fixture), isil@gomeet.com/Model@123 (regular model), bebel@gomeet.com/Model@123, demo@gomeet.com/Demo@123, admin@gomeet.com/Admin@123",
+  "seed_data_creation": "test_iteration29_visibility.py autouse module fixture resets multi_beam_slots, mb_slot_requests, mb_room_bans, mb_room_mutes and sets mally.mb_admin_status='approved', isil/bebel.mb_admin_status=None. For the FE test, a curl seated mally as admin in multi-beam-1 between step 1 and step 2, then the FE test itself ended the stream at step 7 (leaving DB clean).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Multi-beam feature is now feature-complete through iter-29 (visibility filtering + end_stream). Total 76 stable backend tests across 5 files. Always run pytest with `-p no:xdist -o addopts=''`. New testids added this iter: mb-model-end-stream (in ModelMultiBeam bottom bar), mb-card-multi-beam-1 / mb-card-multi-beam-2 (Live cards). All prior testids still valid. The frontend Multi-beam quick-join card on ModelDashboard is REMOVED; MBAdminBadge is the only entry for models. GET /api/multi_beam/rooms now filters by Bearer-token role: anon+user+non-mb-admin-model see only rooms with has_admin=true; approved mb-admins see ALL rooms.",
+  "rca of the issue": "N/A — all 6 reported bugs verified fixed. Evidence: (a) anon curl /multi_beam/rooms=[] when empty, =[multi-beam-1] after mally claims admin, ALL rooms when queried with mally's mb-admin token. (b) POST /mod/end_stream by seated mb-admin → {ended:true}, db.multi_beam_slots.count({room_id:room1})==0, non-seated model → 403. (c) FE: MultiBeamRoom uses onSend from parent → drawer posts to /multi_beam/rooms/{id}/gift → 'Sent 🌹 Rose!' toast, no 'user not found'. (d) mb-chat-feed scrolls to bottom (scrollHeight-clientHeight-scrollTop < 20). (e) ModelDashboard has NO quick-join card; MBAdminBadge shows Apply for isil / Take Admin Room1/2 for mally. (f) mb-model-end-stream button in ModelMultiBeam calls /mod/end_stream → toast 'Room ended' → nav /model/dashboard."
+}
