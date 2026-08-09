@@ -8,6 +8,20 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 21 (Multi-beam Agora track lifecycle fixes) — DONE (Feb 12 2026)
+- **Cam toggle off→on no longer leaves remote viewers on black.** `toggleCam` in both `MultiBeamRoom.jsx` and `ModelMultiBeam.jsx` now: (1) `setEnabled(true)`, (2) force `client.unpublish(publishedTrack)` then `client.publish(publishedTrack)` after a 120 ms gap, (3) repaint local tile. Remotes get a fresh `user-published` event and resume rendering. Turning cam OFF now unpublishes first (so remotes get `user-unpublished` immediately) then disables capture.
+- **New `unpublishVideo()` / `republishVideo()` helpers on the Agora session.** Exposed from `joinAgoraChannel` in `/app/frontend/src/lib/agora.js` — targets the canvas-pipeline published track (or raw camTrack fallback) so the outgoing feed remains the filtered one.
+- **`playRemoteIntoTile` is now resilient to race conditions.** Both Multi-beam pages retry up to 8× with backoff (~250 ms → ~1.85 s) when the remote UID isn't yet in `roomRef.current.slots` or the tile DOM ref hasn't mounted. Stale `<video>` elements inside the tile are paused + `srcObject`-cleared before replaying. Fixes the "Become Host → remote sees black" race.
+- **Deployment unblocked.** `CI=true yarn run craco build` compiles with 0 errors.
+
+## Feb-2026 iteration 20 (Take-private timing, live-title, editable name, entry-fee-0) — DONE (Feb 11 2026)
+- **Take-private no longer ends the live prematurely.** `POST /live/{id}/private_request` now leaves `is_live=True`. The live is ended only when the model actually accepts the incoming call via new `POST /api/model/calls/{call_id}/accept` — which flips `is_busy=True` and (for `kind='private_from_live'`) invokes `_end_live_session(reason='taken_private')`. `ModelCallRoom.jsx` posts this on mount.
+- **Refund-if-not-accepted.** `POST /calls/{id}/end` now refunds the upfront amount when the call has no `accepted_at`, so a caller isn't charged when the model never picks up.
+- **Editable model display name.** `ModelUpdateIn.name` (2..60 chars). `ModelDashboard.jsx` has a `profile-name` input that patches on blur.
+- **Live title on Live-tab card.** New `live_title` field (0..80 chars) on the model doc. `toggle-live` copies it into the new `live_sessions.title`. `Live.jsx` model card renders `live-title-{id}` italic pill '🎬 <title>' when set.
+- **Entry fee = 0 stays 0.** Fixed truthy-check bug `... or LIVE_ENTRY_PRICE_DEFAULT` → `... is None else ...` (twice). Live tab now shows 'FREE' when `live_entry_price === 0`.
+- Testing agent iteration 34: **11/11 backend + all in-scope frontend PASS**. Deferred (known limitation): user host publishing to model side + cam-toggle-off-then-on remote-side stays black — needs deeper Agora SDK debugging (unpublish + republish the video track).
+
 ## Feb-2026 iteration 19 (Live take-private, Multi-beam viewer drawer, cam fix) — DONE (Feb 10 2026)
 - **Direct calls blocked while model is live.** `/api/calls/start` returns 409 with a "join her live and take private" hint; `ModelProfile.jsx` flips 'Start Video Call' → 'Watch Live' when `model.is_live` and navigates to `/app/live/{id}` (button stays clickable even if stale `is_busy=true`).
 - **Take Private from Live.** New `Lock` button on `LiveRoom.jsx` (`live-take-private`) with a fee badge showing the model's `take_private_fee`. On confirm, POSTs `/api/live/{id}/private_request` — backend now charges `take_private_fee + private_price_per_min` upfront, credits 50% to model, sends `incoming_call` to model, and calls new `_end_live_session()` helper that flips `is_live=False`, marks the `live_sessions` row ended, and broadcasts `live_ended` so every other viewer is kicked out cleanly.

@@ -165,6 +165,27 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
       }
       // No canvas pipeline (e.g. audio-only fallback) — silently no-op
     },
+    /**
+     * Force-unpublish the outgoing video track.
+     * Used by camera toggle so remote peers receive a `user-unpublished`
+     * event and can gracefully drop the video tile.
+     */
+    unpublishVideo: async () => {
+      const track = canvasPipeline?.publishedTrack || camTrack;
+      if (!track) return;
+      try { await client.unpublish(track); } catch (e) { console.warn("[agora] unpublishVideo failed", e); }
+    },
+    /**
+     * Force-republish the outgoing video track.
+     * Used after re-enabling the camera so remote peers receive a fresh
+     * `user-published` event and resume rendering (setEnabled alone
+     * doesn't always trigger a fresh event on all peers).
+     */
+    republishVideo: async () => {
+      const track = canvasPipeline?.publishedTrack || camTrack;
+      if (!track) return;
+      try { await client.publish(track); } catch (e) { console.warn("[agora] republishVideo failed", e); }
+    },
     cleanup: async () => {
       if (canvasPipeline) {
         try { cancelAnimationFrame(canvasPipeline.raf); } catch {}

@@ -140,12 +140,25 @@ export default function ModelMultiBeam() {
       agoraRef.current = null;
 
       const playRemoteIntoTile = (remote) => {
+        // Always cache — retries below cover late slot/tile mounts.
         remoteTracksRef.current[remote.uid] = remote;
-        const slot = (roomRef.current?.slots || []).find((s) => String(s.agora_uid) === String(remote.uid));
-        if (!slot) return;
-        const key = slot.kind === "model" ? slot.slot_index : slot.kind;
-        const el = tilesRef.current[key];
-        if (el) { el.innerHTML = ""; remote.videoTrack?.play(el); }
+        const tryPlay = (attempt = 0) => {
+          const slot = (roomRef.current?.slots || []).find((s) => String(s.agora_uid) === String(remote.uid));
+          if (slot) {
+            const key = slot.kind === "model" ? slot.slot_index : slot.kind;
+            const el = tilesRef.current[key];
+            if (el && remote.videoTrack) {
+              try {
+                el.querySelectorAll("video").forEach((v) => { try { v.pause(); v.srcObject = null; } catch {} });
+              } catch {}
+              el.innerHTML = "";
+              try { remote.videoTrack.play(el); return; }
+              catch (e) { console.warn("[mbmod] videoTrack.play failed", e); }
+            }
+          }
+          if (attempt < 8) setTimeout(() => tryPlay(attempt + 1), 250 + attempt * 200);
+        };
+        tryPlay();
       };
       const onRemoteLeft = (remote) => { delete remoteTracksRef.current[remote.uid]; };
 
@@ -204,6 +217,9 @@ export default function ModelMultiBeam() {
       const key = slot.kind === "model" ? slot.slot_index : slot.kind;
       const el = tilesRef.current[key];
       if (el && !el.querySelector("video")) {
+        try {
+          el.querySelectorAll("video").forEach((v) => { try { v.pause(); v.srcObject = null; } catch {} });
+        } catch {}
         try { el.innerHTML = ""; remote.videoTrack.play(el); } catch {}
       }
     }
@@ -314,13 +330,20 @@ export default function ModelMultiBeam() {
     if (!s?.camTrack) return;
     const turningOn = camOff;
     try {
-      await s.camTrack.setEnabled(turningOn);
       if (turningOn) {
-        // Re-play the local track after re-enable (Agora doesn't repaint automatically)
-        // Try admin tile first (for seated mb-admin), then model slot tile
+        // Re-enable capture, then force unpublish+republish so remote
+        // viewers get a fresh `user-published` event and resume rendering.
+        await s.camTrack.setEnabled(true);
+        try { await s.unpublishVideo?.(); } catch {}
+        await new Promise((r) => setTimeout(r, 120));
+        try { await s.republishVideo?.(); } catch {}
+        // Repaint local tile
         const key = isSeatedAdmin ? "admin" : (mySlot?.slot_index ?? null);
-        const el = key !== null ? tilesRef.current[key] : null;
+        const el = key !== null ? (localTileRef.current || tilesRef.current[key]) : null;
         if (el && s.camTrack) { el.innerHTML = ""; s.camTrack.play(el); }
+      } else {
+        try { await s.unpublishVideo?.(); } catch {}
+        await s.camTrack.setEnabled(false);
       }
     } catch (e) { console.warn("[mbmod] toggleCam failed", e); }
     setCamOff(!camOff);

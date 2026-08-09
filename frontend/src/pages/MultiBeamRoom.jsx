@@ -100,6 +100,9 @@ export default function MultiBeamRoom() {
       const key = slot.kind === "model" ? slot.slot_index : slot.kind;
       const el = tilesRef.current[key];
       if (el && !el.querySelector("video")) {
+        try {
+          el.querySelectorAll("video").forEach((v) => { try { v.pause(); v.srcObject = null; } catch {} });
+        } catch {}
         try { el.innerHTML = ""; remote.videoTrack.play(el); } catch {}
       }
     }
@@ -114,12 +117,29 @@ export default function MultiBeamRoom() {
       try { await agoraRef.current?.cleanup?.(); } catch {}
       agoraRef.current = null;
       const playRemoteIntoTile = (remote) => {
+        // Always cache the remote — even if we can't place it yet, we'll
+        // retry as room state / tile refs settle.
         remoteTracksRef.current[remote.uid] = remote;
-        const slot = (roomRef.current?.slots || []).find((s) => String(s.agora_uid) === String(remote.uid));
-        if (!slot) return;
-        const key = slot.kind === "model" ? slot.slot_index : slot.kind;
-        const el = tilesRef.current[key];
-        if (el) { el.innerHTML = ""; remote.videoTrack?.play(el); }
+        const tryPlay = (attempt = 0) => {
+          const slot = (roomRef.current?.slots || []).find((s) => String(s.agora_uid) === String(remote.uid));
+          if (slot) {
+            const key = slot.kind === "model" ? slot.slot_index : slot.kind;
+            const el = tilesRef.current[key];
+            if (el && remote.videoTrack) {
+              // Clear stale <video> elements before replaying — prevents
+              // ghost/frozen frames from a previous mount.
+              try {
+                el.querySelectorAll("video").forEach((v) => { try { v.pause(); v.srcObject = null; } catch {} });
+              } catch {}
+              el.innerHTML = "";
+              try { remote.videoTrack.play(el); return; }
+              catch (e) { console.warn("[mb] videoTrack.play failed", e); }
+            }
+          }
+          // Room state or tile DOM not ready yet — retry with backoff.
+          if (attempt < 8) setTimeout(() => tryPlay(attempt + 1), 250 + attempt * 200);
+        };
+        tryPlay();
       };
       const onRemoteLeft = (remote) => {
         delete remoteTracksRef.current[remote.uid];
@@ -214,15 +234,25 @@ export default function MultiBeamRoom() {
     if (!s?.camTrack) return;
     const turningOn = camOff; // camOff=true means current state is OFF, we're turning ON
     try {
-      await s.camTrack.setEnabled(turningOn);
       if (turningOn) {
-        // Re-play the local track into the host tile — Agora doesn't auto-repaint
-        // after setEnabled(true), leaving a black tile.
+        // 1) Re-enable raw camera capture
+        await s.camTrack.setEnabled(true);
+        // 2) Force unpublish + republish of the outgoing track so every
+        //    remote peer receives a fresh `user-published` event and
+        //    resumes rendering the video. setEnabled alone doesn't
+        //    reliably wake up peers that already saw the mute event.
+        try { await s.unpublishVideo?.(); } catch {}
+        await new Promise((r) => setTimeout(r, 120));
+        try { await s.republishVideo?.(); } catch {}
+        // 3) Re-play the local track into the host tile (Agora doesn't
+        //    auto-repaint the local view after re-enable).
         const hostEl = tilesRef.current["host"];
-        if (hostEl && s.camTrack) {
-          hostEl.innerHTML = "";
-          s.camTrack.play(hostEl);
-        }
+        if (hostEl && s.camTrack) { hostEl.innerHTML = ""; s.camTrack.play(hostEl); }
+      } else {
+        // Turning OFF: unpublish first so remotes get `user-unpublished`
+        // immediately, then disable the raw camera.
+        try { await s.unpublishVideo?.(); } catch {}
+        await s.camTrack.setEnabled(false);
       }
     } catch (e) { console.warn("[mb] toggleCam failed", e); }
     setCamOff(!camOff);
