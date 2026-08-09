@@ -209,7 +209,7 @@ export default function ModelProfile() {
             if (!model.is_online) { toast.error(`${model.name} is offline`); return; }
             nav(`/app/call/new/${modelId}`);
           }}
-          disabled={model.is_busy || !model.is_online}
+          disabled={!model.is_live && (model.is_busy || !model.is_online)}
           className="flex-[2] h-12 rounded-full brand-gradient text-white font-black flex items-center justify-center gap-2 shadow-lg disabled:opacity-50"
         >
           <VideoCamera size={20} weight="fill" />

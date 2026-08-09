@@ -8,6 +8,17 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 19 (Live take-private, Multi-beam viewer drawer, cam fix) — DONE (Feb 10 2026)
+- **Direct calls blocked while model is live.** `/api/calls/start` returns 409 with a "join her live and take private" hint; `ModelProfile.jsx` flips 'Start Video Call' → 'Watch Live' when `model.is_live` and navigates to `/app/live/{id}` (button stays clickable even if stale `is_busy=true`).
+- **Take Private from Live.** New `Lock` button on `LiveRoom.jsx` (`live-take-private`) with a fee badge showing the model's `take_private_fee`. On confirm, POSTs `/api/live/{id}/private_request` — backend now charges `take_private_fee + private_price_per_min` upfront, credits 50% to model, sends `incoming_call` to model, and calls new `_end_live_session()` helper that flips `is_live=False`, marks the `live_sessions` row ended, and broadcasts `live_ended` so every other viewer is kicked out cleanly.
+- **Live entry fee clamp 0..1000.** Both `PATCH /model/me` and admin `PATCH /models/{id}` now clamp `live_entry_price` to 0..1000 (0 = FREE entry). `take_private_fee` also validated 0..10000.
+- **Multi-beam viewer drawer.** New `ViewerListDrawer.jsx` component + `GET /api/multi_beam/rooms/{id}/viewers` endpoint returning `{users, models, total}`. Tapping the viewer count in `MultiBeamRoom.jsx` OR `ModelMultiBeam.jsx` opens the drawer with Users/Models tabs.
+- **Multi-beam join announcements.** `mb_heartbeat` now inserts an `mb_chat` doc with `kind:'system_join'` on first-time sessions and broadcasts it via `broadcast_all`. Both room UIs render join events as a distinct green pill '👋 X joined'.
+- **Multi-beam model-side chat = transparent overlay.** `ModelMultiBeam.jsx` chat feed rewritten to match user side / Live / Private (fade-out mask, translucent pills, floating pill composer).
+- **Live tab Multi-beam card overhaul.** `Live.jsx` polls every 15 s + reacts to `mb_*` WS. Card now shows the admin's avatar as a background, a "Hosted by X" pill, and 6 per-slot mini-thumbnails filled with real model photos as they claim stage.
+- **Camera on-off-on bug.** `toggleCam` in both Multi-beam views now re-plays the local `camTrack` into the tile after `setEnabled(true)` (Agora doesn't repaint automatically).
+- Testing agent iteration 33: **NEW test_iteration33.py 11/11 + 8/8 iter-31 regression PASS**. Frontend all in-scope flows verified. One minor UI issue (button disabled when model live but also stale-busy) fixed.
+
 ## Feb-2026 iteration 18 (Multi-beam live-broadcast fan-out fixes) — DONE (Feb 10 2026)
 - **Viewer-count ticker updates live for everyone.** `mb_heartbeat` now detects fresh sessions and broadcasts `mb_viewer_count` via `broadcast_all`; `mb_leave_viewer` does the same on departure. Existing 15-s refreshes no longer spam the ws. Frontend WS handlers in both `MultiBeamRoom.jsx` and `ModelMultiBeam.jsx` update `room.viewer_count` in place.
 - **Models now receive Multi-beam room-state events.** New `manager.broadcast_all()` helper fans out to BOTH user AND model connections. All Multi-beam WS events (`mb_slot_claimed`, `mb_slot_released`, `mb_host_changed`, `mb_admin_changed`, `mb_room_ended`, `mb_slot_request_created`, `mb_slot_request_resolved`, `mb_gift`, `mb_viewer_count`) switched from `broadcast_users` (users-only) to `broadcast_all`.
