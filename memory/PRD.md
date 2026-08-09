@@ -8,6 +8,16 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 16 (Multi-beam visibility + end-stream + video refresh) — DONE (Feb 10 2026)
+- **Room visibility gated on admin presence.** `GET /api/multi_beam/rooms` now inspects the Bearer token: users + non-mb-admin models only see rooms whose admin slot is occupied by an approved mb-admin. Approved mb-admins see ALL rooms so they can pick one to host. Live section + Model Dashboard automatically hide rooms without a seated admin.
+- **End Stream** — new `POST /api/multi_beam/rooms/{room_id}/mod/end_stream` (seated mb-admin only) wipes all slots for the room, expires pending slot requests, and broadcasts `mb_room_ended` WS. Frontend: red "End" button next to the admin badge (`mb-model-end-stream`) navigates the mb-admin back to /model/dashboard; every other client redirects to /app/live on the WS event.
+- **Late-joiner video refresh fix.** `MultiBeamRoom.jsx` + `ModelMultiBeam.jsx` now use `roomRef` (live via useRef) inside `playRemoteIntoTile` instead of a stale closure. A new `remoteTracksRef` (uid → remote user) stores every published track; a dedicated effect replays every stored remote track into the correct tile whenever `room` state changes. Result: viewers see new models / new host without needing to leave/return.
+- **Gift "user not found" fix.** `GiftDrawer.jsx` had its own hard-coded `/gifts/send/${modelId}` endpoint that ignored any custom onSend prop. Drawer now accepts optional `onSend(gift)` and `gifts` props; when provided, it calls `onSend` and lets the caller pick the endpoint. `MultiBeamRoom.jsx` finally routes gifts through the correct `/multi_beam/rooms/{id}/gift` endpoint for both stage models and the seated mb-admin.
+- **Chat auto-scroll.** Both `MultiBeamRoom.jsx` and `ModelMultiBeam.jsx` chat feeds now auto-scroll to the newest message via a ref + `useEffect([chatMsgs])`.
+- **IncomingCallModal in Multi-beam.** `ModelMultiBeam.jsx` imports `IncomingCallModal` + `playRingtone` and listens for `incoming_call` WS. On accept, model navigates to /model/call/{call_id}; her multi-beam slot is auto-released by the existing `mb_invite_private` endpoint. Fixes the "user shows Waiting screen forever, model stuck in beam" bug.
+- **Model Dashboard cleanup.** Removed the always-visible Multi-beam quick-join card. Only the MBAdminBadge remains — regular models see the "Apply" flow, approved mb-admins see the "Take Admin · Room 1/Room 2" buttons.
+- Testing agent iteration 30: **76/76 backend + 7/7 frontend flows pass**. Added new suite `test_iteration29_visibility.py` (17/17).
+
 ## Feb-2026 iteration 15 (Multi-beam UX polish + moderation) — DONE (Feb 9 2026)
 - **Chromeless Multi-beam room** for users. `/app/multi_beam/:roomId` moved into the chromeless route group in `App.js`, so the app's `TopBar` (coins/profile) and `BottomNav` (Live/Discover/Match/Chat/Me) are hidden while inside.
 - **Compact host + admin tiles** (h-24) at the top of both `MultiBeamRoom.jsx` (user) and `ModelMultiBeam.jsx` (model). Freed up screen for the model grid.
