@@ -8,6 +8,24 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 15 (Multi-beam UX polish + moderation) — DONE (Feb 9 2026)
+- **Chromeless Multi-beam room** for users. `/app/multi_beam/:roomId` moved into the chromeless route group in `App.js`, so the app's `TopBar` (coins/profile) and `BottomNav` (Live/Discover/Match/Chat/Me) are hidden while inside.
+- **Compact host + admin tiles** (h-24) at the top of both `MultiBeamRoom.jsx` (user) and `ModelMultiBeam.jsx` (model). Freed up screen for the model grid.
+- **Transparent chat overlay** matching Live/Private-call style — messages appear as translucent black-40 pills over the video grid, with a fade-out mask so they don't obscure video. Composer is a rounded pill input + brand-gradient send button.
+- **Client-side slot expiry** — `nowTick` state ticks every 500 ms; expired model slots are filtered out of the grid on both sides, so a 60-s slot instantly clears when the timer hits 0 without waiting on the WS sweep.
+- **MB Admin publishes camera**: `GET /api/multi_beam/rooms/{room_id}` now attaches per-slot Agora credentials when the caller is the occupant; `ModelMultiBeam.jsx` publishes into the admin tile when `isSeatedAdmin=true`. Seated admin's own tile also gets mic/cam self-toggle icons (`mb-admin-mute-self`, `mb-admin-cam-self`).
+- **Approved mb-admin no longer sees "Request a stage slot"** — bottom bar swaps to `mb-model-admin-badge` reading "You're the Multi-beam Admin · manage the room".
+- **Gift to Multi-beam Admin** — `POST /multi_beam/rooms/{id}/gift` accepts `to_model_id` targeting the admin slot; credits 50% to `mb_admin_earnings_coins` + `total_earnings_coins`. User side sheet now shows a "Tip Admin" button when the admin tile is selected.
+- **Moderation endpoints** (mb-admin-only, all POST):
+  - `/mod/kick_model/{id}` — release a model's stage slot; WS `mb_kicked` to target
+  - `/mod/ban_user/{id}` (+ `unban_user`) — persistent per-room ban blocking chat/gift/host-claim/private-invite; deletes any host slot the user held; WS `mb_banned`
+  - `/mod/mute_user/{id}` (+ `unmute_user`) — text-mute in chat only; WS `mb_muted`
+  - `/mod/force_mute/{model_id}` — WS `mb_force_mute` to target model, client toggles mic off
+  - `GET /mod/bans` — list current bans
+  - Ban checks wired into `mb_send_chat`, `mb_send_gift`, `mb_claim_slot(host)`, `mb_invite_private`; mute checks wired into `mb_send_chat`.
+- **Frontend moderation UI**: per-tile kick + force-mute buttons on model tiles (visible only to seated mb-admin); per-message ban/mute buttons in chat feed (visible on group-hover only for seated mb-admin).
+- Testing agent iteration 29: **59/59 backend + all 8 user-reported issues verified fixed**. New test suite `test_iteration28_moderation.py` (26/26) plus regression of iter-26/27 (33/33).
+
 ## Feb-2026 iteration 14 (Model viewer-mode + Request-to-Stage) — DONE (Feb 9 2026)
 - **Model viewer mode.** `ModelMultiBeam.jsx` rewritten. Models now enter a Multi-beam room as viewers with the SAME 8-tile grid (host + admin + 6 model tiles) + live chat that regular users see, instead of auto-claiming a slot on mount.
 - **Request-to-Stage flow.** New endpoints:
