@@ -8,6 +8,11 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 17 (MB Admin auto-end + Model Dashboard live-rooms) — DONE (Feb 10 2026)
+- **Multi-beam Admin leaving auto-ends the room.** `POST /api/multi_beam/rooms/{room_id}/leave` now detects when the caller is seated in the admin slot; in that case it deletes ALL slots for the room, expires any pending slot requests, and broadcasts `mb_room_ended`. Fixes the "Admin slot already occupied" error the user hit when trying to re-enter after leaving. Frontend `mb-model-back` button prompts for confirmation ("Leave the Multi-beam room? This will end the room for everyone.") and `beforeunload` fetch-keepalive fires the leave call on tab close.
+- **Live Multi-beam card on Model Dashboard.** `MBAdminBadge` in `ModelDashboard.jsx` now also fetches `/api/multi_beam/rooms` (auto-refresh every 20 s) and renders an `mb-live-rooms` panel with per-room `mb-live-card-{room_id}` tiles showing the hosting admin's avatar + viewer count. Non-mb-admin models can now discover hosted rooms and tap in to request a stage slot.
+- Testing agent iteration 31: **86/86 backend + 4/4 frontend flows pass**. New suite `test_iteration30_admin_auto_end.py` (10/10).
+
 ## Feb-2026 iteration 16 (Multi-beam visibility + end-stream + video refresh) — DONE (Feb 10 2026)
 - **Room visibility gated on admin presence.** `GET /api/multi_beam/rooms` now inspects the Bearer token: users + non-mb-admin models only see rooms whose admin slot is occupied by an approved mb-admin. Approved mb-admins see ALL rooms so they can pick one to host. Live section + Model Dashboard automatically hide rooms without a seated admin.
 - **End Stream** — new `POST /api/multi_beam/rooms/{room_id}/mod/end_stream` (seated mb-admin only) wipes all slots for the room, expires pending slot requests, and broadcasts `mb_room_ended` WS. Frontend: red "End" button next to the admin badge (`mb-model-end-stream`) navigates the mb-admin back to /model/dashboard; every other client redirects to /app/live on the WS event.
