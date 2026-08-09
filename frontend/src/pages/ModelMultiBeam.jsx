@@ -40,11 +40,18 @@ export default function ModelMultiBeam() {
 
   const hostSlot = useMemo(() => (room?.slots || []).find((s) => s.kind === "host"), [room]);
   const adminSlot = useMemo(() => (room?.slots || []).find((s) => s.kind === "admin"), [room]);
-  const modelSlots = useMemo(
-    () => Array.from({ length: 6 }, (_, i) => (room?.slots || []).find((s) => s.kind === "model" && s.slot_index === i)),
-    [room]
-  );
   const isSeatedAdmin = !!me && adminSlot?.occupant_id === me.id;
+  const [nowTick, setNowTick] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNowTick(Date.now()), 500); return () => clearInterval(t); }, []);
+  const isSlotLive = (s) => !s || s.kind !== "model" || (s.expires_at && new Date(s.expires_at).getTime() > nowTick);
+  const modelSlots = useMemo(
+    () => Array.from({ length: 6 }, (_, i) => {
+      const s = (room?.slots || []).find((x) => x.kind === "model" && x.slot_index === i);
+      return isSlotLive(s) ? s : undefined;
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [room, nowTick]
+  );
   const isOnStage = !!me && !!mySlot;
   useEffect(() => { onStageRef.current = isOnStage; }, [isOnStage]);
 
@@ -93,7 +100,7 @@ export default function ModelMultiBeam() {
     };
   }, [roomId]);
 
-  // Agora join — audience by default, publisher when seated on stage
+  // Agora join — audience by default, publisher when on stage OR seated as mb-admin
   useEffect(() => {
     if (!room) return;
     let session;
@@ -111,16 +118,19 @@ export default function ModelMultiBeam() {
       };
 
       try {
-        if (isOnStage && mySlot?.agora) {
+        // Priority: publish own video if on stage (model slot) OR seated as mb-admin
+        const publishSlot = isOnStage ? mySlot : (isSeatedAdmin ? adminSlot : null);
+        if (publishSlot?.agora) {
           session = await joinAgoraChannel({
-            appId: mySlot.agora.app_id,
-            channel: mySlot.agora.channel,
-            token: mySlot.agora.token,
-            uid: mySlot.agora.uid,
+            appId: publishSlot.agora.app_id,
+            channel: publishSlot.agora.channel,
+            token: publishSlot.agora.token,
+            uid: publishSlot.agora.uid,
             onRemoteVideo: playRemoteIntoTile,
           });
           if (cancelled) { await session.cleanup?.(); return; }
-          const el = localTileRef.current || tilesRef.current[mySlot.slot_index];
+          const key = publishSlot.kind === "model" ? publishSlot.slot_index : publishSlot.kind;
+          const el = localTileRef.current || tilesRef.current[key];
           const track = session.publishedTrack || session.camTrack;
           if (el && track) { el.innerHTML = ""; track.play(el); }
         } else {
@@ -137,7 +147,7 @@ export default function ModelMultiBeam() {
     })();
     return () => { cancelled = true; session?.cleanup?.(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roomId, isOnStage, room?.agora?.channel, mySlot?.slot_index]);
+  }, [roomId, isOnStage, isSeatedAdmin, room?.agora?.channel, mySlot?.slot_index, adminSlot?.agora?.uid]);
 
   // Countdown when on stage
   useEffect(() => {
@@ -169,6 +179,25 @@ export default function ModelMultiBeam() {
     }
     if (ev.type === "mb_slot_request" && ev.room_id === roomId && isSeatedAdmin) {
       loadAdminRequests();
+      return;
+    }
+    if (ev.type === "mb_kicked" && ev.room_id === roomId) {
+      toast.error("You were removed from stage by the Multi-beam Admin");
+      setMySlot(null);
+      loadRoom();
+      return;
+    }
+    if (ev.type === "mb_force_mute" && ev.room_id === roomId) {
+      const s = agoraRef.current;
+      if (s?.micTrack) { try { s.micTrack.setEnabled(false); } catch {} }
+      setMuted(true);
+      toast.warning("You've been muted by the Multi-beam Admin");
+      return;
+    }
+    if (ev.type === "mb_slot_expired" && ev.room_id === roomId && mySlot && ev.slot_index === mySlot.slot_index) {
+      toast("Your 60s slot ended");
+      setMySlot(null);
+      loadRoom();
       return;
     }
     if (!ev.type.startsWith("mb_")) return;
@@ -235,6 +264,35 @@ export default function ModelMultiBeam() {
     } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
   };
 
+  const kickModel = async (targetId, targetName) => {
+    if (!window.confirm(`Kick ${targetName || "this model"} off stage?`)) return;
+    try {
+      await api.post(`/multi_beam/rooms/${roomId}/mod/kick_model/${targetId}`);
+      toast.success("Kicked");
+      loadRoom();
+    } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+  };
+  const forceMuteModel = async (targetId) => {
+    try {
+      await api.post(`/multi_beam/rooms/${roomId}/mod/force_mute/${targetId}`);
+      toast.success("Muted");
+    } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+  };
+  const banUser = async (targetId, name) => {
+    const reason = window.prompt(`Ban ${name || "this user"} from the room?\nOptional reason:`, "");
+    if (reason === null) return;
+    try {
+      await api.post(`/multi_beam/rooms/${roomId}/mod/ban_user/${targetId}`, { reason });
+      toast.success("User banned");
+    } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+  };
+  const muteUser = async (targetId, name) => {
+    try {
+      await api.post(`/multi_beam/rooms/${roomId}/mod/mute_user/${targetId}`);
+      toast.success(`Muted ${name || "user"}`);
+    } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+  };
+
   if (!room) return <div className="p-6 text-white/60">Loading room…</div>;
 
   return (
@@ -249,38 +307,46 @@ export default function ModelMultiBeam() {
         </span>
       </header>
 
-      {/* Host + Admin row */}
+      {/* Host + Admin row (compact) */}
       <div className="grid grid-cols-2 gap-2 p-2">
         {[
           { s: hostSlot, kind: "host", label: "Boss", icon: Crown, color: "from-[#F59E0B] to-[#B45309]" },
           { s: adminSlot, kind: "admin", label: "Admin", icon: Star, color: "from-[#FF2A9D] to-[#7A1FA2]" },
         ].map(({ s, kind, label, icon: Icon, color }) => (
-          <div key={kind} data-testid={`mb-model-${kind}-tile`} className={`aspect-[3/4] rounded-2xl bg-gradient-to-b ${color} p-2 relative overflow-hidden`}>
+          <div key={kind} data-testid={`mb-model-${kind}-tile`} className={`h-24 rounded-2xl bg-gradient-to-b ${color} p-1.5 relative overflow-hidden`}>
             {s ? (
               <>
-                <div ref={(el) => { if (el) tilesRef.current[kind] = el; }} className="absolute inset-0 rounded-2xl bg-black overflow-hidden" />
-                <div className="absolute top-1 left-1 flex items-center gap-1 bg-black/60 rounded-full px-2 py-0.5 z-10">
-                  <Icon size={10} weight="fill" className="text-white" />
+                <div ref={(el) => { if (el) tilesRef.current[kind] = el; if (el && isSeatedAdmin && kind === "admin") localTileRef.current = el; }} className="absolute inset-0 rounded-2xl bg-black overflow-hidden" />
+                <div className="absolute top-1 left-1 flex items-center gap-1 bg-black/70 rounded-full px-1.5 py-0.5 z-10">
+                  <Icon size={9} weight="fill" className="text-white" />
                   <span className="text-[9px] font-black">{label}</span>
                 </div>
-                <div className="absolute bottom-1 left-1 right-1 text-[10px] text-white text-center bg-black/50 rounded z-10 truncate px-1">
+                <div className="absolute bottom-1 left-1 right-1 text-[10px] text-white text-center bg-black/60 rounded z-10 truncate px-1">
                   {s.occupant?.display_name || s.occupant?.name || "…"}
                 </div>
+                {kind === "admin" && isSeatedAdmin && (
+                  <div className="absolute top-1 right-1 flex flex-col gap-1 z-20">
+                    <button data-testid="mb-admin-mute-self" onClick={toggleMute} className={`w-6 h-6 rounded-full grid place-items-center ${muted ? "bg-white text-black" : "bg-black/70 text-white"}`}>
+                      {muted ? <MicrophoneSlash size={10} weight="fill" /> : <Microphone size={10} weight="fill" />}
+                    </button>
+                    <button data-testid="mb-admin-cam-self" onClick={toggleCam} className={`w-6 h-6 rounded-full grid place-items-center ${camOff ? "bg-white text-black" : "bg-black/70 text-white"}`}>
+                      {camOff ? <CameraSlash size={10} weight="fill" /> : <Camera size={10} weight="fill" />}
+                    </button>
+                  </div>
+                )}
               </>
             ) : kind === "host" ? (
               <div className="absolute inset-0 grid place-items-center bg-black/40 text-center px-2">
                 <div>
-                  <Crown size={26} weight="fill" className="text-white/40 mx-auto" />
-                  <p className="text-white/70 text-[11px] font-black mt-1">Host slot</p>
-                  <p className="text-white/40 text-[9px]">Users can claim for 200 🪙</p>
+                  <Crown size={20} weight="fill" className="text-white/40 mx-auto" />
+                  <p className="text-white/70 text-[10px] font-black mt-0.5">Host slot</p>
                 </div>
               </div>
             ) : (
               <div data-testid="mb-model-admin-empty" className="absolute inset-0 grid place-items-center bg-black/40 text-center px-2">
                 <div>
-                  <Star size={26} weight="fill" className="text-white/40 mx-auto" />
-                  <p className="text-white/70 text-[11px] font-black mt-1">No admin host</p>
-                  <p className="text-white/40 text-[9px]">Multi-beam Admins can claim this seat</p>
+                  <Star size={18} weight="fill" className="text-white/40 mx-auto" />
+                  <p className="text-white/70 text-[10px] font-black mt-0.5">No admin host</p>
                 </div>
               </div>
             )}
@@ -315,6 +381,22 @@ export default function ModelMultiBeam() {
                     </span>
                     <SlotTimer expires={s.expires_at} />
                   </div>
+                  {isSeatedAdmin && !isMine && (
+                    <div className="absolute bottom-1 right-1 flex gap-1 z-20">
+                      <button
+                        data-testid={`mb-mod-force-mute-${i}`}
+                        onClick={(e) => { e.stopPropagation(); forceMuteModel(s.occupant_id); }}
+                        className="w-6 h-6 rounded-full bg-yellow-500 text-black grid place-items-center"
+                        title="Force mute mic"
+                      ><MicrophoneSlash size={10} weight="fill" /></button>
+                      <button
+                        data-testid={`mb-mod-kick-${i}`}
+                        onClick={(e) => { e.stopPropagation(); kickModel(s.occupant_id, s.occupant?.name); }}
+                        className="w-6 h-6 rounded-full bg-red-600 text-white grid place-items-center"
+                        title="Kick from stage"
+                      ><X size={10} weight="bold" /></button>
+                    </div>
+                  )}
                 </>
               ) : (
                 <div className="absolute inset-0 grid place-items-center text-white/30 text-3xl">＋</div>
@@ -362,9 +444,23 @@ export default function ModelMultiBeam() {
             {chatMsgs.length === 0 ? (
               <p className="text-white/30 text-xs text-center py-6">Chat is quiet — say hi 👋</p>
             ) : chatMsgs.map((m) => (
-              <div key={m.id} className="flex items-start gap-1.5">
+              <div key={m.id} className="flex items-start gap-1.5 group">
                 <span className={`text-[11px] font-black shrink-0 ${m.from_role === "model" ? "text-[#FF2A9D]" : "text-[#F59E0B]"}`}>{m.from_name}:</span>
-                <span className="text-white/80 text-[11px] break-words">{m.text}</span>
+                <span className="text-white/80 text-[11px] break-words flex-1">{m.text}</span>
+                {isSeatedAdmin && m.from_role === "user" && m.from_id !== me?.id && (
+                  <div className="opacity-0 group-hover:opacity-100 flex gap-1 shrink-0">
+                    <button
+                      data-testid={`mb-mod-mute-user-${m.from_id}`}
+                      onClick={() => muteUser(m.from_id, m.from_name)}
+                      className="text-[9px] px-1.5 py-0.5 rounded bg-yellow-500 text-black font-bold"
+                    >mute</button>
+                    <button
+                      data-testid={`mb-mod-ban-user-${m.from_id}`}
+                      onClick={() => banUser(m.from_id, m.from_name)}
+                      className="text-[9px] px-1.5 py-0.5 rounded bg-red-600 text-white font-bold"
+                    >ban</button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -417,6 +513,16 @@ export default function ModelMultiBeam() {
             data-testid="mb-model-pending"
             className="rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/40 text-[#F59E0B] font-black text-sm h-12 grid place-items-center"
           >⏳ Waiting for Admin approval…</div>
+        ) : isSeatedAdmin ? (
+          <div
+            data-testid="mb-model-admin-badge"
+            className="rounded-full bg-gradient-to-r from-[#FF2A9D]/20 to-[#F59E0B]/20 border border-[#FF2A9D]/40 text-white font-black text-sm h-12 grid place-items-center px-4"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Star size={14} weight="fill" className="text-[#FF2A9D]" />
+              You're the Multi-beam Admin · manage the room
+            </span>
+          </div>
         ) : (
           <button
             data-testid="mb-model-request-slot"

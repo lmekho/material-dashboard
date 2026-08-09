@@ -1,0 +1,27 @@
+{
+  "summary": "Iter-28 comprehensive test PASS. All 8 user-reported multi-beam issues verified fixed. Backend: NEW test_iteration28_moderation.py (26/26 pass) + existing iter-26/27 regression (33/33 pass) = 59/59 backend tests green. Frontend: verified chromeless user route (no TopBar/BottomNav), compact h-24 host+admin tiles, transparent chat overlay, gift-to-admin sheet, model side shows mb-model-admin-badge instead of 'Request slot', mally camera IS publishing into admin tile (video element with srcObject, not paused), moderation kick-0 + force-mute-0 buttons render, per-chat-message ban/mute buttons render, kick removes model instantly with toast.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_iteration28_moderation.py",
+    "/app/backend/tests/test_iteration26_mb_admin.py",
+    "/app/backend/tests/test_iteration27_request_slot.py",
+    "/app/backend/tests/test_iteration27_leave_kind.py",
+    "/app/test_reports/pytest/iter28_moderation.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py now ~4849 lines. MultiBeam module (~750 lines including moderation) should be extracted into /app/backend/multi_beam.py.",
+    "Tests must run with `-p no:xdist -o addopts=''` because pytest.ini has xdist enabled by default and iter-26/27/28 tests depend on ordered state sharing across classes.",
+    "_mb_is_user_banned / _require_seated_mb_admin are declared AFTER their first use in mb_send_gift (line ~4411 vs def at ~4472). Works due to Python late binding but is fragile — move helpers above their first use.",
+    "mb_mod_ban_user deletes ALL slots owned by the banned user (delete_many by occupant_id) — currently only host slots are relevant since bans target users not models, but if a shared-id case ever arises this could be surprising. Fine as-is."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration28_moderation.py (NEW — 26 tests)"],
+  "success_rate": {"backend": "100% (59/59)", "frontend": "100% (all 8 issues verified fixed)"},
+  "test_credentials": "mally@gomeet.com/Model@123 (auto-approved mb-admin via DB in reset fixture), isil@gomeet.com/Model@123, bebel@gomeet.com/Model@123, demo@gomeet.com/Demo@123, admin@gomeet.com/Admin@123",
+  "seed_data_creation": "Test module resets multi_beam_slots, mb_slot_requests, mb_room_bans, mb_room_mutes, and sets mally.mb_admin_status='approved' + earnings=0 in autouse fixture. For frontend browser tests, curl calls seat mally as admin and isil as model via request/approve flow before opening the browser.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Multi-beam feature is now feature-complete through iter-28: 6h admin seat, request/approve model slots, host claim with revenue split, gift to model AND admin, moderation (kick model, ban/unban user, mute/unmute text-chat, force-mute mic via WS), per-slot agora publisher creds, chromeless user route, compact h-24 host/admin tiles, transparent chat overlay, client-side expiry filtering. 59 stable backend tests across 4 files. Always run pytest with `-p no:xdist -o addopts=''`. Testids stable: mb-model-admin-badge, mb-mod-kick-<i>, mb-mod-force-mute-<i>, mb-mod-ban-user-<user_id>, mb-mod-mute-user-<user_id>, mb-admin-mute-self, mb-admin-cam-self, mb-chat-feed, mb-close-sheet.",
+  "rca of the issue": "Not applicable — all 8 reported bugs verified fixed. Verification evidence: (1) demo user in /app/multi_beam/multi-beam-1: NO TopBar/BottomNav in DOM (chromeless route group works); back arrow header renders. (2) Mally at /model/multi_beam/multi-beam-1 as seated mb-admin: admin tile has <video> with srcObject and paused=false — camera publishing confirmed. (3) Kick button click → toast 'Kicked' + slot cleared in <1s. (4) Moderation buttons (kick + force-mute per model tile, ban + mute per chat message) render only for seated admin. (5) admin-tile compact size measured = 96px (h-24). (6) TopBar/BottomNav absent. (7) mb-chat-feed transparent overlay renders with masked fade. (8) Backend test test_10_gift_rose_to_mally_admin confirms +5 to mb_admin_earnings_coins (int(10*0.5))."
+}

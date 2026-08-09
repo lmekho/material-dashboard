@@ -193,7 +193,6 @@ function App() {
             <Route path="/app/leaderboard" element={<Leaderboard />} />
             <Route path="/app/wallet" element={<Wallet />} />
             <Route path="/app/games" element={<Games />} />
-            <Route path="/app/multi_beam/:roomId" element={<MultiBeamRoom />} />
             <Route path="/app/profile" element={<Profile />} />
             <Route path="/app/settings" element={<Settings />} />
             <Route path="/app/settings/blocked" element={<BlockedModels />} />
@@ -207,6 +206,7 @@ function App() {
             <Route path="/app/call/:callId" element={<CallRoom />} />
             <Route path="/app/call/new/:modelId" element={<CallRoom />} />
             <Route path="/app/live/:modelId" element={<LiveRoom />} />
+            <Route path="/app/multi_beam/:roomId" element={<MultiBeamRoom />} />
           </Route>
 
           <Route element={<AdminGuard />}>

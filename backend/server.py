@@ -4138,7 +4138,7 @@ async def mb_list_rooms():
 
 
 @api.get("/multi_beam/rooms/{room_id}")
-async def mb_get_room(room_id: str, request: Request):
+async def mb_get_room(room_id: str, request: Request, authorization: Optional[str] = Header(None)):
     room = await db.multi_beam_rooms.find_one({"id": room_id}, {"_id": 0})
     if not room:
         raise HTTPException(404, "Room not found")
@@ -4149,6 +4149,18 @@ async def mb_get_room(room_id: str, request: Request):
     # Provide Agora creds so the caller can join as audience
     uid = int(str(uuid.uuid4().int)[:9])
     state["agora"] = _mb_agora_creds(room["channel"], uid)
+    # If the caller occupies a slot, attach publishing creds to that slot doc.
+    caller_id = None
+    if authorization:
+        try:
+            payload = jwt.decode(authorization.split()[1], JWT_SECRET, algorithms=["HS256"])
+            caller_id = payload.get("sub")
+        except Exception:
+            caller_id = None
+    if caller_id:
+        for s in state["slots"]:
+            if s.get("occupant_id") == caller_id and s.get("agora_uid"):
+                s["agora"] = _mb_agora_creds(room["channel"], s["agora_uid"])
     return state
 
 
@@ -4199,6 +4211,11 @@ async def mb_send_chat(room_id: str, body: MBChatIn, authorization: Optional[str
         role = payload.get("role", "user")
     except Exception:
         raise HTTPException(401, "Bad token")
+    if role == "user":
+        if await _mb_is_user_banned(room_id, subject_id):
+            raise HTTPException(403, "You are banned from this room")
+        if await _mb_is_user_muted(room_id, subject_id):
+            raise HTTPException(403, "You have been muted by the Multi-beam Admin")
     if role == "model":
         m = await db.models.find_one({"id": subject_id}, {"_id": 0, "name": 1, "photo_url": 1})
         display_name = (m or {}).get("name") or "Model"
@@ -4293,6 +4310,8 @@ async def mb_claim_slot(room_id: str, body: MBClaimIn, request: Request, authori
         return await _mb_seat_model(room, subject_id)
     if body.kind == "host":
         # Must be a user (not a model) and must have >= 200 coins. Kicks previous host.
+        if role == "user" and await _mb_is_user_banned(room_id, subject_id):
+            raise HTTPException(403, "You are banned from this room")
         u = await db.users.find_one({"id": subject_id, "coins": {"$gte": MB_HOST_COST_COINS}})
         if not u:
             raise HTTPException(402, "Need 200 coins to become host")
@@ -4389,9 +4408,14 @@ async def mb_send_gift(room_id: str, body: MBGiftIn, user=Depends(current_user))
     room = await db.multi_beam_rooms.find_one({"id": room_id})
     if not room:
         raise HTTPException(404, "Room not found")
-    slot = await db.multi_beam_slots.find_one({"room_id": room_id, "occupant_id": body.to_model_id, "kind": "model"})
+    if await _mb_is_user_banned(room_id, user["id"]):
+        raise HTTPException(403, "You are banned from this room")
+    slot = await db.multi_beam_slots.find_one({
+        "room_id": room_id, "occupant_id": body.to_model_id, "kind": {"$in": ["model", "admin"]},
+    })
     if not slot:
         raise HTTPException(404, "That model is no longer in the room")
+    is_gift_to_admin = slot["kind"] == "admin"
     gift = next((g for g in GIFTS if g["id"] == body.gift_id), None)
     if not gift:
         raise HTTPException(400, "Unknown gift")
@@ -4402,19 +4426,26 @@ async def mb_send_gift(room_id: str, body: MBGiftIn, user=Depends(current_user))
     )
     if not updated:
         raise HTTPException(402, "Insufficient coins")
-    # Revenue split for Multi-beam gifts:
-    #  - mb-admin present in room: 50% model, 25% mb-admin, 25% system
-    #  - no mb-admin:              50% model, 50% system
-    mb_admin_id = await _mb_admin_for_room(room_id)
-    if mb_admin_id and mb_admin_id != body.to_model_id:
-        model_share = int(gift["cost"] * 0.5)
-        mb_admin_share = int(gift["cost"] * 0.25)
+    if is_gift_to_admin:
+        # Gift is FOR the mb-admin directly — she takes 50%, 50% system, no third party.
+        admin_share = int(gift["cost"] * 0.5)
+        await db.models.update_one({"id": body.to_model_id}, {"$inc": {"mb_admin_earnings_coins": admin_share, "total_earnings_coins": admin_share}})
+        model_share = 0
+        mb_admin_share = admin_share
+        mb_admin_id = body.to_model_id
     else:
+        # Gift to a model slot. Revenue split:
+        #  - mb-admin present in room: 50% model, 25% mb-admin, 25% system
+        #  - no mb-admin:              50% model, 50% system
+        mb_admin_id = await _mb_admin_for_room(room_id)
         model_share = int(gift["cost"] * 0.5)
-        mb_admin_share = 0
-    await db.models.update_one({"id": body.to_model_id}, {"$inc": {"total_earnings_coins": model_share, "earnings_coins": model_share}})
-    if mb_admin_share > 0:
-        await db.models.update_one({"id": mb_admin_id}, {"$inc": {"mb_admin_earnings_coins": mb_admin_share}})
+        if mb_admin_id and mb_admin_id != body.to_model_id:
+            mb_admin_share = int(gift["cost"] * 0.25)
+        else:
+            mb_admin_share = 0
+        await db.models.update_one({"id": body.to_model_id}, {"$inc": {"total_earnings_coins": model_share, "earnings_coins": model_share}})
+        if mb_admin_share > 0:
+            await db.models.update_one({"id": mb_admin_id}, {"$inc": {"mb_admin_earnings_coins": mb_admin_share}})
     await db.gift_transactions.insert_one({
         "id": str(uuid.uuid4()),
         "user_id": user["id"], "model_id": body.to_model_id,
@@ -4422,7 +4453,7 @@ async def mb_send_gift(room_id: str, body: MBGiftIn, user=Depends(current_user))
         "mb_admin_id": mb_admin_id if mb_admin_share > 0 else None,
         "mb_admin_share": mb_admin_share,
         "system_share": gift["cost"] - model_share - mb_admin_share,
-        "source": "multi_beam", "room_id": room_id, "created_at": now_iso(),
+        "source": "multi_beam", "room_id": room_id, "to_kind": slot["kind"], "created_at": now_iso(),
     })
     await manager.send_to_model(body.to_model_id, {
         "type": "gift_received", "from_user": user.get("display_name"),
@@ -4430,9 +4461,113 @@ async def mb_send_gift(room_id: str, body: MBGiftIn, user=Depends(current_user))
     })
     await manager.broadcast_users({
         "type": "mb_gift", "room_id": room_id, "to_model_id": body.to_model_id,
+        "to_kind": slot["kind"],
         "from_user": user.get("display_name"), "gift": gift["name"], "emoji": gift["emoji"],
     })
     return {"ok": True, "coins": updated["coins"]}
+
+
+# ---------- Multi-beam: Moderation (bans, mutes, kicks) ----------
+
+async def _mb_is_user_banned(room_id: str, user_id: str) -> bool:
+    row = await db.mb_room_bans.find_one({"room_id": room_id, "user_id": user_id})
+    return bool(row)
+
+
+async def _mb_is_user_muted(room_id: str, user_id: str) -> bool:
+    row = await db.mb_room_mutes.find_one({"room_id": room_id, "user_id": user_id})
+    return bool(row)
+
+
+async def _require_seated_mb_admin(room_id: str, model_id: str):
+    mb_admin_id = await _mb_admin_for_room(room_id)
+    if mb_admin_id != model_id:
+        raise HTTPException(403, "Only the seated Multi-beam Admin can moderate this room")
+
+
+@api.post("/multi_beam/rooms/{room_id}/mod/kick_model/{target_model_id}")
+async def mb_mod_kick_model(room_id: str, target_model_id: str, m=Depends(current_model)):
+    await _require_seated_mb_admin(room_id, m["id"])
+    if target_model_id == m["id"]:
+        raise HTTPException(400, "Cannot kick yourself")
+    slot = await db.multi_beam_slots.find_one({"room_id": room_id, "occupant_id": target_model_id, "kind": "model"})
+    if not slot:
+        raise HTTPException(404, "That model is not on stage")
+    await db.multi_beam_slots.delete_one({"_id": slot["_id"]})
+    await manager.send_to_model(target_model_id, {"type": "mb_kicked", "room_id": room_id, "reason": "kicked_by_admin"})
+    await manager.broadcast_users({"type": "mb_slot_released", "room_id": room_id, "slot_index": slot.get("slot_index")})
+    return {"kicked": True}
+
+
+class MBBanIn(BaseModel):
+    reason: Optional[str] = ""
+
+
+@api.post("/multi_beam/rooms/{room_id}/mod/ban_user/{user_id}")
+async def mb_mod_ban_user(room_id: str, user_id: str, body: MBBanIn, m=Depends(current_model)):
+    await _require_seated_mb_admin(room_id, m["id"])
+    await db.mb_room_bans.update_one(
+        {"room_id": room_id, "user_id": user_id},
+        {"$set": {
+            "room_id": room_id, "user_id": user_id,
+            "banned_by": m["id"], "reason": (body.reason or "").strip()[:200],
+            "created_at": now_iso(),
+        }},
+        upsert=True,
+    )
+    # Kick from viewer count + any host slot
+    await db.multi_beam_slots.delete_many({"room_id": room_id, "occupant_id": user_id})
+    await db.mb_viewers.delete_many({"room_id": room_id, "user_id": user_id})
+    await manager.send_to_user(user_id, {"type": "mb_banned", "room_id": room_id, "reason": body.reason or ""})
+    await manager.broadcast_users({"type": "mb_slot_released", "room_id": room_id})
+    return {"banned": True}
+
+
+@api.post("/multi_beam/rooms/{room_id}/mod/unban_user/{user_id}")
+async def mb_mod_unban_user(room_id: str, user_id: str, m=Depends(current_model)):
+    await _require_seated_mb_admin(room_id, m["id"])
+    await db.mb_room_bans.delete_one({"room_id": room_id, "user_id": user_id})
+    return {"unbanned": True}
+
+
+@api.post("/multi_beam/rooms/{room_id}/mod/mute_user/{user_id}")
+async def mb_mod_mute_user(room_id: str, user_id: str, m=Depends(current_model)):
+    await _require_seated_mb_admin(room_id, m["id"])
+    await db.mb_room_mutes.update_one(
+        {"room_id": room_id, "user_id": user_id},
+        {"$set": {"room_id": room_id, "user_id": user_id, "muted_by": m["id"], "created_at": now_iso()}},
+        upsert=True,
+    )
+    await manager.send_to_user(user_id, {"type": "mb_muted", "room_id": room_id})
+    return {"muted": True}
+
+
+@api.post("/multi_beam/rooms/{room_id}/mod/unmute_user/{user_id}")
+async def mb_mod_unmute_user(room_id: str, user_id: str, m=Depends(current_model)):
+    await _require_seated_mb_admin(room_id, m["id"])
+    await db.mb_room_mutes.delete_one({"room_id": room_id, "user_id": user_id})
+    return {"unmuted": True}
+
+
+@api.post("/multi_beam/rooms/{room_id}/mod/force_mute/{target_model_id}")
+async def mb_mod_force_mute_model(room_id: str, target_model_id: str, m=Depends(current_model)):
+    """Force the target model to disable their mic (they receive a WS event and toggle client-side)."""
+    await _require_seated_mb_admin(room_id, m["id"])
+    await manager.send_to_model(target_model_id, {"type": "mb_force_mute", "room_id": room_id})
+    return {"ok": True}
+
+
+@api.get("/multi_beam/rooms/{room_id}/mod/bans")
+async def mb_mod_list_bans(room_id: str, m=Depends(current_model)):
+    await _require_seated_mb_admin(room_id, m["id"])
+    rows = await db.mb_room_bans.find({"room_id": room_id}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    # Attach user display info
+    for r in rows:
+        u = await db.users.find_one({"id": r["user_id"]}, {"_id": 0, "display_name": 1, "avatar_url": 1})
+        if u:
+            r["display_name"] = u.get("display_name")
+            r["avatar_url"] = u.get("avatar_url")
+    return rows
 
 
 MB_PRIVATE_DISCOUNT_RATE = 40   # coins/min for the first 3 min
@@ -4449,6 +4584,8 @@ async def mb_invite_private(room_id: str, model_id: str, user=Depends(current_us
     slot = await db.multi_beam_slots.find_one({"room_id": room_id, "occupant_id": model_id, "kind": "model"})
     if not slot:
         raise HTTPException(404, "That model is no longer in the room")
+    if await _mb_is_user_banned(room_id, user["id"]):
+        raise HTTPException(403, "You are banned from this room")
     if await _is_blocked(model_id, user["id"]):
         raise HTTPException(403, "This model is not accepting calls from you")
     updated = await db.users.find_one_and_update(
