@@ -313,6 +313,11 @@ class ConnectionManager:
         """Fan-out to every connected model cluster-wide."""
         await self._publish("models", None, event)
 
+    async def broadcast_all(self, event: dict):
+        """Fan-out to every connected user AND model."""
+        await self._publish("users", None, event)
+        await self._publish("models", None, event)
+
     async def kill_user_sessions(self, user_id: str, reason: str):
         """Notify + force-close every WS owned by this user on every replica."""
         await self._publish(
@@ -4199,17 +4204,27 @@ async def mb_heartbeat(room_id: str, body: MBHeartbeatIn, authorization: Optiona
             subject_id = payload.get("sub")
         except Exception:
             pass
+    # Was this a fresh join or an existing session refresh?
+    is_new = not await db.mb_presence.find_one({"room_id": room_id, "session_id": body.session_id})
     await db.mb_presence.update_one(
         {"room_id": room_id, "session_id": body.session_id},
         {"$set": {"room_id": room_id, "session_id": body.session_id, "subject_id": subject_id, "last_seen": now_iso()}},
         upsert=True,
     )
+    if is_new:
+        cutoff = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
+        count = await db.mb_presence.count_documents({"room_id": room_id, "last_seen": {"$gte": cutoff}})
+        await manager.broadcast_all({"type": "mb_viewer_count", "room_id": room_id, "viewer_count": count})
     return {"ok": True}
 
 
 @api.post("/multi_beam/rooms/{room_id}/leave_viewer")
 async def mb_leave_viewer(room_id: str, body: MBHeartbeatIn):
-    await db.mb_presence.delete_one({"room_id": room_id, "session_id": body.session_id})
+    result = await db.mb_presence.delete_one({"room_id": room_id, "session_id": body.session_id})
+    if result.deleted_count:
+        cutoff = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
+        count = await db.mb_presence.count_documents({"room_id": room_id, "last_seen": {"$gte": cutoff}})
+        await manager.broadcast_all({"type": "mb_viewer_count", "room_id": room_id, "viewer_count": count})
     return {"ok": True}
 
 
@@ -4293,7 +4308,7 @@ async def _mb_seat_model(room: dict, model_id: str):
     await db.multi_beam_slots.insert_one(slot)
     slot.pop("_id", None)
     slot["agora"] = _mb_agora_creds(room["channel"], uid)
-    await manager.broadcast_users({"type": "mb_slot_claimed", "room_id": room_id, "slot_index": idx})
+    await manager.broadcast_all({"type": "mb_slot_claimed", "room_id": room_id, "slot_index": idx})
     return slot
 
 
@@ -4370,7 +4385,7 @@ async def mb_claim_slot(room_id: str, body: MBClaimIn, request: Request, authori
         }
         await db.multi_beam_slots.insert_one(slot); slot.pop("_id", None)
         slot["agora"] = _mb_agora_creds(room["channel"], uid)
-        await manager.broadcast_users({"type": "mb_host_changed", "room_id": room_id, "host_user_id": subject_id})
+        await manager.broadcast_all({"type": "mb_host_changed", "room_id": room_id, "host_user_id": subject_id})
         return slot
     # admin — only KYC-approved models with mb_admin_status='approved' can claim
     if role != "model":
@@ -4392,7 +4407,7 @@ async def mb_claim_slot(room_id: str, body: MBClaimIn, request: Request, authori
     }
     await db.multi_beam_slots.insert_one(slot); slot.pop("_id", None)
     slot["agora"] = _mb_agora_creds(room["channel"], uid)
-    await manager.broadcast_users({"type": "mb_admin_changed", "room_id": room_id, "admin_id": subject_id})
+    await manager.broadcast_all({"type": "mb_admin_changed", "room_id": room_id, "admin_id": subject_id})
     return slot
 
 
@@ -4421,13 +4436,13 @@ async def mb_leave(room_id: str, kind: Optional[str] = None, authorization: Opti
             {"room_id": room_id, "status": "pending"},
             {"$set": {"status": "expired"}},
         )
-        await manager.broadcast_users({"type": "mb_room_ended", "room_id": room_id, "reason": "admin_left"})
+        await manager.broadcast_all({"type": "mb_room_ended", "room_id": room_id, "reason": "admin_left"})
         return {"released": 1, "room_ended": True}
     q = {"room_id": room_id, "occupant_id": subject_id}
     if kind in ("model", "host", "admin"):
         q["kind"] = kind
     result = await db.multi_beam_slots.delete_many(q)
-    await manager.broadcast_users({"type": "mb_slot_released", "room_id": room_id})
+    await manager.broadcast_all({"type": "mb_slot_released", "room_id": room_id})
     return {"released": result.deleted_count}
 
 
@@ -4528,7 +4543,7 @@ async def mb_mod_kick_model(room_id: str, target_model_id: str, m=Depends(curren
         raise HTTPException(404, "That model is not on stage")
     await db.multi_beam_slots.delete_one({"_id": slot["_id"]})
     await manager.send_to_model(target_model_id, {"type": "mb_kicked", "room_id": room_id, "reason": "kicked_by_admin"})
-    await manager.broadcast_users({"type": "mb_slot_released", "room_id": room_id, "slot_index": slot.get("slot_index")})
+    await manager.broadcast_all({"type": "mb_slot_released", "room_id": room_id, "slot_index": slot.get("slot_index")})
     return {"kicked": True}
 
 
@@ -4552,7 +4567,7 @@ async def mb_mod_ban_user(room_id: str, user_id: str, body: MBBanIn, m=Depends(c
     await db.multi_beam_slots.delete_many({"room_id": room_id, "occupant_id": user_id})
     await db.mb_viewers.delete_many({"room_id": room_id, "user_id": user_id})
     await manager.send_to_user(user_id, {"type": "mb_banned", "room_id": room_id, "reason": body.reason or ""})
-    await manager.broadcast_users({"type": "mb_slot_released", "room_id": room_id})
+    await manager.broadcast_all({"type": "mb_slot_released", "room_id": room_id})
     return {"banned": True}
 
 
@@ -4600,7 +4615,7 @@ async def mb_mod_end_stream(room_id: str, m=Depends(current_model)):
         {"room_id": room_id, "status": "pending"},
         {"$set": {"status": "expired"}},
     )
-    await manager.broadcast_users({"type": "mb_room_ended", "room_id": room_id})
+    await manager.broadcast_all({"type": "mb_room_ended", "room_id": room_id})
     return {"ended": True}
 
 
@@ -4658,7 +4673,7 @@ async def mb_invite_private(room_id: str, model_id: str, user=Depends(current_us
     await db.models.update_one({"id": model_id}, {"$inc": {"total_earnings_coins": model_first_share}})
     # Release her multi-beam slot so someone else can claim it while she takes the private call
     await db.multi_beam_slots.delete_one({"_id": slot["_id"]})
-    await manager.broadcast_users({"type": "mb_slot_released", "room_id": room_id})
+    await manager.broadcast_all({"type": "mb_slot_released", "room_id": room_id})
     channel = f"mbpriv-{uuid.uuid4().hex[:10]}"
     caller_uid = int(str(uuid.uuid4().int)[:9])
     call_id = str(uuid.uuid4())
@@ -4757,7 +4772,7 @@ async def mb_request_slot(room_id: str, m=Depends(current_model)):
     }
     await db.mb_slot_requests.insert_one(req); req.pop("_id", None)
     await manager.send_to_model(mb_admin_id, {"type": "mb_slot_request", "room_id": room_id, "request": req})
-    await manager.broadcast_users({"type": "mb_slot_request_created", "room_id": room_id})
+    await manager.broadcast_all({"type": "mb_slot_request_created", "room_id": room_id})
     return {"pending": True, "request_id": req["id"]}
 
 
@@ -4806,7 +4821,7 @@ async def mb_approve_slot_request(room_id: str, request_id: str, m=Depends(curre
         {"$set": {"status": "approved", "approved_at": now_iso(), "approved_by": m["id"]}},
     )
     await manager.send_to_model(req["model_id"], {"type": "mb_slot_approved", "room_id": room_id, "slot": slot})
-    await manager.broadcast_users({"type": "mb_slot_request_resolved", "room_id": room_id})
+    await manager.broadcast_all({"type": "mb_slot_request_resolved", "room_id": room_id})
     return {"approved": True, "slot": slot}
 
 
@@ -4829,7 +4844,7 @@ async def mb_reject_slot_request(room_id: str, request_id: str, body: MBRejectSl
         {"$set": {"status": "rejected", "reject_reason": (body.reason or "").strip()[:200], "rejected_at": now_iso()}},
     )
     await manager.send_to_model(req["model_id"], {"type": "mb_slot_rejected", "room_id": room_id, "reason": body.reason or ""})
-    await manager.broadcast_users({"type": "mb_slot_request_resolved", "room_id": room_id})
+    await manager.broadcast_all({"type": "mb_slot_request_resolved", "room_id": room_id})
     return {"rejected": True}
 
 

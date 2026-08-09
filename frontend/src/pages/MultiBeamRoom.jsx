@@ -169,6 +169,10 @@ export default function MultiBeamRoom() {
       setTimeout(() => nav("/app/live"), 1500);
       return;
     }
+    if (ev.type === "mb_viewer_count" && ev.room_id === roomId) {
+      setRoom((r) => (r ? { ...r, viewer_count: ev.viewer_count } : r));
+      return;
+    }
     if (!ev.type.startsWith("mb_")) return;
     if (ev.room_id === roomId) load();
   });
@@ -260,7 +264,7 @@ export default function MultiBeamRoom() {
           <ArrowLeft size={18} />
         </button>
         <h1 className="font-display font-black text-base flex-1 truncate">{room.name}</h1>
-        <span className="text-white/50 text-xs flex items-center gap-1">
+        <span data-testid="mb-viewer-count" className="text-white/50 text-xs flex items-center gap-1">
           <Users size={14} weight="duotone" /> {room.viewer_count}
         </span>
       </header>

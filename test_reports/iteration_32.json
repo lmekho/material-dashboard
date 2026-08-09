@@ -1,0 +1,34 @@
+{
+  "summary": "Iter-31 (multi-beam live-event broadcast fixes) verified. NEW suite test_iteration31_viewer_count_broadcast.py (8 tests, 8/8 GREEN) directly asserts on BOTH a user-WS and a model-WS listener that: (a) mb_viewer_count fires on FRESH /heartbeat, does NOT fire on same-session refresh, fires on /leave_viewer; (b) /invite_private/<model_id> broadcasts mb_slot_released to BOTH user AND model clients (was broadcast_users only — the fix); (c) mod/end_stream broadcasts mb_room_ended to BOTH user AND model clients (was broadcast_users only — the fix). Prior 6 test suites run in ISOLATION per the request: iter26=14/14, iter27_leave=4/4, iter27_request=15/15, iter28=26/26, iter29=17/17, iter30=10/10 → 86/86 GREEN. Grand total 94/94 backend. Frontend: added data-testid='mb-viewer-count' to MultiBeamRoom.jsx and ModelMultiBeam.jsx (dev-testability improvement — the badge was un-selectable before). Playwright end-to-end confirmed: user opens /app/multi_beam/multi-beam-1, external /heartbeat with a new session_id triggers viewer_count 0→1 within ~2s (WS-driven, no manual refresh), then /leave_viewer triggers 1→0 within ~2s. The FE mb_viewer_count WS handler works exactly as designed.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_iteration31_viewer_count_broadcast.py",
+    "/app/test_reports/pytest/iter31_viewer_count.xml",
+    "/app/test_reports/pytest/iter31_regr_test_iteration26_mb_admin.xml",
+    "/app/test_reports/pytest/iter31_regr_test_iteration27_leave_kind.xml",
+    "/app/test_reports/pytest/iter31_regr_test_iteration27_request_slot.xml",
+    "/app/test_reports/pytest/iter31_regr_test_iteration28_moderation.xml",
+    "/app/test_reports/pytest/iter31_regr_test_iteration29_visibility.xml",
+    "/app/test_reports/pytest/iter31_regr_test_iteration30_admin_auto_end.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is now 4911 lines. Extracting the multi-beam module (routes + helpers, ~900+ lines) into /app/backend/multi_beam.py is overdue — flagged in the last 3 iterations.",
+    "broadcast_all publishes TWICE (once for users channel, once for models channel). If ever cross-cluster delivery cost is measured, consider a single broadcast_all topic on the pub/sub backend so downstream fan-out is one hop instead of two. Minor / not blocking.",
+    "The `mb_heartbeat` `is_new` check does an extra find_one BEFORE the upsert — this adds a round-trip per beat. Could use `update_one(..., upsert=True)` and inspect `upserted_id` on the raw result to save a round-trip. Not a correctness issue.",
+    "GET /multi_beam/rooms/{room_id}/heartbeat still requires no auth-guard but backend reads a JWT if provided. Consider making session_id server-generated + cookie-bound to prevent malicious clients from inflating viewer_count with random session_ids. Security hardening for later.",
+    "Frontend previously had no data-testid on the viewer-count badge in either MultiBeamRoom.jsx or ModelMultiBeam.jsx — added `mb-viewer-count` in this iteration."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration31_viewer_count_broadcast.py (NEW — 8 tests, uses real WS clients)",
+    "/app/frontend/src/pages/MultiBeamRoom.jsx (added data-testid='mb-viewer-count' on the viewer-count badge)",
+    "/app/frontend/src/pages/ModelMultiBeam.jsx (added data-testid='mb-viewer-count' on the viewer-count badge)"
+  ],
+  "success_rate": {"backend": "100% (94/94)", "frontend": "100% (WS-driven live update verified 2-way)"},
+  "test_credentials": "mally@gomeet.com/Model@123 (mb_admin_status='approved' via reset fixture), isil@gomeet.com/Model@123, bebel@gomeet.com/Model@123, demo@gomeet.com/Demo@123",
+  "seed_data_creation": "test_iteration31 autouse fixture resets multi_beam_slots, mb_slot_requests, mb_room_bans, mb_room_mutes, mb_presence and sets mally.mb_admin_status='approved', clears isil/bebel mb_admin_status. Also tops up demo user coins to >=10000 if under 500. DB left clean after run.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Iter-31 verified with real WS listeners. The pytest suite opens a websockets.connect() per role (user + model), drains the hello frame, triggers the REST action, then collects broadcasts for 3s. This is the correct pattern for any future mb_* event fix — reuse the _open_ws/_collect helpers in test_iteration31_viewer_count_broadcast.py. Always run each mb suite in isolation with `-p no:xdist -o addopts=''` — chained runs still collide because iter-26 uses stateful models fixture. New testids added: mb-viewer-count. Confirmed live count moves in both directions via external /heartbeat + /leave_viewer while the browser sits on /app/multi_beam/multi-beam-1 without any manual refresh."
+}
