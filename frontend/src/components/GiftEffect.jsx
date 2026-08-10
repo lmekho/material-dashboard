@@ -25,6 +25,265 @@ export default function GiftEffect({ gift }) {
   const name = (gift.name || "").toLowerCase();
   const emoji = gift.emoji || "🎁";
 
+  // ── MONEY RAIN ─────────────────────────────────────────────────────────
+  if (name.includes("money") || name.includes("cash") || emoji === "💸" || emoji === "💵") {
+    return (
+      <div className="fixed inset-0 pointer-events-none z-40 overflow-hidden" data-testid="gift-effect-money">
+        {Array.from({ length: 24 }).map((_, i) => {
+          const startX = Math.random() * 100;
+          const drift = -6 + Math.random() * 12;
+          const delay = Math.random() * 0.5;
+          const size = 24 + Math.random() * 28;
+          const bill = Math.random() < 0.5 ? "💵" : "💸";
+          return (
+            <motion.div
+              key={i}
+              initial={{ x: `${startX}vw`, y: "-15vh", rotate: -20 + Math.random() * 40, opacity: 0 }}
+              animate={{ y: "115vh", x: `${startX + drift}vw`, rotate: 360 + Math.random() * 720, opacity: [0, 1, 1, 0] }}
+              transition={{ duration: 2 + Math.random(), delay, ease: "linear" }}
+              style={{ position: "absolute", fontSize: size }}
+            >{bill}</motion.div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  // ── ROCKET LAUNCH ──────────────────────────────────────────────────────
+  if (name.includes("rocket") || emoji === "🚀") {
+    return (
+      <div className="fixed inset-0 pointer-events-none z-40 grid place-items-center" data-testid="gift-effect-rocket">
+        <motion.div
+          initial={{ y: "60vh", scale: 0.6, opacity: 0, rotate: -8 }}
+          animate={{ y: "-70vh", scale: [null, 2, 1.4], opacity: [null, 1, 1, 0], rotate: [null, 0, -6, 0] }}
+          transition={{ duration: 2, ease: "easeIn" }}
+          className="text-8xl"
+          style={{ filter: "drop-shadow(0 0 20px #FF2A9D)" }}
+        >🚀</motion.div>
+        {/* Flame trail */}
+        {Array.from({ length: 12 }).map((_, i) => (
+          <motion.div
+            key={i}
+            initial={{ y: "50vh", opacity: 0 }}
+            animate={{ y: `${45 - i * 6}vh`, opacity: [0, 1, 0], scale: [0.6, 1.2, 0.4] }}
+            transition={{ duration: 2, delay: 0.05 * i, ease: "easeIn" }}
+            className="absolute text-3xl"
+          >🔥</motion.div>
+        ))}
+      </div>
+    );
+  }
+
+  // ── BIG CAT PROWL (Tiger / Panther) ────────────────────────────────────
+  if (name.includes("tiger") || name.includes("panther") || name.includes("lion") || emoji === "🐅" || emoji === "🐆" || emoji === "🦁") {
+    return (
+      <div className="fixed inset-0 pointer-events-none z-40 grid place-items-center overflow-hidden" data-testid="gift-effect-bigcat">
+        <motion.div
+          initial={{ x: "-110vw", scale: 0.9, opacity: 0, rotate: 0 }}
+          animate={{ x: "110vw", scale: [null, 1.6, 1.2], opacity: [null, 1, 1, 0], rotate: [null, 4, -4, 0] }}
+          transition={{ duration: 2.2, ease: "easeInOut" }}
+          className="text-9xl"
+          style={{ filter: "drop-shadow(0 0 30px #F59E0B)" }}
+        >{emoji}</motion.div>
+        {/* Paw prints */}
+        {Array.from({ length: 5 }).map((_, i) => (
+          <motion.div
+            key={i}
+            initial={{ x: "-110vw", opacity: 0 }}
+            animate={{ x: `${-90 + i * 45}vw`, opacity: [0, 0.6, 0] }}
+            transition={{ duration: 2, delay: 0.1 * i }}
+            className="absolute text-3xl"
+            style={{ top: `${55 + (i % 2) * 6}%` }}
+          >🐾</motion.div>
+        ))}
+      </div>
+    );
+  }
+
+  // ── GUARDIAN WINGS ─────────────────────────────────────────────────────
+  if (name.includes("wings") || name.includes("guardian") || emoji === "🕊️" || emoji === "😇") {
+    return (
+      <div className="fixed inset-0 pointer-events-none z-40 grid place-items-center" data-testid="gift-effect-wings">
+        <motion.div
+          initial={{ scale: 0, opacity: 0, y: -100 }}
+          animate={{ scale: [null, 2, 1.6], opacity: [null, 1, 1, 0], y: [null, 0, 20] }}
+          transition={{ duration: 2, ease: "easeOut" }}
+          className="text-9xl"
+          style={{ filter: "drop-shadow(0 0 40px #E0FFFF)" }}
+        >🕊️</motion.div>
+        {/* Feather trail */}
+        {Array.from({ length: 14 }).map((_, i) => (
+          <motion.div
+            key={i}
+            initial={{ x: 0, y: 0, opacity: 0, rotate: 0 }}
+            animate={{
+              x: (-100 + Math.random() * 200),
+              y: 80 + Math.random() * 200,
+              opacity: [0, 1, 0],
+              rotate: 180 + Math.random() * 360,
+            }}
+            transition={{ duration: 2.2, delay: 0.05 * i, ease: "easeOut" }}
+            className="absolute text-2xl"
+          >🪶</motion.div>
+        ))}
+      </div>
+    );
+  }
+
+  // ── BIRTHDAY BURST ─────────────────────────────────────────────────────
+  if (name.includes("birthday") || name.includes("cake") || emoji === "🎂" || emoji === "🎈") {
+    return (
+      <div className="fixed inset-0 pointer-events-none z-40 grid place-items-center overflow-hidden" data-testid="gift-effect-birthday">
+        <motion.div
+          initial={{ scale: 0.4, opacity: 0, rotate: -20 }}
+          animate={{ scale: [null, 1.8, 1.4], opacity: [null, 1, 1, 0], rotate: [null, 0, -8, 8, 0] }}
+          transition={{ duration: 2, ease: "backOut" }}
+          className="text-9xl"
+          style={{ filter: "drop-shadow(0 0 30px #FF2A9D)" }}
+        >🎂</motion.div>
+        {/* Balloon rise */}
+        {Array.from({ length: 10 }).map((_, i) => (
+          <motion.div
+            key={i}
+            initial={{ x: `${-40 + i * 8}vw`, y: "110vh", opacity: 0 }}
+            animate={{ y: "-15vh", opacity: [0, 1, 1, 0], x: `${-40 + i * 8 + Math.sin(i)}vw` }}
+            transition={{ duration: 2.5, delay: 0.05 * i, ease: "linear" }}
+            className="absolute text-3xl"
+          >🎈</motion.div>
+        ))}
+      </div>
+    );
+  }
+
+  // ── CHAMPAGNE POP ──────────────────────────────────────────────────────
+  if (name.includes("champagne") || emoji === "🍾") {
+    return (
+      <div className="fixed inset-0 pointer-events-none z-40 grid place-items-center" data-testid="gift-effect-champagne">
+        <motion.div
+          initial={{ scale: 0.6, opacity: 0, rotate: -30 }}
+          animate={{ scale: [null, 1.6, 1.3], opacity: [null, 1, 1, 0], rotate: [null, 0, -10, 0] }}
+          transition={{ duration: 2, ease: "backOut" }}
+          className="text-9xl"
+          style={{ filter: "drop-shadow(0 0 24px #FFD700)" }}
+        >🍾</motion.div>
+        {/* Bubble spray */}
+        {Array.from({ length: 20 }).map((_, i) => {
+          const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.4;
+          const r = 220 + Math.random() * 80;
+          return (
+            <motion.div
+              key={i}
+              initial={{ x: 0, y: 0, opacity: 0, scale: 0.4 }}
+              animate={{ x: Math.cos(angle) * r, y: Math.sin(angle) * r, opacity: [0, 1, 0], scale: 1 }}
+              transition={{ duration: 1.6, delay: 0.4 + i * 0.03, ease: "easeOut" }}
+              className="absolute text-2xl"
+            >🫧</motion.div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  // ── SPORTS CAR DASH ────────────────────────────────────────────────────
+  if (name.includes("car") || emoji === "🏎️" || emoji === "🚗") {
+    return (
+      <div className="fixed inset-0 pointer-events-none z-40 grid place-items-center overflow-hidden" data-testid="gift-effect-car">
+        <motion.div
+          initial={{ x: "-110vw", scale: 0.8, opacity: 0, rotate: 0 }}
+          animate={{ x: "110vw", scale: [null, 1.8, 1.4], opacity: [null, 1, 1, 0] }}
+          transition={{ duration: 1.8, ease: "easeInOut" }}
+          className="text-9xl"
+          style={{ filter: "drop-shadow(0 0 32px #FF4500)" }}
+        >🏎️</motion.div>
+        {/* Speed lines */}
+        {Array.from({ length: 8 }).map((_, i) => (
+          <motion.div
+            key={i}
+            initial={{ x: "-110vw", opacity: 0 }}
+            animate={{ x: "110vw", opacity: [0, 0.8, 0] }}
+            transition={{ duration: 1.4, delay: 0.03 * i, ease: "linear" }}
+            className="absolute h-1 bg-gradient-to-r from-transparent via-[#FF2A9D] to-transparent"
+            style={{ top: `${40 + i * 3}%`, width: "50vw" }}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  // ── CASTLE / MEGA REVEAL ───────────────────────────────────────────────
+  if (name.includes("castle") || name.includes("mansion") || emoji === "🏰") {
+    return (
+      <div className="fixed inset-0 pointer-events-none z-40 grid place-items-center overflow-hidden" data-testid="gift-effect-castle">
+        {/* Aura pulse */}
+        <motion.div
+          initial={{ scale: 0.2, opacity: 0 }}
+          animate={{ scale: [null, 3, 2.5], opacity: [null, 0.6, 0] }}
+          transition={{ duration: 2, ease: "easeOut" }}
+          className="absolute w-64 h-64 rounded-full"
+          style={{ background: "radial-gradient(circle, #FF2A9D 0%, #F59E0B 40%, transparent 70%)" }}
+        />
+        <motion.div
+          initial={{ scale: 0.3, opacity: 0, y: 60 }}
+          animate={{ scale: [null, 2.4, 1.9], opacity: [null, 1, 1, 0], y: [null, 0, -10] }}
+          transition={{ duration: 2, ease: "backOut" }}
+          className="text-9xl relative"
+          style={{ filter: "drop-shadow(0 0 40px #FFD700)" }}
+        >🏰</motion.div>
+        {/* Radial burst emojis */}
+        {Array.from({ length: 16 }).map((_, i) => {
+          const angle = (i / 16) * Math.PI * 2;
+          return (
+            <motion.div
+              key={i}
+              initial={{ x: 0, y: 0, opacity: 1, scale: 0.4 }}
+              animate={{ x: Math.cos(angle) * 300, y: Math.sin(angle) * 300, opacity: 0, scale: 1.2 }}
+              transition={{ duration: 1.8, delay: 0.3, ease: "easeOut" }}
+              className="absolute text-3xl"
+            >⭐</motion.div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  // ── YACHT SAIL ─────────────────────────────────────────────────────────
+  if (name.includes("yacht") || name.includes("boat") || emoji === "🛥️" || emoji === "⛵") {
+    return (
+      <div className="fixed inset-0 pointer-events-none z-40 grid place-items-center overflow-hidden" data-testid="gift-effect-yacht">
+        <motion.div
+          initial={{ x: "-110vw", scale: 0.9, opacity: 0, y: 0 }}
+          animate={{ x: "110vw", scale: [null, 1.6, 1.2], opacity: [null, 1, 1, 0], y: [null, -8, 8, -8, 0] }}
+          transition={{ duration: 2.5, ease: "easeInOut" }}
+          className="text-9xl"
+          style={{ filter: "drop-shadow(0 0 24px #00E5FF)" }}
+        >🛥️</motion.div>
+      </div>
+    );
+  }
+
+  // ── UNICORN RAINBOW ────────────────────────────────────────────────────
+  if (name.includes("unicorn") || emoji === "🦄") {
+    return (
+      <div className="fixed inset-0 pointer-events-none z-40 grid place-items-center overflow-hidden" data-testid="gift-effect-unicorn">
+        {/* Rainbow arc */}
+        <motion.div
+          initial={{ scale: 0, opacity: 0 }}
+          animate={{ scale: [null, 1.4, 1.2], opacity: [null, 1, 0] }}
+          transition={{ duration: 2, ease: "easeOut" }}
+          className="absolute w-[80vw] h-[80vw] rounded-full border-[14px]"
+          style={{ borderImage: "conic-gradient(from 180deg, #FF2A9D, #F59E0B, #00E676, #06B6D4, #A855F7, #FF2A9D) 1" }}
+        />
+        <motion.div
+          initial={{ x: "-100vw", scale: 0.6, opacity: 0, rotate: -10 }}
+          animate={{ x: "100vw", scale: [null, 1.8, 1.4], opacity: [null, 1, 1, 0], rotate: [null, 0, 6, 0] }}
+          transition={{ duration: 2.2, ease: "easeInOut" }}
+          className="text-9xl"
+          style={{ filter: "drop-shadow(0 0 30px #FF2A9D)" }}
+        >🦄</motion.div>
+      </div>
+    );
+  }
+
   // ── ROSE PETAL RAIN ────────────────────────────────────────────────────
   if (name.includes("rose") || name.includes("flower") || emoji === "🌹" || emoji === "🌸") {
     return (

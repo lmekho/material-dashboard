@@ -427,7 +427,17 @@ export default function BroadcastRoom() {
         {feed.slice(-40).map((f, i) => (
           <div key={i} className="text-xs text-white">
             {f.system ? (
-              <span className="glass rounded-full px-2 py-0.5 text-[#FF2A9D]">{f.text}</span>
+              f.kind === "tip" ? (
+                <span data-testid="broadcast-tip-line" className="inline-flex items-center gap-1.5 bg-gradient-to-r from-[#F59E0B]/80 via-[#FF2A9D]/80 to-[#F59E0B]/80 rounded-full px-2.5 py-0.5 backdrop-blur-sm text-white font-black shadow-lg">
+                  <span className="text-base">{f.emoji}</span>
+                  <span>{f.from_user}</span>
+                  <span className="opacity-70 font-normal">tipped</span>
+                  <span>{f.to_user}</span>
+                  <span className="text-[#FFD700]">· {f.coins}🪙</span>
+                </span>
+              ) : (
+                <span className="glass rounded-full px-2 py-0.5 text-[#FF2A9D]">{f.text}</span>
+              )
             ) : f.gift ? (
               <span className="inline-flex items-center gap-1.5 bg-gradient-to-r from-[#FF2A9D]/70 to-[#F59E0B]/70 rounded-full px-2 py-0.5 backdrop-blur-sm">
                 <span className="text-lg">{f.gift.emoji}</span>

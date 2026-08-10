@@ -496,6 +496,16 @@ export default function MultiBeamRoom() {
                 👋 {m.from_name} joined
               </span>
             </div>
+          ) : m.kind === "tip" ? (
+            <div key={m.id} className="text-xs">
+              <span data-testid="mb-tip-line" className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 backdrop-blur-sm bg-gradient-to-r from-[#F59E0B]/80 via-[#FF2A9D]/80 to-[#F59E0B]/80 text-white font-black shadow-lg">
+                <span className="text-base">{m.emoji}</span>
+                <span>{m.from_user}</span>
+                <span className="opacity-70 font-normal">tipped</span>
+                <span>{m.to_user}</span>
+                <span className="text-[#FFD700]">· {m.coins}🪙</span>
+              </span>
+            </div>
           ) : (
             <div key={m.id} className="text-xs">
               <span className={`inline-block max-w-full rounded-full px-2 py-0.5 backdrop-blur-sm bg-black/40`}>

@@ -787,12 +787,28 @@ class AdminUserActionIn(BaseModel):
 
 # ---------- Static data ----------
 GIFTS = [
+    # Common tier
     {"id": "rose", "name": "Rose", "cost": 10, "emoji": "🌹"},
+    {"id": "heart", "name": "Heart", "cost": 15, "emoji": "❤️"},
     {"id": "kiss", "name": "Kiss", "cost": 25, "emoji": "💋"},
+    {"id": "champagne", "name": "Champagne", "cost": 50, "emoji": "🍾"},
+    {"id": "sparkle", "name": "Sparkle Shower", "cost": 60, "emoji": "✨"},
+    # Rare
     {"id": "diamond", "name": "Diamond", "cost": 100, "emoji": "💎"},
+    {"id": "wings", "name": "Guardian Wings", "cost": 200, "emoji": "🕊️"},
+    {"id": "birthday", "name": "Happy Birthday", "cost": 250, "emoji": "🎂"},
+    {"id": "money_rain", "name": "Throw Money", "cost": 300, "emoji": "💸"},
+    # Epic
     {"id": "crown", "name": "Crown", "cost": 500, "emoji": "👑"},
+    {"id": "firework", "name": "Firework Show", "cost": 600, "emoji": "🎆"},
+    {"id": "tiger", "name": "Regal Tiger", "cost": 1000, "emoji": "🐅"},
+    {"id": "panther", "name": "Black Panther", "cost": 1000, "emoji": "🐆"},
     {"id": "rocket", "name": "Rocket", "cost": 1000, "emoji": "🚀"},
+    {"id": "sports_car", "name": "Sports Car", "cost": 2000, "emoji": "🏎️"},
+    # Legendary
     {"id": "castle", "name": "Castle", "cost": 5000, "emoji": "🏰"},
+    {"id": "yacht", "name": "Luxury Yacht", "cost": 8000, "emoji": "🛥️"},
+    {"id": "unicorn", "name": "Rainbow Unicorn", "cost": 12000, "emoji": "🦄"},
 ]
 
 COIN_PACKAGES = [
@@ -2748,6 +2764,27 @@ async def send_gift(model_id: str, body: GiftIn, user=Depends(current_user)):
         body=f"+{earn} coins earned",
         data={"type": "gift", "gift_id": gift["id"]},
     )
+    # Iter-27 · If the model is currently live, broadcast a chat tip line so
+    # everyone watching sees "X tipped MODEL 🌹 Rose · 200 🪙" in the feed
+    try:
+        if model.get("is_live"):
+            tip_line = {
+                "type": "live_message",
+                "model_id": model_id,
+                "user_id": None,           # system message — don't dedupe
+                "system": True,
+                "kind": "tip",
+                "text": f"{user.get('display_name')} tipped {model.get('name', 'the model')} {gift['emoji']} {gift['name']} · {gift['cost']} 🪙",
+                "from_user": user.get("display_name"),
+                "to_user": model.get("name"),
+                "emoji": gift["emoji"],
+                "gift_name": gift["name"],
+                "coins": gift["cost"],
+                "created_at": now_iso(),
+            }
+            await manager.broadcast_all(tip_line)
+    except Exception:
+        pass
     return {"gift": doc, "message": msg, "coins_left": user["coins"] - gift["cost"]}
 
 # ---------- Calls ----------
@@ -4704,6 +4741,30 @@ async def mb_send_gift(room_id: str, body: MBGiftIn, user=Depends(current_user))
         "to_kind": slot["kind"],
         "from_user": user.get("display_name"), "gift": gift["name"], "emoji": gift["emoji"],
     })
+    # Iter-27 · post a system chat message so everyone sees "X tipped Y a Rose 🌹 (200 🪙)"
+    to_name = None
+    if slot["kind"] == "model":
+        m_doc = await db.models.find_one({"id": body.to_model_id}, {"_id": 0, "name": 1})
+        to_name = m_doc.get("name") if m_doc else None
+    else:
+        u_doc = await db.users.find_one({"id": body.to_model_id}, {"_id": 0, "display_name": 1})
+        to_name = u_doc.get("display_name") if u_doc else None
+    sys_msg = {
+        "id": str(uuid.uuid4()),
+        "room_id": room_id,
+        "system": True,
+        "kind": "tip",
+        "text": f"{user.get('display_name')} tipped {to_name or 'someone'} {gift['emoji']} {gift['name']} · {gift['cost']} 🪙",
+        "from_user": user.get("display_name"),
+        "to_user": to_name,
+        "emoji": gift["emoji"],
+        "gift_name": gift["name"],
+        "coins": gift["cost"],
+        "created_at": now_iso(),
+    }
+    await db.mb_chat.insert_one(dict(sys_msg))
+    sys_msg.pop("_id", None)
+    await manager.broadcast_all({"type": "mb_chat", **sys_msg})
     return {"ok": True, "coins": updated["coins"]}
 
 
