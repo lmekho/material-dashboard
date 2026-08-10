@@ -293,7 +293,10 @@ export default function MultiBeamRoom() {
   if (!room) return <div className="p-6 text-white/60">Loading…</div>;
 
   return (
-    <div className="fixed inset-0 bg-[#0b0b12] text-white overflow-hidden">
+    <div className="fixed inset-0 bg-black text-white overflow-hidden">
+      {/* Phone-shaped stage — keeps the mobile-first UI intact but stops
+          tiles from stretching across a 1080p desktop viewport. */}
+      <div className="relative h-full mx-auto max-w-md sm:max-w-lg bg-[#0b0b12] sm:border-x sm:border-white/5 sm:shadow-[0_0_120px_rgba(255,42,157,0.15)]">
       {/* Own compact header */}
       <header className="absolute top-0 inset-x-0 z-30 backdrop-blur-md bg-black/40 px-3 py-2 flex items-center gap-2 border-b border-white/10">
         <button data-testid="mb-back" onClick={() => nav("/app/live")} className="w-9 h-9 grid place-items-center rounded-full hover:bg-white/10">
@@ -492,6 +495,7 @@ export default function MultiBeamRoom() {
       />
 
       <ViewerListDrawer open={showViewers} onClose={() => setShowViewers(false)} roomId={roomId} />
+      </div>
     </div>
   );
 }

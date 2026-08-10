@@ -8,6 +8,11 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 23 (Multi-beam desktop scaling) — DONE (Feb 12 2026)
+- **Multi-beam no longer stretches to full-screen on desktop.** Both `MultiBeamRoom.jsx` (user side) and `ModelMultiBeam.jsx` (model/admin side) now wrap all room content in a `max-w-md sm:max-w-lg mx-auto` phone-shaped column centered on the viewport, with a soft brand-tinted side glow and subtle border on ≥sm screens. Boss + Admin tiles stay compact and the 3×2 model grid fits cleanly without cropping.
+- Fixed/floating chat composer + action sheets already had `max-w-lg mx-auto` so they still align inside the phone column.
+- Build compiles clean.
+
 ## Feb-2026 iteration 22 (User-Host UID publish fix) — DONE (Feb 12 2026)
 - **Root cause**: When a regular user paid 200 🪙 to become Multi-beam Host, `MultiBeamRoom.jsx` was calling `joinAgoraChannel` with `room.agora.uid` (a **fresh random UID** generated server-side per fetch, meant for audience viewers). Remote viewers (models + mb-admins) subscribe to tracks keyed by `slot.agora_uid`, so the User Host's stream was invisible to everyone else — even though he was seated in the host grid tile. Model side had never had this bug because `ModelMultiBeam.jsx` correctly used `publishSlot.agora` (the slot-specific creds).
 - **Fix**: `MultiBeamRoom.jsx` now publishes with `hostSlot.agora` when `isUserHost`, falling back to `room.agora` only if the host-slot creds haven't arrived yet. Backend `GET /multi_beam/rooms/{id}` already attaches slot-specific `agora` creds to the caller's own slot (`if s.occupant_id == caller_id`), so no backend change was needed.

@@ -419,7 +419,8 @@ export default function ModelMultiBeam() {
   if (!room) return <div className="p-6 text-white/60">Loading room…</div>;
 
   return (
-    <div className="min-h-screen bg-[#0b0b12] text-white pb-40">
+    <div className="min-h-screen bg-black text-white">
+      <div className="min-h-screen mx-auto max-w-md sm:max-w-lg bg-[#0b0b12] pb-40 sm:border-x sm:border-white/5 sm:shadow-[0_0_120px_rgba(255,42,157,0.15)]">
       <header className="sticky top-0 z-30 backdrop-blur-md bg-black/40 px-3 py-2 flex items-center gap-2 border-b border-white/10">
         <button
           data-testid="mb-model-back"
@@ -689,6 +690,7 @@ export default function ModelMultiBeam() {
 
       <IncomingCallModal call={incoming} onAccept={acceptIncoming} onDecline={declineIncoming} />
       <ViewerListDrawer open={showViewers} onClose={() => setShowViewers(false)} roomId={roomId} />
+      </div>
     </div>
   );
 }
