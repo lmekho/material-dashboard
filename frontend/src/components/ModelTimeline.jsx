@@ -67,28 +67,63 @@ export default function ModelTimeline({ modelId, modelName = "Model", modelPhoto
 
 function PostCard({ post, modelName, modelPhoto, badge, onLike, onOpen }) {
   const isVideo = post.media_type === "video";
+  const [showComments, setShowComments] = useState(false);
+  const [comments, setComments] = useState(null);
+  const [ct, setCt] = useState("");
+  const [reactions, setReactions] = useState({});
+  const [myReaction, setMyReaction] = useState(null);
+
+  useEffect(() => {
+    api.get(`/model/posts/${post.id}/reactions`).then((r) => {
+      setReactions(r.data.reactions || {});
+      setMyReaction(r.data.my_reaction);
+    }).catch(() => {});
+  }, [post.id]);
+
+  const loadComments = async () => {
+    setShowComments(true);
+    if (comments === null) {
+      try { const { data } = await api.get(`/model/posts/${post.id}/comments`); setComments(data); }
+      catch { setComments([]); }
+    }
+  };
+
+  const sendComment = async () => {
+    const t = ct.trim();
+    if (!t) return;
+    setCt("");
+    try {
+      const { data } = await api.post(`/model/posts/${post.id}/comments`, { text: t });
+      setComments((cs) => [...(cs || []), data]);
+    } catch { toast.error("Comment failed"); }
+  };
+
+  const react = async (emoji) => {
+    const was = myReaction;
+    setMyReaction(was === emoji ? null : emoji);
+    try {
+      const { data } = await api.post(`/model/posts/${post.id}/react`, { emoji });
+      setReactions(data.reactions || {});
+      setMyReaction(data.my_reaction);
+    } catch { setMyReaction(was); toast.error("React failed"); }
+  };
+
+  const reactionEmojis = ["🌹", "❤️", "🔥", "💋", "👑", "😍"];
+  const totalReactions = Object.values(reactions).reduce((a, b) => a + b, 0);
+
   return (
     <article data-testid={`timeline-post-${post.id}`} className="rounded-2xl bg-[#121217] border border-white/[0.05] overflow-hidden">
-      {/* Header chip */}
       <div className="flex items-center gap-2 px-3 py-2.5">
         <img src={modelPhoto || `https://api.dicebear.com/7.x/avataaars/svg?seed=${modelName}`} alt="" className="w-8 h-8 rounded-full object-cover ring-1 ring-white/10" />
         <span className="font-black text-white text-sm inline-flex items-center gap-1">
           {modelName} <span aria-hidden>💜</span>
         </span>
-        {badge && (
-          <span className="text-[10px] font-black text-white bg-[#FF2A9D] rounded-full px-1.5 py-0.5">{badge}</span>
-        )}
-        <button className="ml-auto w-7 h-7 rounded-full hover:bg-white/5 grid place-items-center text-white/40" aria-label="More">
-          <DotsThreeVertical size={16} weight="bold" />
-        </button>
+        {badge && <span className="text-[10px] font-black text-white bg-[#FF2A9D] rounded-full px-1.5 py-0.5">{badge}</span>}
+        <button className="ml-auto w-7 h-7 rounded-full hover:bg-white/5 grid place-items-center text-white/40"><DotsThreeVertical size={16} weight="bold" /></button>
       </div>
 
-      {/* Caption */}
-      {post.caption && (
-        <p className="px-3 pb-2 text-white/90 text-sm whitespace-pre-wrap">{post.caption}</p>
-      )}
+      {post.caption && <p className="px-3 pb-2 text-white/90 text-sm whitespace-pre-wrap">{post.caption}</p>}
 
-      {/* Media */}
       <button onClick={onOpen} className="relative w-full bg-black block" data-testid={`timeline-media-${post.id}`}>
         {isVideo ? (
           <>
@@ -104,22 +139,58 @@ function PostCard({ post, modelName, modelPhoto, badge, onLike, onOpen }) {
         )}
       </button>
 
-      {/* Footer counters */}
+      {/* Quick-reaction bar */}
+      <div className="flex items-center gap-1 px-3 pt-2">
+        {reactionEmojis.map((e) => (
+          <button
+            key={e}
+            data-testid={`timeline-react-${post.id}-${e}`}
+            onClick={() => react(e)}
+            className={`text-lg leading-none px-1.5 py-1 rounded-full transition-transform active:scale-125 ${myReaction === e ? "bg-[#FF2A9D]/25 ring-1 ring-[#FF2A9D]/50" : "hover:bg-white/5"}`}
+          >
+            {e}{reactions[e] ? <span className="ml-1 text-[10px] font-black text-white/70">{reactions[e]}</span> : null}
+          </button>
+        ))}
+        <span className="ml-auto text-[10px] text-white/40">{totalReactions ? `${totalReactions} reactions` : ""}</span>
+      </div>
+
       <div className="flex items-center gap-4 px-3 py-2 text-white/60 text-xs">
-        <button
-          data-testid={`timeline-like-${post.id}`}
-          onClick={onLike}
-          className="inline-flex items-center gap-1 hover:text-white"
-        >
+        <button data-testid={`timeline-like-${post.id}`} onClick={onLike} className="inline-flex items-center gap-1 hover:text-white">
           <Heart size={16} weight={post._liked ? "fill" : "regular"} className={post._liked ? "text-[#FF2A9D]" : ""} />
           <span>{post.likes_count || 0}</span>
         </button>
-        <button className="inline-flex items-center gap-1 hover:text-white">
+        <button data-testid={`timeline-comments-btn-${post.id}`} onClick={loadComments} className="inline-flex items-center gap-1 hover:text-white">
           <ChatCircle size={16} weight="regular" />
-          <span>0</span>
+          <span>{post.comments_count || (comments?.length ?? 0)}</span>
         </button>
         <span className="ml-auto text-[10px] text-[#FF2A9D] font-black tracking-wide">✨ Say Hi</span>
       </div>
+
+      {/* Inline comments thread */}
+      {showComments && (
+        <div className="border-t border-white/[0.05] p-3 space-y-2" data-testid={`timeline-comments-${post.id}`}>
+          {(comments || []).length === 0 && <p className="text-white/40 text-xs text-center py-2">Be the first to comment.</p>}
+          {(comments || []).map((c) => (
+            <div key={c.id} className="flex items-start gap-2">
+              <img src={c.user_avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${c.user_id}`} alt="" className="w-6 h-6 rounded-full object-cover" />
+              <div className="flex-1 min-w-0 rounded-2xl bg-black/40 px-3 py-1.5">
+                <p className="text-white/90 text-xs"><span className="font-black">{c.user_name}</span> {c.text}</p>
+              </div>
+            </div>
+          ))}
+          <div className="flex items-center gap-2 pt-1">
+            <input
+              data-testid={`timeline-comment-input-${post.id}`}
+              value={ct}
+              onChange={(e) => setCt(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && sendComment()}
+              placeholder="Say something…"
+              className="flex-1 h-9 bg-black/40 border border-white/10 rounded-full px-3 text-white text-sm outline-none focus:border-[#FF2A9D]"
+            />
+            <button data-testid={`timeline-comment-send-${post.id}`} onClick={sendComment} className="h-9 px-3 rounded-full brand-gradient text-white text-xs font-black">Post</button>
+          </div>
+        </div>
+      )}
     </article>
   );
 }

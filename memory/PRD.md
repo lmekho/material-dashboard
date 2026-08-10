@@ -8,6 +8,13 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 32 (Comments · Reactions · Story ring · Dashboard polish) — DONE (Feb 12 2026)
+- **Timeline Comments**: New endpoints `POST /model/posts/{id}/comments` + `GET /model/posts/{id}/comments`; inline collapsible comment thread on every Moment card with avatar + username + text bubble and a "Say something…" composer.
+- **Post Reactions**: New endpoints `POST /model/posts/{id}/react` + `GET .../reactions`. Under every Moment there's now a quick-reaction bar (🌹 ❤️ 🔥 💋 👑 😍) with per-emoji counts and an active-state highlight for the user's own reaction. One reaction per user per post (tapping same emoji toggles off, tapping a different emoji switches).
+- **24-h Story Ring**: `/models` now returns `has_recent_post` (bool) computed from `model_posts` created within the last 24 h. `ModelCard.jsx` swaps its border for a conic-gradient `.story-ring` ring animating on a 5 s spin — Discover cards now feel alive and fresh.
+- **Model Dashboard modernised**: Radial pink/purple/gold ambient blob backdrop, glass sticky header with backdrop-blur, and the Balance card now uses a soft triple-gradient with two blurred glow blobs + a stronger drop-shadow — matches the modern user-side aesthetic.
+- Build compiles clean, comments/reactions/story-ring all validated via curl end-to-end.
+
 ## Feb-2026 iteration 31 (Timeline redesign — "Moments" feed) — DONE (Feb 12 2026)
 - **Model profile now shows a full-width "Moments" feed** (matches reference screenshot): a vertical scroll of post cards, each with the model chip on top (avatar + name + optional badge + kebab menu), the caption above the media, a big aspect-square photo/video, and a footer with `Heart · likes`, `ChatCircle · comments`, and a hot pink "✨ Say Hi" prompt.
 - "Moments / Honor" segmented tabs at the top match the reference layout (Honor is a stub for now).

@@ -1425,6 +1425,13 @@ async def list_models(filter: Optional[str] = None, q: Optional[str] = None, inc
     if q:
         query["name"] = {"$regex": q, "$options": "i"}
     docs = await db.models.find(query, {"_id": 0, "password_hash": 0}).to_list(200)
+    # Iter-32: flag models with a moment in the last 24 h so the client can
+    # paint an Instagram-style story ring around their Discover card.
+    day_ago = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    active_ids = await db.model_posts.distinct("model_id", {"created_at": {"$gte": day_ago}})
+    active_set = set(active_ids)
+    for d in docs:
+        d["has_recent_post"] = d.get("id") in active_set
     return docs
 
 @api.get("/models/{model_id}")
@@ -5216,6 +5223,89 @@ async def toggle_timeline_like(post_id: str, user=Depends(current_user)):
         {"id": post_id}, {"$inc": {"likes_count": 1}}, return_document=True
     )
     return {"liked": True, "likes_count": (upd or {}).get("likes_count", 1)}
+
+
+# ── Post Comments + Reactions (Iter-32) ──────────────────────────────────
+
+
+class CommentIn(BaseModel):
+    text: str
+
+
+@api.post("/model/posts/{post_id}/comments")
+async def add_comment(post_id: str, body: CommentIn, user=Depends(current_user)):
+    text = (body.text or "").strip()[:300]
+    if not text:
+        raise HTTPException(400, "Empty comment")
+    post = await db.model_posts.find_one({"id": post_id})
+    if not post:
+        raise HTTPException(404, "Post not found")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "post_id": post_id,
+        "user_id": user["id"],
+        "user_name": user.get("display_name") or "Fan",
+        "user_avatar": user.get("avatar_url"),
+        "text": text,
+        "created_at": now_iso(),
+    }
+    await db.model_post_comments.insert_one(dict(doc))
+    doc.pop("_id", None)
+    await db.model_posts.update_one({"id": post_id}, {"$inc": {"comments_count": 1}})
+    # Notify the post's model in real-time
+    try:
+        await manager.send_to_model(post["model_id"], {"type": "post_comment", **doc})
+    except Exception:
+        pass
+    return doc
+
+
+@api.get("/model/posts/{post_id}/comments")
+async def list_comments(post_id: str, limit: int = 50):
+    rows = await db.model_post_comments.find({"post_id": post_id}, {"_id": 0}).sort("created_at", 1).limit(min(limit, 100)).to_list(min(limit, 100))
+    return rows
+
+
+class ReactionIn(BaseModel):
+    emoji: str  # e.g. "🌹" "❤️" "🔥"
+
+
+VALID_REACTIONS = {"🌹", "❤️", "🔥", "💋", "👑", "😍"}
+
+
+@api.post("/model/posts/{post_id}/react")
+async def react_post(post_id: str, body: ReactionIn, user=Depends(current_user)):
+    if body.emoji not in VALID_REACTIONS:
+        raise HTTPException(400, "Invalid reaction")
+    # Toggle: if same emoji already reacted, remove; otherwise upsert (one reaction per user per post)
+    existing = await db.model_post_reactions.find_one({"post_id": post_id, "user_id": user["id"]})
+    if existing:
+        if existing.get("emoji") == body.emoji:
+            await db.model_post_reactions.delete_one({"_id": existing["_id"]})
+        else:
+            await db.model_post_reactions.update_one({"_id": existing["_id"]}, {"$set": {"emoji": body.emoji}})
+    else:
+        await db.model_post_reactions.insert_one({"post_id": post_id, "user_id": user["id"], "emoji": body.emoji, "created_at": now_iso()})
+    # Return aggregated counts
+    rows = await db.model_post_reactions.aggregate([
+        {"$match": {"post_id": post_id}},
+        {"$group": {"_id": "$emoji", "count": {"$sum": 1}}},
+    ]).to_list(20)
+    counts = {r["_id"]: r["count"] for r in rows}
+    mine = await db.model_post_reactions.find_one({"post_id": post_id, "user_id": user["id"]}, {"_id": 0, "emoji": 1})
+    return {"reactions": counts, "my_reaction": mine.get("emoji") if mine else None}
+
+
+@api.get("/model/posts/{post_id}/reactions")
+async def list_reactions(post_id: str, user=Depends(current_user)):
+    rows = await db.model_post_reactions.aggregate([
+        {"$match": {"post_id": post_id}},
+        {"$group": {"_id": "$emoji", "count": {"$sum": 1}}},
+    ]).to_list(20)
+    mine = await db.model_post_reactions.find_one({"post_id": post_id, "user_id": user["id"]}, {"_id": 0, "emoji": 1})
+    return {"reactions": {r["_id"]: r["count"] for r in rows}, "my_reaction": mine.get("emoji") if mine else None}
+
+
 
 
 # ── Locked Media ─────────────────────────────────────────────────────────

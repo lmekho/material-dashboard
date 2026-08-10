@@ -269,3 +269,23 @@ body {
   100% { background-position: -200% 0; }
 }
 
+
+/* ─── Story ring (24h recent post) — Iter-32 ─────────────────────────── */
+.story-ring {
+  position: relative;
+}
+.story-ring::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 1rem;
+  padding: 2px;
+  background: conic-gradient(from 0deg, #FF2A9D, #F59E0B, #A855F7, #00E5FF, #FF2A9D);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+          mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  animation: framespin 5s linear infinite;
+  z-index: 1;
+  pointer-events: none;
+}

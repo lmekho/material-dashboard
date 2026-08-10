@@ -313,8 +313,11 @@ export default function ModelDashboard() {
   const usdAvailable = ((earnings?.total_earnings_coins || 0) / 200).toFixed(2);
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white pb-10">
-      <header className="glass px-5 py-4 flex items-center justify-between sticky top-0 z-30">
+    <div className="min-h-screen text-white pb-10 relative overflow-hidden" style={{ background: "radial-gradient(ellipse at top, rgba(255,42,157,0.12), transparent 55%), radial-gradient(ellipse at 80% 30%, rgba(245,158,11,0.08), transparent 45%), #050507" }}>
+      {/* Ambient blobs */}
+      <div className="pointer-events-none absolute -top-20 -left-10 w-72 h-72 rounded-full blur-3xl opacity-40" style={{ background: "radial-gradient(circle, #FF2A9D, transparent 60%)" }} />
+      <div className="pointer-events-none absolute top-40 -right-20 w-80 h-80 rounded-full blur-3xl opacity-30" style={{ background: "radial-gradient(circle, #7C3AED, transparent 60%)" }} />
+      <header className="relative px-5 py-4 flex items-center justify-between sticky top-0 z-30 backdrop-blur-xl bg-black/40 border-b border-white/[0.06]">
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <img src={me.photo_url} alt={me.name} className="w-11 h-11 rounded-full object-cover ring-2 ring-[#FF2A9D]/40 shrink-0" />
           <div className="min-w-0 flex-1">
@@ -421,8 +424,9 @@ export default function ModelDashboard() {
                 Regular models cannot see or join these rooms; they can only apply below. */}
             <MBAdminBadge />
 
-            <div className="rounded-3xl overflow-hidden relative p-6" style={{ background: "linear-gradient(135deg, #1a1a22 0%, #3d1a2a 100%)" }}>
-              <div className="absolute -top-10 -right-10 w-40 h-40 rounded-full bg-[#F59E0B]/30 blur-3xl" />
+            <div className="rounded-3xl overflow-hidden relative p-6 shadow-[0_20px_60px_-20px_rgba(255,42,157,0.5)]" style={{ background: "linear-gradient(135deg, rgba(255,42,157,0.18) 0%, rgba(124,58,237,0.15) 45%, rgba(245,158,11,0.18) 100%)", border: "1px solid rgba(255,255,255,0.08)" }}>
+              <div className="absolute -top-10 -right-10 w-40 h-40 rounded-full bg-[#F59E0B]/40 blur-3xl" />
+              <div className="absolute -bottom-10 -left-10 w-40 h-40 rounded-full bg-[#FF2A9D]/40 blur-3xl" />
               <p className="text-white/60 text-xs uppercase tracking-widest font-bold">Available Balance</p>
               <div className="flex items-baseline gap-3 mt-2">
                 <p data-testid="earnings-coins" className="font-mono font-black text-white text-5xl">

@@ -15,7 +15,7 @@ export default function ModelCard({ model, idx = 0 }) {
       whileHover={{ y: -4 }}
       data-testid={`model-card-${model.id}`}
       onClick={() => nav(`/app/model/${model.id}`)}
-      className="relative rounded-2xl overflow-hidden bg-[#121217] border border-white/[0.05] shadow-lg cursor-pointer aspect-[3/4] group"
+      className={`relative rounded-2xl overflow-hidden bg-[#121217] border ${model.has_recent_post ? "border-transparent story-ring" : "border-white/[0.05]"} shadow-lg cursor-pointer aspect-[3/4] group`}
     >
       <img
         src={model.photo_url}
