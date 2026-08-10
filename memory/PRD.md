@@ -8,6 +8,12 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 31 (Timeline redesign — "Moments" feed) — DONE (Feb 12 2026)
+- **Model profile now shows a full-width "Moments" feed** (matches reference screenshot): a vertical scroll of post cards, each with the model chip on top (avatar + name + optional badge + kebab menu), the caption above the media, a big aspect-square photo/video, and a footer with `Heart · likes`, `ChatCircle · comments`, and a hot pink "✨ Say Hi" prompt.
+- "Moments / Honor" segmented tabs at the top match the reference layout (Honor is a stub for now).
+- Existing endpoints (`GET /models/{id}/posts`, `POST /model/posts/{id}/like`) power the feed; double-tap on the fullscreen viewer still fires like.
+- Build compiles clean.
+
 ## Feb-2026 iteration 30 (Locked Media DM composer for models) — DONE (Feb 12 2026)
 - **Model DM chat now has a locked-media button** next to the reply input (`ModelMessagesTab.jsx`). Tapping opens `<LockedMediaComposer>` — a bottom-sheet that uploads a photo or video (max 50 MB), lets the model set an unlock price (10–100 000 🪙), preview the 50 % share, add an optional caption, and fire it as a locked DM.
 - The composer calls `POST /upload/image` for storage, then `POST /model/locked_media` with `target="dm"` + `target_user_id`. Backend inserts a `messages` row carrying `locked_media_id` + fans out `new_message` WS, so the user's Chat instantly renders a `<LockedMediaBubble>` (blurred + "Unlock for X 🪙" button). On unlock, coins move 50/50 and the bubble reveals the media inline.

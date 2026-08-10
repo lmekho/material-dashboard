@@ -173,7 +173,7 @@ export default function ModelProfile() {
       </div>
 
       {/* Model timeline feed */}
-      <ModelTimeline modelId={modelId} />
+      <ModelTimeline modelId={modelId} modelName={model.name} modelPhoto={model.photo_url} />
 
       {/* Sticky action bar */}
       <div className="fixed bottom-16 left-1/2 -translate-x-1/2 w-full max-w-[480px] glass p-3 flex gap-2 z-30">
