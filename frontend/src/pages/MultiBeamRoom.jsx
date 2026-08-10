@@ -12,6 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import GiftDrawer from "@/components/GiftDrawer";
 import GiftEffect from "@/components/GiftEffect";
+import EntryBeamBanner from "@/components/EntryBeamBanner";
 import ViewerListDrawer from "@/components/ViewerListDrawer";
 
 /**
@@ -37,6 +38,7 @@ export default function MultiBeamRoom() {
   const [camOff, setCamOff] = useState(false);
   const [camOffUids, setCamOffUids] = useState({}); // { uid: true } — remotes whose camera is off
   const [flyingGift, setFlyingGift] = useState(null); // { emoji, id }
+  const [entryBeam, setEntryBeam] = useState(null);   // {userName, emoji, assetKey}
   const [flyIn, setFlyIn] = useState(null); // {key, avatar, targetRect} — newly-occupied slot animation
   const prevSlotIdsRef = useRef({});
   const [showViewers, setShowViewers] = useState(false);
@@ -274,6 +276,9 @@ export default function MultiBeamRoom() {
       // Iter-26: entry effect splash on join
       setFlyingGift({ emoji: ev.emoji, name: ev.name, id: Date.now() });
       setTimeout(() => setFlyingGift(null), 2400);
+      // Iter-28: TikTok-style beam banner
+      setEntryBeam({ userName: ev.user_name || "Someone", emoji: ev.emoji, assetKey: ev.asset_key });
+      setTimeout(() => setEntryBeam(null), 2600);
       return;
     }
     if (!ev.type.startsWith("mb_")) return;
@@ -643,6 +648,10 @@ export default function MultiBeamRoom() {
             style={{ boxShadow: "0 0 40px rgba(255,42,157,0.9), 0 0 80px rgba(245,158,11,0.6)", border: "3px solid #FF2A9D" }}
           />
         )}
+      </AnimatePresence>
+      {/* Entry-effect beam banner */}
+      <AnimatePresence>
+        {entryBeam && <EntryBeamBanner {...entryBeam} />}
       </AnimatePresence>
       {/* Flying gift animation — matches Live/Private-call rooms */}
       <AnimatePresence>

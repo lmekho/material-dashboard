@@ -13,6 +13,7 @@ import { useAuth } from "@/context/AuthContext";
 import IncomingCallModal from "@/components/IncomingCallModal";
 import { playRingtone } from "@/lib/ringtone";
 import GiftEffect from "@/components/GiftEffect";
+import EntryBeamBanner from "@/components/EntryBeamBanner";
 
 /**
  * Model's live broadcasting page.
@@ -34,6 +35,7 @@ export default function BroadcastRoom() {
   const [viewers, setViewers] = useState([]);
   const [text, setText] = useState("");
   const [flying, setFlying] = useState(null);
+  const [entryBeam, setEntryBeam] = useState(null);
   const [hearts, setHearts] = useState([]);
   const [earnings, setEarnings] = useState(0);
   const [muted, setMuted] = useState(false);
@@ -187,6 +189,8 @@ export default function BroadcastRoom() {
       if (event.entry_effect?.emoji) {
         setFlying({ emoji: event.entry_effect.emoji, name: event.entry_effect.name, id: Date.now() });
         setTimeout(() => setFlying(null), 2400);
+        setEntryBeam({ userName: event.user_name || "Someone", emoji: event.entry_effect.emoji, assetKey: event.entry_effect.asset_key });
+        setTimeout(() => setEntryBeam(null), 2600);
       }
       loadViewers();
     } else if (event.type === "live_viewer_left") {
@@ -394,6 +398,10 @@ export default function BroadcastRoom() {
         </p>
       </button>
 
+      {/* Entry-effect beam banner */}
+      <AnimatePresence>
+        {entryBeam && <EntryBeamBanner {...entryBeam} />}
+      </AnimatePresence>
       {/* Flying gift */}
       <AnimatePresence>
         {flying && <GiftEffect key={flying.id} gift={flying} />}

@@ -27,6 +27,7 @@ import Support from "@/pages/Support";
 import AdminPanel from "@/pages/AdminPanel";
 import ModelLogin from "@/pages/ModelLogin";
 import ModelDashboard from "@/pages/ModelDashboard";
+import ModelStudio from "@/pages/ModelStudio";
 import ModelCallRoom from "@/pages/ModelCallRoom";
 import ModelOnboarding from "@/pages/ModelOnboarding";
 import BottomNav from "@/components/BottomNav";
@@ -219,6 +220,7 @@ function App() {
 
           <Route element={<ModelGuard />}>
             <Route path="/model/dashboard" element={<ModelDashboard />} />
+            <Route path="/model/studio" element={<ModelStudio />} />
             <Route path="/model/onboarding" element={<ModelOnboarding />} />
             <Route path="/model/call/:callId" element={<ModelCallRoom />} />
             <Route path="/model/broadcast" element={<BroadcastRoom />} />

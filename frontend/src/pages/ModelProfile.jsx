@@ -8,6 +8,7 @@ import {
 import { motion } from "framer-motion";
 import GiftDrawer from "@/components/GiftDrawer";
 import ReportDialog from "@/components/ReportDialog";
+import ModelTimeline from "@/components/ModelTimeline";
 import { toast } from "sonner";
 
 export default function ModelProfile() {
@@ -170,6 +171,9 @@ export default function ModelProfile() {
           ))}
         </div>
       </div>
+
+      {/* Model timeline feed */}
+      <ModelTimeline modelId={modelId} />
 
       {/* Sticky action bar */}
       <div className="fixed bottom-16 left-1/2 -translate-x-1/2 w-full max-w-[480px] glass p-3 flex gap-2 z-30">

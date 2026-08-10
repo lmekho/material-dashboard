@@ -3312,7 +3312,7 @@ async def match_decide(body: LikeIn, user=Depends(current_user)):
     return {"match": body.liked}
 
 # ---------- Uploads (photos, KYC docs) ----------
-ALLOWED_MIME = {"image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"}
+ALLOWED_MIME = {"image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "video/mp4", "video/webm", "video/quicktime"}
 
 async def _current_uploader(authorization: Optional[str] = Header(None)) -> dict:
     """Resolve either a user or a model from the bearer token."""
@@ -3340,8 +3340,10 @@ async def upload_image(
     if ct not in ALLOWED_MIME:
         raise HTTPException(400, f"Unsupported file type: {ct}")
     data = await file.read()
-    if len(data) > 10 * 1024 * 1024:
-        raise HTTPException(400, "File too large (max 10MB)")
+    # Images/PDFs: 10 MB — Videos: 50 MB
+    max_size = 50 * 1024 * 1024 if ct.startswith("video/") else 10 * 1024 * 1024
+    if len(data) > max_size:
+        raise HTTPException(400, f"File too large (max {max_size // (1024 * 1024)}MB)")
     ext = file.filename.split(".")[-1].lower() if file.filename and "." in file.filename else "bin"
     path = f"{APP_NAME}/uploads/{uploader['id']}/{uuid.uuid4().hex}.{ext}"
     result = put_object(path, data, ct)
@@ -5136,6 +5138,203 @@ async def busy_sweeper():
         except Exception as e:
             logger.warning(f"busy_sweeper tick failed: {e}")
         await asyncio.sleep(30)
+
+
+
+# ─────────────────────────────────────────────────────────────────────────
+#  Iter-28 · Model Timeline + Locked Media
+# ─────────────────────────────────────────────────────────────────────────
+
+
+class TimelinePostIn(BaseModel):
+    media_url: str
+    media_type: str  # "image" | "video"
+    caption: Optional[str] = ""
+
+
+@api.post("/model/posts")
+async def create_timeline_post(body: TimelinePostIn, m=Depends(current_model)):
+    """Model publishes a pic/video to her profile feed."""
+    if body.media_type not in ("image", "video"):
+        raise HTTPException(400, "media_type must be 'image' or 'video'")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "model_id": m["id"],
+        "media_url": body.media_url,
+        "media_type": body.media_type,
+        "caption": (body.caption or "").strip()[:400],
+        "likes_count": 0,
+        "created_at": now_iso(),
+    }
+    await db.model_posts.insert_one(dict(doc))
+    doc.pop("_id", None)
+    return doc
+
+
+@api.get("/models/{model_id}/posts")
+async def list_timeline_posts(model_id: str, limit: int = 30):
+    """Anyone can browse a model's timeline feed (like Instagram)."""
+    rows = await db.model_posts.find({"model_id": model_id}, {"_id": 0}).sort("created_at", -1).limit(min(limit, 60)).to_list(min(limit, 60))
+    return rows
+
+
+@api.delete("/model/posts/{post_id}")
+async def delete_timeline_post(post_id: str, m=Depends(current_model)):
+    doc = await db.model_posts.find_one({"id": post_id})
+    if not doc or doc.get("model_id") != m["id"]:
+        raise HTTPException(404, "Post not found")
+    await db.model_posts.delete_one({"id": post_id})
+    return {"ok": True}
+
+
+@api.post("/model/posts/{post_id}/like")
+async def toggle_timeline_like(post_id: str, user=Depends(current_user)):
+    """Toggle-like a timeline post. Returns the new count + liked bool."""
+    existing = await db.model_post_likes.find_one({"post_id": post_id, "user_id": user["id"]})
+    if existing:
+        await db.model_post_likes.delete_one({"_id": existing["_id"]})
+        upd = await db.model_posts.find_one_and_update(
+            {"id": post_id}, {"$inc": {"likes_count": -1}}, return_document=True
+        )
+        return {"liked": False, "likes_count": max(0, (upd or {}).get("likes_count", 0))}
+    await db.model_post_likes.insert_one({"post_id": post_id, "user_id": user["id"], "created_at": now_iso()})
+    upd = await db.model_posts.find_one_and_update(
+        {"id": post_id}, {"$inc": {"likes_count": 1}}, return_document=True
+    )
+    return {"liked": True, "likes_count": (upd or {}).get("likes_count", 1)}
+
+
+# ── Locked Media ─────────────────────────────────────────────────────────
+
+class LockedMediaIn(BaseModel):
+    media_url: str
+    media_type: str            # "image" | "video"
+    price_coins: int
+    caption: Optional[str] = ""
+    target: str = "broadcast"  # "dm" | "broadcast"
+    target_user_id: Optional[str] = None
+
+
+@api.post("/model/locked_media")
+async def create_locked_media(body: LockedMediaIn, m=Depends(current_model)):
+    """Model creates a paid pic/video message. If `target=dm` it also
+    generates a chat message linking to it in the DM thread; if
+    `target=broadcast` it lands in the model's paid-post feed for every fan."""
+    if body.media_type not in ("image", "video"):
+        raise HTTPException(400, "media_type must be 'image' or 'video'")
+    if body.price_coins < 10 or body.price_coins > 100000:
+        raise HTTPException(400, "price_coins must be between 10 and 100000")
+    if body.target not in ("dm", "broadcast"):
+        raise HTTPException(400, "target must be 'dm' or 'broadcast'")
+    if body.target == "dm" and not body.target_user_id:
+        raise HTTPException(400, "target_user_id required for DM locked media")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "model_id": m["id"],
+        "media_url": body.media_url,
+        "media_type": body.media_type,
+        "caption": (body.caption or "").strip()[:400],
+        "price_coins": int(body.price_coins),
+        "target": body.target,
+        "target_user_id": body.target_user_id if body.target == "dm" else None,
+        "created_at": now_iso(),
+    }
+    await db.locked_media.insert_one(dict(doc))
+    doc.pop("_id", None)
+    # For DM: emit a chat message that references this locked media
+    if body.target == "dm" and body.target_user_id:
+        msg = {
+            "id": str(uuid.uuid4()),
+            "sender_id": m["id"],
+            "sender_role": "model",
+            "receiver_id": body.target_user_id,
+            "content": f"🔒 Paid {body.media_type} · {body.price_coins} 🪙",
+            "locked_media_id": doc["id"],
+            "created_at": now_iso(),
+        }
+        await db.messages.insert_one(dict(msg))
+        msg.pop("_id", None)
+        await manager.send_to_user(body.target_user_id, {"type": "new_message", **msg})
+    return doc
+
+
+async def _locked_media_view(media: dict, viewer_id: Optional[str]) -> dict:
+    """Return the locked-media doc with `unlocked` + (only when unlocked)
+    the real `media_url`."""
+    m = dict(media)
+    m.pop("_id", None)
+    unlocked = False
+    if viewer_id and viewer_id == m.get("model_id"):
+        unlocked = True  # the owning model always sees her own media
+    elif viewer_id:
+        exists = await db.locked_media_unlocks.find_one({"media_id": m["id"], "user_id": viewer_id})
+        unlocked = bool(exists)
+    if not unlocked:
+        # Hide the raw storage URL from clients that haven't paid
+        m["media_url"] = None
+    m["unlocked"] = unlocked
+    return m
+
+
+@api.get("/locked_media/{media_id}")
+async def get_locked_media(media_id: str, user=Depends(current_user)):
+    doc = await db.locked_media.find_one({"id": media_id})
+    if not doc:
+        raise HTTPException(404, "Locked media not found")
+    if doc.get("target") == "dm" and doc.get("target_user_id") != user["id"] and doc.get("model_id") != user["id"]:
+        raise HTTPException(403, "This locked media is private")
+    return await _locked_media_view(doc, user["id"])
+
+
+@api.post("/locked_media/{media_id}/unlock")
+async def unlock_locked_media(media_id: str, user=Depends(current_user)):
+    doc = await db.locked_media.find_one({"id": media_id})
+    if not doc:
+        raise HTTPException(404, "Locked media not found")
+    # Already unlocked → no-op
+    already = await db.locked_media_unlocks.find_one({"media_id": media_id, "user_id": user["id"]})
+    if already:
+        return await _locked_media_view(doc, user["id"])
+    price = int(doc.get("price_coins", 0))
+    if int(user.get("coins", 0)) < price:
+        raise HTTPException(400, "Not enough coins")
+    # 50/50 split
+    model_share = price // 2
+    system_share = price - model_share
+    # Debit the buyer
+    await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -price}})
+    # Credit the model
+    await db.models.update_one({"id": doc["model_id"]}, {"$inc": {"coins_earned": model_share, "coins_pending_payout": model_share}})
+    # Record unlock + earnings row
+    await db.locked_media_unlocks.insert_one({
+        "id": str(uuid.uuid4()),
+        "media_id": media_id,
+        "user_id": user["id"],
+        "model_id": doc["model_id"],
+        "coins_paid": price,
+        "model_share": model_share,
+        "system_share": system_share,
+        "unlocked_at": now_iso(),
+    })
+    # Notify the model in real-time
+    await manager.send_to_model(doc["model_id"], {
+        "type": "locked_media_unlocked",
+        "media_id": media_id,
+        "buyer_id": user["id"],
+        "buyer_name": user.get("display_name"),
+        "coins": price,
+    })
+    return await _locked_media_view(doc, user["id"])
+
+
+@api.get("/models/{model_id}/paid_feed")
+async def model_paid_feed(model_id: str, user=Depends(current_user), limit: int = 30):
+    """The model's public paid-post feed (broadcast target only)."""
+    rows = await db.locked_media.find(
+        {"model_id": model_id, "target": "broadcast"},
+        {"_id": 0}
+    ).sort("created_at", -1).limit(min(limit, 60)).to_list(min(limit, 60))
+    return [await _locked_media_view(r, user["id"]) for r in rows]
 
 
 # ─────────────────────────────────────────────────────────────────────────

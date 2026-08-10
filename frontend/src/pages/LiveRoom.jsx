@@ -11,6 +11,7 @@ import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import { joinAgoraAsAudience } from "@/lib/agora";
 import GiftDrawer from "@/components/GiftDrawer";
 import GiftEffect from "@/components/GiftEffect";
+import EntryBeamBanner from "@/components/EntryBeamBanner";
 
 /**
  * LiveRoom (viewer). Two states:
@@ -30,6 +31,7 @@ export default function LiveRoom() {
   const [viewerCount, setViewerCount] = useState(0);
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [flying, setFlying] = useState(null);
+  const [entryBeam, setEntryBeam] = useState(null); // {userName, emoji, assetKey}
   const [hearts, setHearts] = useState([]);
   const [muted, setMuted] = useState(false);
   const [goalCoins, setGoalCoins] = useState(0);
@@ -110,6 +112,13 @@ export default function LiveRoom() {
       // Iter-26: play an entry effect if the joining user has one equipped
       if (event.entry_effect?.emoji) {
         triggerFlyingGift(event.entry_effect.emoji, event.entry_effect.name);
+        // Iter-28: horizontal beam banner across the room
+        setEntryBeam({
+          userName: event.user_name || "Someone",
+          emoji: event.entry_effect.emoji,
+          assetKey: event.entry_effect.asset_key,
+        });
+        setTimeout(() => setEntryBeam(null), 2600);
       }
     } else if (event.type === "live_viewer_left") {
       if (typeof event.viewer_count === "number") setViewerCount(event.viewer_count);
@@ -325,22 +334,36 @@ export default function LiveRoom() {
         </div>
         {/* Compact tipping goal on the right — doesn't cover the model name */}
         {goalCoins > 0 && (
-          <div data-testid="live-goal-bar" className="w-[120px] glass rounded-xl px-2.5 py-1.5 shrink-0">
+          <div data-testid="live-goal-bar" className="w-[130px] rounded-xl px-2.5 py-1.5 shrink-0 bg-black/50 border border-[#F59E0B]/30 backdrop-blur-md shadow-[0_0_16px_rgba(245,158,11,0.25)]">
             <div className="flex items-center justify-between mb-1">
-              <span className="text-[9px] uppercase tracking-widest font-black text-white/70">🎯 Goal</span>
-              <span className="text-[9px] text-[#F59E0B] font-mono font-black">
+              <span className="text-[9px] uppercase tracking-widest font-black text-[#F59E0B]">🎯 Goal</span>
+              <span className="text-[9px] text-[#FFD700] font-mono font-black">
                 {Math.round(Math.min(100, (goalProgress / goalCoins) * 100))}%
               </span>
             </div>
-            <div className="h-1 rounded-full bg-white/10 overflow-hidden">
-              <div className="h-full brand-gradient transition-all" style={{ width: `${Math.min(100, (goalProgress / goalCoins) * 100)}%` }} />
+            <div className="relative h-2 rounded-full bg-white/5 overflow-hidden ring-1 ring-inset ring-white/10">
+              <div
+                className="h-full rounded-full transition-all"
+                style={{
+                  width: `${Math.min(100, (goalProgress / goalCoins) * 100)}%`,
+                  background: "linear-gradient(90deg, #FFD700, #FF2A9D 50%, #FFD700)",
+                  backgroundSize: "200% 100%",
+                  animation: "goalShine 2.4s linear infinite",
+                  boxShadow: "0 0 10px rgba(255,215,0,0.6), 0 0 20px rgba(255,42,157,0.35)",
+                }}
+              />
             </div>
-            <p className="text-[9px] text-white/60 mt-1 font-mono truncate">
-              <span className="text-[#F59E0B] font-black">{goalProgress}</span>/{goalCoins} 🪙
+            <p className="text-[9px] text-white/70 mt-1 font-mono truncate">
+              <span className="text-[#FFD700] font-black">{goalProgress}</span>/{goalCoins} 🪙
             </p>
           </div>
         )}
       </div>
+
+      {/* Entry-effect beam banner (TikTok-style horizontal comet) */}
+      <AnimatePresence>
+        {entryBeam && <EntryBeamBanner {...entryBeam} />}
+      </AnimatePresence>
 
       {/* Flying gift */}
       <AnimatePresence>

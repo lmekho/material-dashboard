@@ -361,6 +361,14 @@ export default function ModelDashboard() {
             <span className="hidden sm:inline">{me.is_live ? "LIVE" : "Go Live"}</span>
           </button>
           <button
+            data-testid="model-studio"
+            onClick={() => nav("/model/studio")}
+            className="w-10 h-10 grid place-items-center rounded-full bg-white/5 border border-white/10 shrink-0"
+            title="Studio (posts + paid content)"
+          >
+            <Camera size={18} className="text-white/70" />
+          </button>
+          <button
             data-testid="model-support"
             onClick={() => nav("/model/support")}
             className="w-10 h-10 grid place-items-center rounded-full bg-white/5 border border-white/10 shrink-0"

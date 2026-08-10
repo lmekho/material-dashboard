@@ -9,6 +9,7 @@ import IncomingCallModal from "@/components/IncomingCallModal";
 import { playRingtone } from "@/lib/ringtone";
 import ViewerListDrawer from "@/components/ViewerListDrawer";
 import GiftEffect from "@/components/GiftEffect";
+import EntryBeamBanner from "@/components/EntryBeamBanner";
 import {
   ArrowLeft, Crown, Star, Users, Microphone, MicrophoneSlash,
   Camera, CameraSlash, Check, X, HandWaving, SignOut, PaperPlaneRight,
@@ -44,6 +45,7 @@ export default function ModelMultiBeam() {
   const [camOff, setCamOff] = useState(false);
   const [camOffUids, setCamOffUids] = useState({}); // remote uid → true when their camera is off
   const [flyingGift, setFlyingGift] = useState(null); // { emoji, id }
+  const [entryBeam, setEntryBeam] = useState(null);   // {userName, emoji, assetKey}
 
   const agoraRef = useRef(null);
   const localTileRef = useRef(null);
@@ -320,6 +322,8 @@ export default function ModelMultiBeam() {
     if (ev.type === "mb_entry_effect" && ev.room_id === roomId && ev.emoji) {
       setFlyingGift({ emoji: ev.emoji, name: ev.name, id: Date.now() });
       setTimeout(() => setFlyingGift(null), 2400);
+      setEntryBeam({ userName: ev.user_name || "Someone", emoji: ev.emoji, assetKey: ev.asset_key });
+      setTimeout(() => setEntryBeam(null), 2600);
       return;
     }
     if (ev.type === "mb_slot_approved" && ev.room_id === roomId && ev.slot) {
@@ -824,6 +828,10 @@ export default function ModelMultiBeam() {
             style={{ boxShadow: "0 0 40px rgba(255,42,157,0.9), 0 0 80px rgba(245,158,11,0.6)", border: "3px solid #FF2A9D" }}
           />
         )}
+      </AnimatePresence>
+      {/* Entry-effect beam banner */}
+      <AnimatePresence>
+        {entryBeam && <EntryBeamBanner {...entryBeam} />}
       </AnimatePresence>
       {/* Flying gift animation */}
       <AnimatePresence>

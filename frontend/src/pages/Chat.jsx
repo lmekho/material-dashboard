@@ -6,6 +6,7 @@ import { motion } from "framer-motion";
 import GiftDrawer from "@/components/GiftDrawer";
 import ReportDialog from "@/components/ReportDialog";
 import MessageBubble from "@/components/MessageBubble";
+import LockedMediaBubble from "@/components/LockedMediaBubble";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
@@ -158,7 +159,9 @@ export default function Chat() {
               animate={{ opacity: 1, y: 0 }}
               className={`flex ${isCall ? "justify-center" : m.sender === "user" ? "justify-end" : "justify-start"}`}
             >
-              {isGift ? (
+              {m.locked_media_id ? (
+                <LockedMediaBubble mediaId={m.locked_media_id} isMine={m.sender === "user"} />
+              ) : isGift ? (
                 <div
                   data-testid={`chat-gift-${m.id}`}
                   className={`px-4 py-3 rounded-2xl ${
