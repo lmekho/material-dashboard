@@ -146,9 +146,14 @@ export default function MultiBeamRoom() {
       };
       try {
         if (isUserHost) {
+          // 🔑 Publish using the HOST SLOT's agora creds (slot-specific uid),
+          //    NOT the room-level random uid. Remote viewers subscribe to
+          //    tracks keyed by `slot.agora_uid`, so publishing under any other
+          //    uid makes the host feed invisible to models & mb-admins.
+          const hostAgora = hostSlot?.agora || room.agora;
           session = await joinAgoraChannel({
-            appId: room.agora.app_id, channel: room.agora.channel,
-            token: room.agora.token, uid: room.agora.uid,
+            appId: hostAgora.app_id, channel: hostAgora.channel,
+            token: hostAgora.token, uid: hostAgora.uid,
             onRemoteVideo: playRemoteIntoTile,
             onRemoteLeft,
           });

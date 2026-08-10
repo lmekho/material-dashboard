@@ -8,6 +8,11 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 22 (User-Host UID publish fix) — DONE (Feb 12 2026)
+- **Root cause**: When a regular user paid 200 🪙 to become Multi-beam Host, `MultiBeamRoom.jsx` was calling `joinAgoraChannel` with `room.agora.uid` (a **fresh random UID** generated server-side per fetch, meant for audience viewers). Remote viewers (models + mb-admins) subscribe to tracks keyed by `slot.agora_uid`, so the User Host's stream was invisible to everyone else — even though he was seated in the host grid tile. Model side had never had this bug because `ModelMultiBeam.jsx` correctly used `publishSlot.agora` (the slot-specific creds).
+- **Fix**: `MultiBeamRoom.jsx` now publishes with `hostSlot.agora` when `isUserHost`, falling back to `room.agora` only if the host-slot creds haven't arrived yet. Backend `GET /multi_beam/rooms/{id}` already attaches slot-specific `agora` creds to the caller's own slot (`if s.occupant_id == caller_id`), so no backend change was needed.
+- Build compiles clean (`CI=true yarn run craco build` → 0 errors).
+
 ## Feb-2026 iteration 21 (Multi-beam Agora track lifecycle fixes) — DONE (Feb 12 2026)
 - **Cam toggle off→on no longer leaves remote viewers on black.** Root cause: `toggleCam` was disabling the *raw camera* track, which stopped the `<video>` element that feeds the canvas pipeline — so the published canvas track drew the same stale/frozen frame forever. Fix in `/app/frontend/src/lib/agora.js`: new `setCameraOn(on)` method that correctly drives the pipeline:
   - **Off**: sets `canvasPipeline.paused=true` → draw loop paints black frames onto the published canvas stream (remotes see a proper black frame); pauses the source `<video>`, disables the raw cam MediaStreamTrack (kills LED), then `client.unpublish(publishedTrack)` so remotes get `user-unpublished` immediately.
