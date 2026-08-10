@@ -10,6 +10,7 @@ import {
   ShieldCheck, Warning, Camera, Trash, ImageSquare, CreditCard, UploadSimple,
   Power, Ticket,
 } from "@phosphor-icons/react";
+import LanguagePicker from "@/components/LanguagePicker";
 import { API } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -477,6 +478,7 @@ export default function ModelDashboard() {
                 rows={4} className="mt-2 bg-black/40 border-white/10 text-white"
               />
             </div>
+            <LanguagePicker isModel />
             <div>
               <label className="text-white/50 text-xs uppercase tracking-widest font-bold">
                 Private show price (coins/min)

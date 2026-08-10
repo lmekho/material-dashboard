@@ -15,13 +15,24 @@ export default function TopBar() {
       <button
         data-testid="top-bar-avatar"
         onClick={() => nav("/app/profile")}
-        className="w-10 h-10 rounded-full ring-2 ring-white/20 overflow-hidden"
+        className="rounded-full overflow-visible"
       >
-        <img
-          src={user.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${user.email}`}
-          alt={user.display_name}
-          className="w-full h-full object-cover"
-        />
+        {user.active_cosmetics?.frame?.asset_key ? (
+          <span className={`avatar-frame frame-${user.active_cosmetics.frame.asset_key} inline-block`} style={{ width: 40, height: 40 }}>
+            <img
+              src={user.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${user.email}`}
+              alt={user.display_name}
+              className="rounded-full object-cover"
+              style={{ width: 40, height: 40 }}
+            />
+          </span>
+        ) : (
+          <img
+            src={user.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${user.email}`}
+            alt={user.display_name}
+            className="w-10 h-10 rounded-full ring-2 ring-white/20 object-cover"
+          />
+        )}
       </button>
 
       <button

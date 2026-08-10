@@ -41,6 +41,7 @@ import Games from "@/pages/Games";
 import MultiBeamRoom from "@/pages/MultiBeamRoom";
 import Store from "@/pages/Store";
 import MyBag from "@/pages/MyBag";
+import PwaInstallPrompt from "@/components/PwaInstallPrompt";
 import ModelMultiBeam from "@/pages/ModelMultiBeam";
 
 function ProtectedShell({ hideChrome = false }) {
@@ -179,6 +180,7 @@ function App() {
       <UnreadProvider>
         <BrowserRouter>
           <Toaster theme="dark" position="top-center" richColors />
+          <PwaInstallPrompt />
         <Routes>
           <Route path="/" element={<LandingRedirect />} />
           <Route path="/login" element={<Login />} />

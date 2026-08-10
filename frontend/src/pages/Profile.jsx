@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { api, API } from "@/lib/api";
 import { toast } from "sonner";
 import AvatarWithFrame from "@/components/AvatarWithFrame";
+import LanguagePicker from "@/components/LanguagePicker";
 
 // Client-side avatar cropper: draws the incoming file onto a 512x512 canvas
 // (center-crop to square) and returns a PNG blob.
@@ -168,6 +169,7 @@ export default function Profile() {
           <span className="text-white font-semibold flex-1 text-left">Top up coins</span>
           <span className="text-white/40">›</span>
         </button>
+        <LanguagePicker />
         <button
           data-testid="profile-store"
           onClick={() => nav("/app/store")}

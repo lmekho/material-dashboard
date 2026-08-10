@@ -416,11 +416,22 @@ export default function MultiBeamRoom() {
                   {/* Camera-off overlay — shows occupant photo until they turn cam back on */}
                   {((kind === "host" && isUserHost && camOff) || (s.agora_uid && camOffUids[s.agora_uid])) && (
                     <div data-testid={`mb-${kind}-camoff`} className="absolute inset-0 z-10 bg-black grid place-items-center">
-                      <img
-                        src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
-                        alt=""
-                        className="w-14 h-14 rounded-full object-cover border-2 border-white/20"
-                      />
+                      {s.occupant?.frame_key ? (
+                        <span className={`avatar-frame frame-${s.occupant.frame_key} inline-block`} style={{ width: 56, height: 56 }}>
+                          <img
+                            src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
+                            alt=""
+                            className="rounded-full object-cover"
+                            style={{ width: 56, height: 56 }}
+                          />
+                        </span>
+                      ) : (
+                        <img
+                          src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
+                          alt=""
+                          className="w-14 h-14 rounded-full object-cover border-2 border-white/20"
+                        />
+                      )}
                     </div>
                   )}
                   <div className="absolute top-1 left-1 flex items-center gap-1 bg-black/70 rounded-full px-1.5 py-0.5 z-20">
@@ -465,11 +476,22 @@ export default function MultiBeamRoom() {
                   <div ref={(el) => { if (el) tilesRef.current[i] = el; }} className="absolute inset-0 bg-black" />
                   {s.agora_uid && camOffUids[s.agora_uid] && (
                     <div data-testid={`mb-slot-${i}-camoff`} className="absolute inset-0 z-10 bg-black grid place-items-center">
-                      <img
-                        src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
-                        alt=""
-                        className="w-16 h-16 rounded-full object-cover border-2 border-white/20"
-                      />
+                      {s.occupant?.frame_key ? (
+                        <span className={`avatar-frame frame-${s.occupant.frame_key} inline-block`} style={{ width: 64, height: 64 }}>
+                          <img
+                            src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
+                            alt=""
+                            className="rounded-full object-cover"
+                            style={{ width: 64, height: 64 }}
+                          />
+                        </span>
+                      ) : (
+                        <img
+                          src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
+                          alt=""
+                          className="w-16 h-16 rounded-full object-cover border-2 border-white/20"
+                        />
+                      )}
                     </div>
                   )}
                   <div className="absolute top-1 left-1 right-1 flex items-center justify-between z-20">

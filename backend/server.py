@@ -4149,6 +4149,16 @@ async def _mb_room_state(room: dict):
                 if m:
                     u = {"id": m["id"], "display_name": m.get("name"), "avatar_url": m.get("photo_url")}
             s["occupant"] = u
+        # Iter-29: attach the occupant's active avatar frame so remote peers
+        # can render the same decorative ring on the cam-off placeholder as
+        # the equipped user sees on themselves.
+        try:
+            if s.get("occupant") and s["occupant"].get("id"):
+                cos = await _get_active_cosmetics(s["occupant"]["id"])
+                if cos.get("frame"):
+                    s["occupant"]["frame_key"] = cos["frame"].get("asset_key")
+        except Exception:
+            pass
     return {
         "id": room["id"],
         "name": room["name"],
@@ -4629,6 +4639,10 @@ async def mb_claim_slot(room_id: str, body: MBClaimIn, request: Request, authori
         raise HTTPException(409, "Admin slot already occupied")
     # Kick any existing admin slot this model has in ANY room (only one at a time)
     await db.multi_beam_slots.delete_many({"occupant_id": subject_id, "kind": "admin"})
+    # Iter-29: a NEW admin session starts fresh — wipe stale chat, gifts,
+    # pending stage requests and cam-off states from any previous session.
+    await db.mb_chat.delete_many({"room_id": room_id})
+    await db.mb_stage_requests.delete_many({"room_id": room_id})
     uid = int(str(uuid.uuid4().int)[:9])
     slot = {
         "id": str(uuid.uuid4()), "room_id": room_id, "kind": "admin", "slot_index": 0,
@@ -5335,6 +5349,136 @@ async def model_paid_feed(model_id: str, user=Depends(current_user), limit: int 
         {"_id": 0}
     ).sort("created_at", -1).limit(min(limit, 60)).to_list(min(limit, 60))
     return [await _locked_media_view(r, user["id"]) for r in rows]
+
+
+# ─────────────────────────────────────────────────────────────────────────
+#  Iter-29 · Daily Login Streak Rewards
+# ─────────────────────────────────────────────────────────────────────────
+#
+# Coin drop rewards for consecutive-day check-ins.  Every 24 h that a user
+# calls `POST /me/streak/claim` (typically once per login) they get a small
+# bonus that scales with their current streak length, capped at 7-day cycle.
+STREAK_REWARDS = [10, 20, 35, 50, 80, 120, 200]   # day 1 → day 7 → resets
+
+
+@api.get("/me/streak")
+async def get_my_streak(user=Depends(current_user)):
+    """Return today's claimable amount + the current streak length + whether
+    the caller has already claimed today."""
+    now = datetime.now(timezone.utc)
+    today = now.date().isoformat()
+    row = await db.user_streaks.find_one({"user_id": user["id"]}, {"_id": 0}) or {}
+    last = row.get("last_claim_date")
+    streak_len = int(row.get("streak_len", 0))
+    claimed_today = last == today
+    # If the last claim wasn't yesterday, the streak has broken → next claim starts at day 1
+    yesterday_iso = (now - timedelta(days=1)).date().isoformat()
+    if last and last != today and last != yesterday_iso:
+        streak_len = 0
+    next_day_index = 0 if claimed_today else (streak_len % 7)
+    return {
+        "streak_len": streak_len,
+        "claimed_today": claimed_today,
+        "today_reward": STREAK_REWARDS[next_day_index],
+        "next_reward_at": (now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).isoformat() if claimed_today else None,
+        "week": STREAK_REWARDS,
+    }
+
+
+@api.post("/me/streak/claim")
+async def claim_my_streak(user=Depends(current_user)):
+    now = datetime.now(timezone.utc)
+    today = now.date().isoformat()
+    yesterday_iso = (now - timedelta(days=1)).date().isoformat()
+    row = await db.user_streaks.find_one({"user_id": user["id"]}) or {"user_id": user["id"], "streak_len": 0, "last_claim_date": None}
+    if row.get("last_claim_date") == today:
+        raise HTTPException(400, "Already claimed today")
+    # Continue streak if last claim was yesterday, otherwise reset
+    streak_len = (row.get("streak_len") or 0)
+    streak_len = streak_len + 1 if row.get("last_claim_date") == yesterday_iso else 1
+    reward_idx = (streak_len - 1) % 7
+    reward = STREAK_REWARDS[reward_idx]
+    await db.user_streaks.update_one(
+        {"user_id": user["id"]},
+        {"$set": {"streak_len": streak_len, "last_claim_date": today, "updated_at": now.isoformat()}},
+        upsert=True,
+    )
+    await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": reward}})
+    return {"ok": True, "streak_len": streak_len, "reward": reward}
+
+
+# ─────────────────────────────────────────────────────────────────────────
+#  Iter-29 · System-Admin Analytics
+# ─────────────────────────────────────────────────────────────────────────
+
+
+@api.get("/admin/analytics")
+async def admin_analytics(admin=Depends(require_admin)):
+    """Aggregate analytics for the admin panel: top spenders, top earning
+    models, session/gift totals, active user counts.  Aggregations run in-
+    Mongo so this stays cheap even on many-thousand-row collections."""
+    now = datetime.now(timezone.utc)
+    week_ago = (now - timedelta(days=7)).isoformat()
+    # ── Top spenders (users, past 7 days) ────────────────────────────────
+    top_spenders_pipe = [
+        {"$match": {"created_at": {"$gte": week_ago}}},
+        {"$group": {"_id": "$user_id", "coins_spent": {"$sum": "$coins"}}},
+        {"$sort": {"coins_spent": -1}},
+        {"$limit": 10},
+    ]
+    spender_rows = await db.gifts.aggregate(top_spenders_pipe).to_list(10)
+    top_spenders = []
+    for r in spender_rows:
+        u = await db.users.find_one({"id": r["_id"]}, {"_id": 0, "id": 1, "display_name": 1, "email": 1, "avatar_url": 1, "coins": 1})
+        if u:
+            u["coins_spent_7d"] = int(r["coins_spent"])
+            top_spenders.append(u)
+    # ── Top earners (models, past 7 days) ────────────────────────────────
+    earner_pipe = [
+        {"$match": {"created_at": {"$gte": week_ago}}},
+        {"$group": {"_id": "$model_id", "coins_earned": {"$sum": "$coins"}}},
+        {"$sort": {"coins_earned": -1}},
+        {"$limit": 10},
+    ]
+    earner_rows = await db.gifts.aggregate(earner_pipe).to_list(10)
+    top_models = []
+    for r in earner_rows:
+        m = await db.models.find_one({"id": r["_id"]}, {"_id": 0, "id": 1, "name": 1, "photo_url": 1, "country_code": 1})
+        if m:
+            m["coins_earned_7d"] = int(r["coins_earned"])
+            # Split is 50%
+            m["payout_owed_7d"] = int(r["coins_earned"]) // 2
+            top_models.append(m)
+    # ── Global counters ──────────────────────────────────────────────────
+    total_users = await db.users.count_documents({})
+    total_models = await db.models.count_documents({})
+    active_users_7d = await db.gifts.distinct("user_id", {"created_at": {"$gte": week_ago}})
+    # Total gifts + call totals in the last 7 days
+    gifts_agg = await db.gifts.aggregate([
+        {"$match": {"created_at": {"$gte": week_ago}}},
+        {"$group": {"_id": None, "count": {"$sum": 1}, "coins": {"$sum": "$coins"}}}
+    ]).to_list(1)
+    calls_agg = await db.calls.aggregate([
+        {"$match": {"created_at": {"$gte": week_ago}, "status": "ended"}},
+        {"$group": {"_id": None, "count": {"$sum": 1}, "seconds": {"$sum": "$duration_seconds"}, "coins": {"$sum": "$coins_charged"}}}
+    ]).to_list(1)
+    return {
+        "period_days": 7,
+        "totals": {
+            "users": total_users,
+            "models": total_models,
+            "active_users_7d": len(active_users_7d),
+            "gifts_7d": (gifts_agg[0].get("count") if gifts_agg else 0) or 0,
+            "coins_gifted_7d": (gifts_agg[0].get("coins") if gifts_agg else 0) or 0,
+            "calls_7d": (calls_agg[0].get("count") if calls_agg else 0) or 0,
+            "call_seconds_7d": (calls_agg[0].get("seconds") if calls_agg else 0) or 0,
+            "coins_billed_7d": (calls_agg[0].get("coins") if calls_agg else 0) or 0,
+        },
+        "top_spenders": top_spenders,
+        "top_models": top_models,
+    }
+
+
 
 
 # ─────────────────────────────────────────────────────────────────────────

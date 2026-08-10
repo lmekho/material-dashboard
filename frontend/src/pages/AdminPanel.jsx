@@ -3,6 +3,7 @@ import { api, API } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
+import AdminAnalytics from "@/components/AdminAnalytics";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
@@ -330,6 +331,7 @@ export default function AdminPanel() {
 
         <div className="flex gap-2 mb-4 overflow-x-auto">
           {[
+            ["analytics", "Analytics"],
             ["models", "Models"],
             ["kyc", `KYC${kycQueue.length ? ` (${kycQueue.length})` : ""}`],
             ["mbadmin", `MB Admin${mbApps.filter((a) => a.mb_admin_status === "pending").length ? ` (${mbApps.filter((a) => a.mb_admin_status === "pending").length})` : ""}`],
@@ -346,6 +348,8 @@ export default function AdminPanel() {
             >{label}</button>
           ))}
         </div>
+
+        {tab === "analytics" && <AdminAnalytics />}
 
         {tab === "models" && (
           <>
