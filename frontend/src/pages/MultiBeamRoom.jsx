@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { AnimatePresence, motion } from "framer-motion";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
@@ -34,6 +35,7 @@ export default function MultiBeamRoom() {
   const [muted, setMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
   const [camOffUids, setCamOffUids] = useState({}); // { uid: true } — remotes whose camera is off
+  const [flyingGift, setFlyingGift] = useState(null); // { emoji, id }
   const [showViewers, setShowViewers] = useState(false);
   const [nowTick, setNowTick] = useState(Date.now()); // for client-side slot expiry
   const [banned, setBanned] = useState(null);          // set if backend banned us
@@ -90,11 +92,34 @@ export default function MultiBeamRoom() {
     return data;
   };
 
-  useEffect(() => { load(); /* eslint-disable-line react-hooks/exhaustive-deps */ }, [roomId]);
+  useEffect(() => {
+    // 🔑 Reset all per-room state when switching rooms (fixes chat leaking
+    //     from a previous Multi-beam room into a newly-opened one).
+    setChatMsgs([]);
+    setCamOffUids({});
+    setRoom(null);
+    roomRef.current = null;
+    remoteTracksRef.current = {};
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomId]);
 
   // Re-play stored remote video tracks whenever the room state changes (new slot arrivals)
   useEffect(() => {
     if (!room) return;
+    // 🔑 Seed cam-off state from server slot data so late-joiners immediately
+    //     see the profile-picture placeholder instead of a black tile.
+    setCamOffUids((prev) => {
+      const next = { ...prev };
+      for (const s of room.slots || []) {
+        if (!s.agora_uid) continue;
+        if (s.cam_off) next[s.agora_uid] = true;
+        // Don't automatically clear here — remote Agora events remain the
+        // primary source of truth for turn-on, but the WS `mb_cam_state`
+        // handler will clear stale entries when a peer flips back on.
+      }
+      return next;
+    });
     for (const [uid, remote] of Object.entries(remoteTracksRef.current)) {
       const slot = (room.slots || []).find((s) => String(s.agora_uid) === String(uid));
       if (!slot || !remote?.videoTrack) continue;
@@ -207,6 +232,23 @@ export default function MultiBeamRoom() {
       setRoom((r) => (r ? { ...r, viewer_count: ev.viewer_count } : r));
       return;
     }
+    if (ev.type === "mb_cam_state" && ev.room_id === roomId) {
+      // Server-authoritative cam-off signal — patches state for late-joiners
+      // (who never saw the initial `user-unpublished` from Agora).
+      if (ev.agora_uid) {
+        setCamOffUids((s) => {
+          const n = { ...s };
+          if (ev.cam_off) n[ev.agora_uid] = true; else delete n[ev.agora_uid];
+          return n;
+        });
+      }
+      return;
+    }
+    if (ev.type === "mb_gift" && ev.room_id === roomId && ev.emoji) {
+      setFlyingGift({ emoji: ev.emoji, id: Date.now() });
+      setTimeout(() => setFlyingGift(null), 2200);
+      return;
+    }
     if (!ev.type.startsWith("mb_")) return;
     if (ev.room_id === roomId) load();
   });
@@ -253,6 +295,9 @@ export default function MultiBeamRoom() {
         const hostEl = tilesRef.current["host"];
         if (hostEl && s.camTrack) { hostEl.innerHTML = ""; s.camTrack.play(hostEl); }
       }
+      // Broadcast cam state via backend so late-joining peers instantly see
+      // the profile-picture placeholder instead of a black tile.
+      api.post(`/multi_beam/rooms/${roomId}/cam_state`, { cam_off: !turningOn }).catch(() => {});
     } catch (e) { console.warn("[mb] toggleCam failed", e); }
     setCamOff(!camOff);
   };
@@ -436,6 +481,15 @@ export default function MultiBeamRoom() {
       </div>
 
       <div className="absolute bottom-4 left-3 right-3 z-20 flex items-center gap-1.5">
+        <input
+          data-testid="mb-chat-input"
+          value={chatText}
+          onChange={(e) => setChatText(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && sendChat()}
+          placeholder={textMuted ? "You're muted…" : "Say…"}
+          disabled={textMuted}
+          className="flex-1 min-w-0 h-10 bg-black/50 backdrop-blur-md border border-white/20 rounded-full px-3 text-white text-sm outline-none focus:border-[#FF2A9D] disabled:opacity-50"
+        />
         {isUserHost && (
           <>
             <button
@@ -459,15 +513,6 @@ export default function MultiBeamRoom() {
             ><SignOut size={14} weight="fill" /></button>
           </>
         )}
-        <input
-          data-testid="mb-chat-input"
-          value={chatText}
-          onChange={(e) => setChatText(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && sendChat()}
-          placeholder={textMuted ? "You're muted…" : "Say…"}
-          disabled={textMuted}
-          className="flex-1 min-w-0 h-10 bg-black/50 backdrop-blur-md border border-white/20 rounded-full px-3 text-white text-sm outline-none focus:border-[#FF2A9D] disabled:opacity-50"
-        />
         <button
           data-testid="mb-chat-send"
           onClick={sendChat}
@@ -533,6 +578,22 @@ export default function MultiBeamRoom() {
       />
 
       <ViewerListDrawer open={showViewers} onClose={() => setShowViewers(false)} roomId={roomId} />
+      {/* Flying gift animation — matches Live/Private-call rooms */}
+      <AnimatePresence>
+        {flyingGift && (
+          <motion.div
+            key={flyingGift.id}
+            initial={{ opacity: 0, scale: 0.5, y: 120 }}
+            animate={{ opacity: 1, scale: 2.4, y: -260 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 2.2 }}
+            className="absolute left-1/2 top-1/2 -translate-x-1/2 text-7xl pointer-events-none z-40"
+            data-testid="mb-flying-gift"
+          >
+            {flyingGift.emoji}
+          </motion.div>
+        )}
+      </AnimatePresence>
       </div>
     </div>
   );

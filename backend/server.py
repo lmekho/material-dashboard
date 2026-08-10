@@ -4348,6 +4348,46 @@ async def mb_list_viewers(room_id: str):
     return {"users": users, "models": models, "total": len(users) + len(models)}
 
 
+class MBCamStateIn(BaseModel):
+    cam_off: bool
+
+
+@api.post("/multi_beam/rooms/{room_id}/cam_state")
+async def mb_cam_state(room_id: str, body: MBCamStateIn, authorization: Optional[str] = Header(None)):
+    """
+    Record whether the caller currently has their camera turned off on their
+    Multi-beam slot, and fan the state out via WebSocket so late-joining
+    viewers/models can render the profile-picture placeholder without waiting
+    for an Agora `user-unpublished` event (which only fires for state changes
+    that happen *after* they subscribed).
+    """
+    if not authorization:
+        raise HTTPException(401, "Not authenticated")
+    try:
+        payload = jwt.decode(authorization.split()[1], JWT_SECRET, algorithms=["HS256"])
+        subject_id = payload.get("sub")
+    except Exception:
+        raise HTTPException(401, "Invalid token")
+
+    slot = await db.multi_beam_slots.find_one({"room_id": room_id, "occupant_id": subject_id})
+    if not slot:
+        # Caller isn't seated — nothing to persist, but still fan out (helps
+        # future features like temporary cam-off signals from audience hosts)
+        agora_uid = None
+    else:
+        agora_uid = slot.get("agora_uid")
+        await db.multi_beam_slots.update_one({"_id": slot["_id"]}, {"$set": {"cam_off": bool(body.cam_off)}})
+
+    await manager.broadcast_all({
+        "type": "mb_cam_state",
+        "room_id": room_id,
+        "occupant_id": subject_id,
+        "agora_uid": agora_uid,
+        "cam_off": bool(body.cam_off),
+    })
+    return {"ok": True}
+
+
 class MBChatIn(BaseModel):
     text: str
 
@@ -4627,7 +4667,7 @@ async def mb_send_gift(room_id: str, body: MBGiftIn, user=Depends(current_user))
         "type": "gift_received", "from_user": user.get("display_name"),
         "gift": gift["name"], "emoji": gift["emoji"], "coins": gift["cost"], "source": "multi_beam", "room_id": room_id,
     })
-    await manager.broadcast_users({
+    await manager.broadcast_all({
         "type": "mb_gift", "room_id": room_id, "to_model_id": body.to_model_id,
         "to_kind": slot["kind"],
         "from_user": user.get("display_name"), "gift": gift["name"], "emoji": gift["emoji"],

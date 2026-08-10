@@ -8,6 +8,13 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 25 (Multi-beam bug fixes: cam-off, control order, chat reset, gift anim) — DONE (Feb 12 2026)
+- **B1 · Cam-off tiles now show avatar for late joiners** — New backend endpoint `POST /multi_beam/rooms/{room_id}/cam_state` persists `cam_off` on the slot and fans out a `mb_cam_state` WS event. Both Multi-beam pages: (1) seed `camOffUids` from `slot.cam_off` on room-state load, (2) listen to the WS event to keep it in sync, (3) POST cam state from their own `toggleCam`. Placeholder image = `occupant.photo_url` → `avatar_url` → dicebear.
+- **B2 · Controls moved to right of chat input.** Composer order is now `[input] [mic] [cam] [End/Leave/Step-down] [Send]` on both user & model sides.
+- **B3 · Chat no longer leaks across rooms.** The `[roomId]` effect now resets `chatMsgs`, `camOffUids`, `remoteTracksRef`, and (user side) `room` before re-fetching.
+- **B4 · Multi-beam gifts trigger the same flying gift animation as Live/Private-call.** Backend broadcast switched from `broadcast_users` → `broadcast_all` (so models/mb-admins also see it). Both pages render an `<AnimatePresence>` block that scales+floats the gift emoji for 2.2 s on every `mb_gift` WS event.
+- Build compiles clean.
+
 ## Feb-2026 iteration 24 (Composer bar, cam-off avatar, drawer moderation) — DONE (Feb 12 2026)
 - **Composer bar now hosts role-specific controls (right next to Send)** — freeing the tiles from clutter and shortening the typing bar:
   - **`MultiBeamRoom.jsx` (user side)**: when `isUserHost`, mic + cam + step-down (SignOut) are inline pill buttons on the left of the input. Removed from the host tile top-right.
