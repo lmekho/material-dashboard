@@ -8,6 +8,7 @@ import {
 } from "@phosphor-icons/react";
 import { motion, AnimatePresence } from "framer-motion";
 import GiftDrawer from "@/components/GiftDrawer";
+import GiftEffect from "@/components/GiftEffect";
 import FilterPicker, { CSS_FILTERS } from "@/components/FilterPicker";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
@@ -224,9 +225,9 @@ export default function CallRoom() {
     }
   };
 
-  const flyGift = (emoji) => {
-    setFlying({ emoji, id: Date.now() });
-    setTimeout(() => setFlying(null), 2000);
+  const flyGift = (emoji, name = "") => {
+    setFlying({ emoji, name, id: Date.now() });
+    setTimeout(() => setFlying(null), 2400);
   };
 
   // In-call chat — only show messages sent DURING this call session (no history leak)
@@ -252,7 +253,7 @@ export default function CallRoom() {
       loadCallChat();
     }
     if (event?.type === "gift_sent") {
-      flyGift(event.emoji);
+      flyGift(event.emoji, event.gift_name || event.name);
     }
     if (event?.type === "call_ended" && call && event.call_id === call.id) {
       toast.info(`Call ended by ${event.by === "model" ? call.model?.name : "you"}`);
@@ -391,18 +392,7 @@ export default function CallRoom() {
       </div>
 
       <AnimatePresence>
-        {flying && (
-          <motion.div
-            key={flying.id}
-            initial={{ opacity: 0, scale: 0.5, y: 100 }}
-            animate={{ opacity: 1, scale: 2.5, y: -300 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 2 }}
-            className="absolute left-1/2 top-1/2 -translate-x-1/2 text-7xl pointer-events-none z-20"
-          >
-            {flying.emoji}
-          </motion.div>
-        )}
+        {flying && <GiftEffect key={flying.id} gift={flying} />}
       </AnimatePresence>
 
       {/* Chat + inline call controls (mic, gift, hangup) — one compact row */}

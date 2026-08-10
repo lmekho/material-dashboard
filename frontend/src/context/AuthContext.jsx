@@ -51,8 +51,17 @@ export function AuthProvider({ children }) {
     } catch {}
   };
 
+  // Refresh the full user object (used after store buys / equip so `coins`
+  // and `active_cosmetics` propagate everywhere).
+  const refreshUser = async () => {
+    try {
+      const { data } = await api.get("/auth/me");
+      setUser(data);
+    } catch {}
+  };
+
   return (
-    <AuthCtx.Provider value={{ user, setUser, setSession, logout, loading, refreshWallet }}>
+    <AuthCtx.Provider value={{ user, setUser, setSession, logout, loading, refreshWallet, refreshUser }}>
       {children}
     </AuthCtx.Provider>
   );

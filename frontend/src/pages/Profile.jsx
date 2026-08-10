@@ -1,10 +1,11 @@
 import React, { useRef, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useNavigate } from "react-router-dom";
-import { SignOut, Wallet, Gear, Heart, Coin, Ticket, Camera, PencilSimple, Check, X, GameController } from "@phosphor-icons/react";
+import { SignOut, Wallet, Gear, Heart, Coin, Ticket, Camera, PencilSimple, Check, X, GameController, Storefront, Backpack } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { api, API } from "@/lib/api";
 import { toast } from "sonner";
+import AvatarWithFrame from "@/components/AvatarWithFrame";
 
 // Client-side avatar cropper: draws the incoming file onto a 512x512 canvas
 // (center-crop to square) and returns a PNG blob.
@@ -71,12 +72,24 @@ export default function Profile() {
     <div className="pb-24 px-4 pt-4">
       <div className="rounded-3xl bg-[#121217] border border-white/[0.06] p-6 text-center">
         <div className="relative w-24 h-24 mx-auto">
-          <img
-            data-testid="profile-avatar"
-            src={avatarSrc}
-            alt=""
-            className={`w-24 h-24 rounded-full ring-4 ring-[#FF2A9D]/30 object-cover ${uploading ? "opacity-40" : ""}`}
-          />
+          {user.active_cosmetics?.frame?.asset_key ? (
+            <span className={`avatar-frame frame-${user.active_cosmetics.frame.asset_key} inline-block`} style={{ width: 96, height: 96 }}>
+              <img
+                data-testid="profile-avatar"
+                src={avatarSrc}
+                alt=""
+                className={`rounded-full object-cover ${uploading ? "opacity-40" : ""}`}
+                style={{ width: 96, height: 96 }}
+              />
+            </span>
+          ) : (
+            <img
+              data-testid="profile-avatar"
+              src={avatarSrc}
+              alt=""
+              className={`w-24 h-24 rounded-full ring-4 ring-[#FF2A9D]/30 object-cover ${uploading ? "opacity-40" : ""}`}
+            />
+          )}
           <button
             data-testid="profile-change-avatar"
             onClick={() => fileRef.current?.click()}
@@ -153,6 +166,24 @@ export default function Profile() {
         >
           <Wallet size={22} weight="duotone" className="text-[#FF2A9D]" />
           <span className="text-white font-semibold flex-1 text-left">Top up coins</span>
+          <span className="text-white/40">›</span>
+        </button>
+        <button
+          data-testid="profile-store"
+          onClick={() => nav("/app/store")}
+          className="flex items-center gap-3 p-4 rounded-2xl bg-gradient-to-r from-[#FF2A9D]/12 to-transparent border border-[#FF2A9D]/30 hover:border-[#FF2A9D]/60"
+        >
+          <Storefront size={22} weight="duotone" className="text-[#FF2A9D]" />
+          <span className="text-white font-semibold flex-1 text-left">Store · frames & effects</span>
+          <span className="text-[10px] font-black text-black bg-[#FF2A9D] px-2 py-0.5 rounded-full">NEW</span>
+        </button>
+        <button
+          data-testid="profile-bag"
+          onClick={() => nav("/app/bag")}
+          className="flex items-center gap-3 p-4 rounded-2xl bg-[#121217] border border-white/[0.06] hover:border-white/20"
+        >
+          <Backpack size={22} weight="duotone" className="text-[#F59E0B]" />
+          <span className="text-white font-semibold flex-1 text-left">My Bag</span>
           <span className="text-white/40">›</span>
         </button>
         <button

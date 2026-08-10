@@ -38,6 +38,8 @@ import ForgotPassword from "@/pages/ForgotPassword";
 import ResetPassword from "@/pages/ResetPassword";
 import Games from "@/pages/Games";
 import MultiBeamRoom from "@/pages/MultiBeamRoom";
+import Store from "@/pages/Store";
+import MyBag from "@/pages/MyBag";
 import ModelMultiBeam from "@/pages/ModelMultiBeam";
 
 function ProtectedShell({ hideChrome = false }) {
@@ -193,6 +195,8 @@ function App() {
             <Route path="/app/leaderboard" element={<Leaderboard />} />
             <Route path="/app/wallet" element={<Wallet />} />
             <Route path="/app/games" element={<Games />} />
+            <Route path="/app/store" element={<Store />} />
+            <Route path="/app/bag" element={<MyBag />} />
             <Route path="/app/profile" element={<Profile />} />
             <Route path="/app/settings" element={<Settings />} />
             <Route path="/app/settings/blocked" element={<BlockedModels />} />

@@ -10,6 +10,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import { joinAgoraAsAudience } from "@/lib/agora";
 import GiftDrawer from "@/components/GiftDrawer";
+import GiftEffect from "@/components/GiftEffect";
 
 /**
  * LiveRoom (viewer). Two states:
@@ -100,12 +101,16 @@ export default function LiveRoom() {
       // Still receive our OWN gift events (server needs to render the flying animation).
       if (event.user_id && user?.id && event.user_id === user.id && !event.gift) return;
       setFeed((f) => [...f, event].slice(-100));
-      if (event.gift) triggerFlyingGift(event.gift.emoji);
+      if (event.gift) triggerFlyingGift(event.gift.emoji, event.gift.name);
     } else if (event.type === "live_viewer_joined") {
       // Use backend-authoritative count when present, fall back to increment
       if (typeof event.viewer_count === "number") setViewerCount(event.viewer_count);
       else setViewerCount((c) => c + 1);
       setFeed((f) => [...f, { system: true, text: `${event.user_name} joined 💕`, created_at: new Date().toISOString() }].slice(-100));
+      // Iter-26: play an entry effect if the joining user has one equipped
+      if (event.entry_effect?.emoji) {
+        triggerFlyingGift(event.entry_effect.emoji, event.entry_effect.name);
+      }
     } else if (event.type === "live_viewer_left") {
       if (typeof event.viewer_count === "number") setViewerCount(event.viewer_count);
       else setViewerCount((c) => Math.max(0, c - 1));
@@ -167,9 +172,9 @@ export default function LiveRoom() {
     return () => clearInterval(t);
   }, [entered, modelId, nav]);
 
-  const triggerFlyingGift = (emoji) => {
-    setFlying({ emoji, id: Date.now() });
-    setTimeout(() => setFlying(null), 2200);
+  const triggerFlyingGift = (emoji, name = "") => {
+    setFlying({ emoji, name, id: Date.now() });
+    setTimeout(() => setFlying(null), 2400);
   };
 
   const sendText = async () => {
@@ -339,18 +344,7 @@ export default function LiveRoom() {
 
       {/* Flying gift */}
       <AnimatePresence>
-        {flying && (
-          <motion.div
-            key={flying.id}
-            initial={{ opacity: 0, scale: 0.5, y: 120 }}
-            animate={{ opacity: 1, scale: 2.4, y: -260 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 2.2 }}
-            className="absolute left-1/2 top-1/2 -translate-x-1/2 text-7xl pointer-events-none z-20"
-          >
-            {flying.emoji}
-          </motion.div>
-        )}
+        {flying && <GiftEffect key={flying.id} gift={flying} />}
       </AnimatePresence>
 
       {/* Floating hearts */}

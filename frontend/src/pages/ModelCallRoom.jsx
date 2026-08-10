@@ -12,6 +12,7 @@ import { useAuth } from "@/context/AuthContext";
 import { joinAgoraChannel, createCameraTrack } from "@/lib/agora";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import FilterPicker, { CSS_FILTERS } from "@/components/FilterPicker";
+import GiftEffect from "@/components/GiftEffect";
 
 export default function ModelCallRoom() {
   const { callId } = useParams();
@@ -126,8 +127,8 @@ export default function ModelCallRoom() {
       loadCallChat();
     }
     if (event?.type === "gift_sent") {
-      setFlying({ emoji: event.emoji, id: Date.now() });
-      setTimeout(() => setFlying(null), 2000);
+      setFlying({ emoji: event.emoji, name: event.gift_name || event.name, id: Date.now() });
+      setTimeout(() => setFlying(null), 2400);
     }
     if (event?.type === "call_ended" && call && event.call_id === call.id) {
       toast.info(`Call ended by ${event.by === "user" ? call?.caller?.display_name || "viewer" : "you"}`);
@@ -362,16 +363,7 @@ export default function ModelCallRoom() {
       </div>
 
       <AnimatePresence>
-        {flying && (
-          <motion.div
-            key={flying.id}
-            initial={{ opacity: 0, scale: 0.5, y: 100 }}
-            animate={{ opacity: 1, scale: 2.5, y: -300 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 2 }}
-            className="absolute left-1/2 top-1/2 -translate-x-1/2 text-7xl pointer-events-none z-20"
-          >{flying.emoji}</motion.div>
-        )}
+        {flying && <GiftEffect key={flying.id} gift={flying} />}
       </AnimatePresence>
 
       <div className="absolute left-3 right-3 bottom-6 z-20 flex items-center gap-2">

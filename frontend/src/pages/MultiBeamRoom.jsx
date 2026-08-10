@@ -11,6 +11,7 @@ import {
   Camera, CameraSlash, PaperPlaneRight, SignOut,
 } from "@phosphor-icons/react";
 import GiftDrawer from "@/components/GiftDrawer";
+import GiftEffect from "@/components/GiftEffect";
 import ViewerListDrawer from "@/components/ViewerListDrawer";
 
 /**
@@ -36,6 +37,8 @@ export default function MultiBeamRoom() {
   const [camOff, setCamOff] = useState(false);
   const [camOffUids, setCamOffUids] = useState({}); // { uid: true } — remotes whose camera is off
   const [flyingGift, setFlyingGift] = useState(null); // { emoji, id }
+  const [flyIn, setFlyIn] = useState(null); // {key, avatar, targetRect} — newly-occupied slot animation
+  const prevSlotIdsRef = useRef({});
   const [showViewers, setShowViewers] = useState(false);
   const [nowTick, setNowTick] = useState(Date.now()); // for client-side slot expiry
   const [banned, setBanned] = useState(null);          // set if backend banned us
@@ -120,6 +123,24 @@ export default function MultiBeamRoom() {
       }
       return next;
     });
+    // 🔑 Fly-in animation on newly-occupied slots
+    const newIds = {};
+    for (const s of room.slots || []) {
+      const key = s.kind === "model" ? `m-${s.slot_index}` : s.kind;
+      newIds[key] = s.occupant?.id || null;
+      const prev = prevSlotIdsRef.current[key];
+      if (!prev && s.occupant?.id) {
+        const avatar = s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant.id}`;
+        const tileKey = s.kind === "model" ? s.slot_index : s.kind;
+        setTimeout(() => {
+          const el = tilesRef.current[tileKey];
+          const rect = el?.getBoundingClientRect?.();
+          if (rect) setFlyIn({ key: `${key}-${s.occupant.id}-${Date.now()}`, avatar, targetRect: rect });
+          setTimeout(() => setFlyIn(null), 900);
+        }, 50);
+      }
+    }
+    prevSlotIdsRef.current = newIds;
     for (const [uid, remote] of Object.entries(remoteTracksRef.current)) {
       const slot = (room.slots || []).find((s) => String(s.agora_uid) === String(uid));
       if (!slot || !remote?.videoTrack) continue;
@@ -245,8 +266,14 @@ export default function MultiBeamRoom() {
       return;
     }
     if (ev.type === "mb_gift" && ev.room_id === roomId && ev.emoji) {
-      setFlyingGift({ emoji: ev.emoji, id: Date.now() });
-      setTimeout(() => setFlyingGift(null), 2200);
+      setFlyingGift({ emoji: ev.emoji, name: ev.gift, id: Date.now() });
+      setTimeout(() => setFlyingGift(null), 2400);
+      return;
+    }
+    if (ev.type === "mb_entry_effect" && ev.room_id === roomId && ev.emoji) {
+      // Iter-26: entry effect splash on join
+      setFlyingGift({ emoji: ev.emoji, name: ev.name, id: Date.now() });
+      setTimeout(() => setFlyingGift(null), 2400);
       return;
     }
     if (!ev.type.startsWith("mb_")) return;
@@ -578,21 +605,38 @@ export default function MultiBeamRoom() {
       />
 
       <ViewerListDrawer open={showViewers} onClose={() => setShowViewers(false)} roomId={roomId} />
+      {/* Fly-in avatar when a slot becomes newly occupied */}
+      <AnimatePresence>
+        {flyIn && (
+          <motion.img
+            key={flyIn.key}
+            src={flyIn.avatar}
+            alt=""
+            data-testid="mb-fly-in"
+            initial={{
+              position: "fixed",
+              left: window.innerWidth / 2 - 40,
+              top: window.innerHeight / 2 - 40,
+              width: 80, height: 80,
+              opacity: 0, scale: 0.3, rotate: -30,
+              borderRadius: 9999,
+              zIndex: 60, pointerEvents: "none",
+            }}
+            animate={{
+              left: flyIn.targetRect.left + flyIn.targetRect.width / 2 - 24,
+              top: flyIn.targetRect.top + flyIn.targetRect.height / 2 - 24,
+              width: 48, height: 48,
+              opacity: 1, scale: 1, rotate: 720,
+            }}
+            exit={{ opacity: 0, scale: 0.6 }}
+            transition={{ duration: 0.85, ease: [0.34, 1.56, 0.64, 1] }}
+            style={{ boxShadow: "0 0 40px rgba(255,42,157,0.9), 0 0 80px rgba(245,158,11,0.6)", border: "3px solid #FF2A9D" }}
+          />
+        )}
+      </AnimatePresence>
       {/* Flying gift animation — matches Live/Private-call rooms */}
       <AnimatePresence>
-        {flyingGift && (
-          <motion.div
-            key={flyingGift.id}
-            initial={{ opacity: 0, scale: 0.5, y: 120 }}
-            animate={{ opacity: 1, scale: 2.4, y: -260 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 2.2 }}
-            className="absolute left-1/2 top-1/2 -translate-x-1/2 text-7xl pointer-events-none z-40"
-            data-testid="mb-flying-gift"
-          >
-            {flyingGift.emoji}
-          </motion.div>
-        )}
+        {flyingGift && <GiftEffect key={flyingGift.id} gift={flyingGift} />}
       </AnimatePresence>
       </div>
     </div>

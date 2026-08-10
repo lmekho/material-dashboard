@@ -5,7 +5,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 import os, time, uuid, logging, asyncio, json, requests
 from pathlib import Path
 from pydantic import BaseModel, Field, EmailStr
-from typing import List, Optional, Literal, Dict
+from typing import List, Optional, Literal, Dict, Any
 from datetime import datetime, timezone, timedelta
 import bcrypt, jwt
 import hashlib
@@ -1052,6 +1052,11 @@ async def update_me(body: dict, user=Depends(current_user)):
 @api.get("/auth/me")
 async def me(user=Depends(current_user)):
     user.pop("password_hash", None); user.pop("_id", None)
+    # Attach active cosmetics so the UI can render equipped frame + effect
+    try:
+        user["active_cosmetics"] = await _get_active_cosmetics(user["id"])
+    except Exception:
+        user["active_cosmetics"] = {"frame": None, "entry_effect": None}
     return user
 
 @api.patch("/auth/me/language")
@@ -2066,6 +2071,17 @@ async def join_live(model_id: str, user=Depends(current_user)):
             "coins": price,
             "viewer_count": len(current_viewers),
         }
+        # Attach an entry effect (7-day rental) if the user has one equipped
+        try:
+            cosmetics = await _get_active_cosmetics(user["id"])
+            if cosmetics.get("entry_effect"):
+                joined_evt["entry_effect"] = {
+                    "asset_key": cosmetics["entry_effect"].get("asset_key"),
+                    "emoji": cosmetics["entry_effect"].get("emoji"),
+                    "name": cosmetics["entry_effect"].get("name"),
+                }
+        except Exception:
+            pass
         # Notify the model + every OTHER viewer already in the room so their ticker updates
         await manager.send_to_model(model_id, joined_evt)
         for vid in current_viewers:
@@ -4312,6 +4328,22 @@ async def mb_heartbeat(room_id: str, body: MBHeartbeatIn, authorization: Optiona
             }
             await db.mb_chat.insert_one({**join_msg, "system": True})
             await manager.broadcast_all(join_msg)
+        # Iter-26: fan out any equipped entry effect so viewers see the splash
+        if subject_id:
+            try:
+                cosmetics = await _get_active_cosmetics(subject_id)
+                if cosmetics.get("entry_effect"):
+                    await manager.broadcast_all({
+                        "type": "mb_entry_effect",
+                        "room_id": room_id,
+                        "user_id": subject_id,
+                        "user_name": display_name,
+                        "asset_key": cosmetics["entry_effect"].get("asset_key"),
+                        "emoji": cosmetics["entry_effect"].get("emoji"),
+                        "name": cosmetics["entry_effect"].get("name"),
+                    })
+            except Exception:
+                pass
     return {"ok": True}
 
 
@@ -5045,6 +5077,142 @@ async def busy_sweeper():
         await asyncio.sleep(30)
 
 
+# ─────────────────────────────────────────────────────────────────────────
+#  Iter-26 Store — Avatar Frames + Entry Effects
+# ─────────────────────────────────────────────────────────────────────────
+STORE_ITEMS: List[dict] = [
+    # ─── Avatar Frames (permanent) ─────────────────────────────────────
+    {"id": "frame_neon",     "kind": "avatar_frame",  "name": "Neon Pulse",     "price_coins": 500,   "rarity": "common",    "asset_key": "neon-pulse",     "emoji": "💠"},
+    {"id": "frame_gold",     "kind": "avatar_frame",  "name": "Gold Glow",      "price_coins": 1500,  "rarity": "rare",      "asset_key": "gold-glow",      "emoji": "🌟"},
+    {"id": "frame_diamond",  "kind": "avatar_frame",  "name": "Diamond Ring",   "price_coins": 4000,  "rarity": "epic",      "asset_key": "diamond-ring",   "emoji": "💎"},
+    {"id": "frame_royal",    "kind": "avatar_frame",  "name": "Royal Halo",     "price_coins": 10000, "rarity": "legendary", "asset_key": "royal-halo",     "emoji": "👑"},
+    {"id": "frame_flame",    "kind": "avatar_frame",  "name": "Blaze",          "price_coins": 2500,  "rarity": "epic",      "asset_key": "blaze",          "emoji": "🔥"},
+    {"id": "frame_galaxy",   "kind": "avatar_frame",  "name": "Galaxy",         "price_coins": 8000,  "rarity": "legendary", "asset_key": "galaxy",         "emoji": "🌌"},
+    # ─── Entry Effects (7-day rental) ──────────────────────────────────
+    {"id": "effect_confetti", "kind": "entry_effect", "name": "Confetti Storm",  "price_coins": 300,   "rarity": "common",    "asset_key": "confetti",      "emoji": "🎉"},
+    {"id": "effect_petals",   "kind": "entry_effect", "name": "Rose Petals",     "price_coins": 800,   "rarity": "rare",      "asset_key": "petals",        "emoji": "🌹"},
+    {"id": "effect_firework", "kind": "entry_effect", "name": "Firework Burst",  "price_coins": 1500,  "rarity": "epic",      "asset_key": "firework",      "emoji": "🎆"},
+    {"id": "effect_crown",    "kind": "entry_effect", "name": "Crown Descent",   "price_coins": 3500,  "rarity": "legendary", "asset_key": "crown",         "emoji": "👑"},
+    {"id": "effect_hearts",   "kind": "entry_effect", "name": "Heart Shower",    "price_coins": 500,   "rarity": "rare",      "asset_key": "hearts",        "emoji": "💖"},
+    {"id": "effect_lightning","kind": "entry_effect", "name": "Lightning Storm", "price_coins": 2000,  "rarity": "epic",      "asset_key": "lightning",     "emoji": "⚡"},
+]
+
+
+async def _seed_store_catalog():
+    """Idempotently seed the store catalog. Existing docs are updated in-place."""
+    for item in STORE_ITEMS:
+        await db.store_catalog.update_one({"id": item["id"]}, {"$set": item}, upsert=True)
+
+
+async def _get_active_cosmetics(user_id: str) -> dict:
+    """Return the equipped frame + effect for `user_id`. Silently drops
+    expired effect rentals so we never render a paid effect the user no
+    longer owns."""
+    u = await db.users.find_one({"id": user_id}, {"_id": 0, "active_frame_id": 1, "active_entry_effect_id": 1}) or {}
+    out: Dict[str, Any] = {"frame": None, "entry_effect": None}
+    fid = u.get("active_frame_id")
+    if fid:
+        frame = await db.store_catalog.find_one({"id": fid, "kind": "avatar_frame"}, {"_id": 0})
+        if frame:
+            out["frame"] = frame
+    eid = u.get("active_entry_effect_id")
+    if eid:
+        purchase = await db.user_purchases.find_one({"user_id": user_id, "item_id": eid, "kind": "entry_effect"})
+        if purchase:
+            expires = purchase.get("expires_at")
+            if expires and expires < datetime.now(timezone.utc).isoformat():
+                await db.users.update_one({"id": user_id}, {"$set": {"active_entry_effect_id": None}})
+            else:
+                effect = await db.store_catalog.find_one({"id": eid, "kind": "entry_effect"}, {"_id": 0})
+                if effect:
+                    out["entry_effect"] = effect
+    return out
+
+
+@api.get("/store/catalog")
+async def store_catalog(kind: Optional[str] = None, user=Depends(current_user)):
+    """List catalog items, annotating each with `owned` + `owned_until` (ISO)
+    for the caller so the UI can label items as owned / expired / for-sale."""
+    q: dict = {}
+    if kind:
+        q["kind"] = kind
+    items = await db.store_catalog.find(q, {"_id": 0}).to_list(500)
+    my_purchases = {p["item_id"]: p for p in await db.user_purchases.find({"user_id": user["id"]}, {"_id": 0}).to_list(500)}
+    for it in items:
+        p = my_purchases.get(it["id"])
+        it["owned"] = bool(p)
+        it["owned_until"] = p.get("expires_at") if p else None
+    rarity_rank = {"legendary": 0, "epic": 1, "rare": 2, "common": 3}
+    items.sort(key=lambda x: (x["kind"], rarity_rank.get(x.get("rarity"), 9), x.get("price_coins", 0)))
+    return {"items": items}
+
+
+@api.post("/store/buy/{item_id}")
+async def store_buy(item_id: str, user=Depends(current_user)):
+    item = await db.store_catalog.find_one({"id": item_id})
+    if not item:
+        raise HTTPException(404, "Item not found")
+    price = int(item.get("price_coins", 0))
+    if int(user.get("coins", 0)) < price:
+        raise HTTPException(400, "Not enough coins")
+    now = datetime.now(timezone.utc)
+    doc: Dict[str, Any] = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        "item_id": item_id,
+        "kind": item["kind"],
+        "purchased_at": now.isoformat(),
+        "expires_at": None,
+    }
+    if item["kind"] == "entry_effect":
+        doc["expires_at"] = (now + timedelta(days=7)).isoformat()
+        await db.user_purchases.delete_many({"user_id": user["id"], "item_id": item_id})
+    else:
+        exists = await db.user_purchases.find_one({"user_id": user["id"], "item_id": item_id})
+        if exists:
+            raise HTTPException(400, "Already owned")
+    await db.user_purchases.insert_one(doc)
+    await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -price}})
+    doc.pop("_id", None)
+    return {"ok": True, "purchase": doc, "coins_left": int(user.get("coins", 0)) - price}
+
+
+class EquipIn(BaseModel):
+    kind: str  # "avatar_frame" | "entry_effect"
+    item_id: Optional[str] = None  # None → unequip
+
+
+@api.post("/me/equip")
+async def me_equip(body: EquipIn, user=Depends(current_user)):
+    if body.kind not in ("avatar_frame", "entry_effect"):
+        raise HTTPException(400, "Invalid kind")
+    field = "active_frame_id" if body.kind == "avatar_frame" else "active_entry_effect_id"
+    if body.item_id is None:
+        await db.users.update_one({"id": user["id"]}, {"$set": {field: None}})
+        return {"ok": True, field: None}
+    p = await db.user_purchases.find_one({"user_id": user["id"], "item_id": body.item_id, "kind": body.kind})
+    if not p:
+        raise HTTPException(400, "You don't own this item")
+    if p.get("expires_at") and p["expires_at"] < datetime.now(timezone.utc).isoformat():
+        raise HTTPException(400, "This rental has expired — buy again to re-equip")
+    await db.users.update_one({"id": user["id"]}, {"$set": {field: body.item_id}})
+    return {"ok": True, field: body.item_id}
+
+
+@api.get("/me/bag")
+async def my_bag(user=Depends(current_user)):
+    purchases = await db.user_purchases.find({"user_id": user["id"]}, {"_id": 0}).to_list(500)
+    catalog = {c["id"]: c for c in await db.store_catalog.find({}, {"_id": 0}).to_list(500)}
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for p in purchases:
+        c = catalog.get(p["item_id"], {})
+        p["item"] = c
+        p["expired"] = bool(p.get("expires_at") and p["expires_at"] < now_iso)
+    active = await _get_active_cosmetics(user["id"])
+    return {"items": purchases, "active": active}
+
+
+
 @app.on_event("startup")
 async def _boot():
     await manager.start(db)
@@ -5061,6 +5229,8 @@ async def _boot():
         pass
     # Iter-23: seed the 2 fixed multi-beam rooms + their 8 slots each
     await _seed_multibeam_rooms()
+    # Iter-26: seed the store catalog (avatar frames + entry effects)
+    await _seed_store_catalog()
     asyncio.create_task(busy_sweeper())
     asyncio.create_task(multibeam_sweeper())
 

@@ -8,6 +8,7 @@ import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import IncomingCallModal from "@/components/IncomingCallModal";
 import { playRingtone } from "@/lib/ringtone";
 import ViewerListDrawer from "@/components/ViewerListDrawer";
+import GiftEffect from "@/components/GiftEffect";
 import {
   ArrowLeft, Crown, Star, Users, Microphone, MicrophoneSlash,
   Camera, CameraSlash, Check, X, HandWaving, SignOut, PaperPlaneRight,
@@ -27,6 +28,8 @@ export default function ModelMultiBeam() {
 
   const [me, setMe] = useState(null);
   const [room, setRoom] = useState(null);
+  const prevSlotIdsRef = useRef({}); // {slot-key: occupant_id} — used to detect newly-filled slots for fly-in animation
+  const [flyIn, setFlyIn] = useState(null); // { key, avatar, targetRect }
   const [chatMsgs, setChatMsgs] = useState([]);
   const chatFeedRef = useRef(null);
   useEffect(() => {
@@ -238,6 +241,27 @@ export default function ModelMultiBeam() {
       }
       return next;
     });
+    // 🔑 Fly-in animation when a slot becomes newly occupied (stage request
+    //    approval, first join, etc.)
+    const newIds = {};
+    for (const s of room.slots || []) {
+      const key = s.kind === "model" ? `m-${s.slot_index}` : s.kind;
+      newIds[key] = s.occupant?.id || null;
+      const prev = prevSlotIdsRef.current[key];
+      if (!prev && s.occupant?.id) {
+        // Newly filled — schedule fly-in animation on next tick so the target
+        // tile ref has definitely mounted.
+        const avatar = s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant.id}`;
+        const tileKey = s.kind === "model" ? s.slot_index : s.kind;
+        setTimeout(() => {
+          const el = tilesRef.current[tileKey];
+          const rect = el?.getBoundingClientRect?.();
+          if (rect) setFlyIn({ key: `${key}-${s.occupant.id}-${Date.now()}`, avatar, targetRect: rect });
+          setTimeout(() => setFlyIn(null), 900);
+        }, 50);
+      }
+    }
+    prevSlotIdsRef.current = newIds;
     for (const [uid, remote] of Object.entries(remoteTracksRef.current)) {
       const slot = (room.slots || []).find((s) => String(s.agora_uid) === String(uid));
       if (!slot || !remote?.videoTrack) continue;
@@ -289,8 +313,13 @@ export default function ModelMultiBeam() {
       return;
     }
     if (ev.type === "mb_gift" && ev.room_id === roomId && ev.emoji) {
-      setFlyingGift({ emoji: ev.emoji, id: Date.now() });
-      setTimeout(() => setFlyingGift(null), 2200);
+      setFlyingGift({ emoji: ev.emoji, name: ev.gift, id: Date.now() });
+      setTimeout(() => setFlyingGift(null), 2400);
+      return;
+    }
+    if (ev.type === "mb_entry_effect" && ev.room_id === roomId && ev.emoji) {
+      setFlyingGift({ emoji: ev.emoji, name: ev.name, id: Date.now() });
+      setTimeout(() => setFlyingGift(null), 2400);
       return;
     }
     if (ev.type === "mb_slot_approved" && ev.room_id === roomId && ev.slot) {
@@ -757,21 +786,38 @@ export default function ModelMultiBeam() {
         onMuteUser={(id, name) => muteUser(id, name)}
         onBanUser={(id, name) => banUser(id, name)}
       />
+      {/* Fly-in avatar when a slot becomes newly occupied (stage approval, join) */}
+      <AnimatePresence>
+        {flyIn && (
+          <motion.img
+            key={flyIn.key}
+            src={flyIn.avatar}
+            alt=""
+            data-testid="mb-model-fly-in"
+            initial={{
+              position: "fixed",
+              left: window.innerWidth / 2 - 40,
+              top: window.innerHeight / 2 - 40,
+              width: 80, height: 80,
+              opacity: 0, scale: 0.3, rotate: -30,
+              borderRadius: 9999,
+              zIndex: 60, pointerEvents: "none",
+            }}
+            animate={{
+              left: flyIn.targetRect.left + flyIn.targetRect.width / 2 - 24,
+              top: flyIn.targetRect.top + flyIn.targetRect.height / 2 - 24,
+              width: 48, height: 48,
+              opacity: 1, scale: 1, rotate: 720,
+            }}
+            exit={{ opacity: 0, scale: 0.6 }}
+            transition={{ duration: 0.85, ease: [0.34, 1.56, 0.64, 1] }}
+            style={{ boxShadow: "0 0 40px rgba(255,42,157,0.9), 0 0 80px rgba(245,158,11,0.6)", border: "3px solid #FF2A9D" }}
+          />
+        )}
+      </AnimatePresence>
       {/* Flying gift animation */}
       <AnimatePresence>
-        {flyingGift && (
-          <motion.div
-            key={flyingGift.id}
-            initial={{ opacity: 0, scale: 0.5, y: 120 }}
-            animate={{ opacity: 1, scale: 2.4, y: -260 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 2.2 }}
-            className="fixed left-1/2 top-1/2 -translate-x-1/2 text-7xl pointer-events-none z-40"
-            data-testid="mb-model-flying-gift"
-          >
-            {flyingGift.emoji}
-          </motion.div>
-        )}
+        {flyingGift && <GiftEffect key={flyingGift.id} gift={flyingGift} />}
       </AnimatePresence>
       </div>
     </div>

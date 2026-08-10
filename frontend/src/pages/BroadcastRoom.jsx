@@ -12,6 +12,7 @@ import { joinAgoraChannel } from "@/lib/agora";
 import { useAuth } from "@/context/AuthContext";
 import IncomingCallModal from "@/components/IncomingCallModal";
 import { playRingtone } from "@/lib/ringtone";
+import GiftEffect from "@/components/GiftEffect";
 
 /**
  * Model's live broadcasting page.
@@ -168,9 +169,9 @@ export default function BroadcastRoom() {
       if (event.user_id === myModelId && !event.gift) return;
       setFeed((f) => [...f, event].slice(-100));
       if (event.gift) {
-        setFlying({ emoji: event.gift.emoji, id: Date.now() });
+        setFlying({ emoji: event.gift.emoji, name: event.gift.name, id: Date.now() });
         setEarnings((e) => e + Math.floor((event.gift.cost || 0) / 2));
-        setTimeout(() => setFlying(null), 2200);
+        setTimeout(() => setFlying(null), 2400);
       }
     } else if (event.type === "live_heart") {
       // Show a floating heart on the model's side too so she sees the love
@@ -182,6 +183,11 @@ export default function BroadcastRoom() {
       else setViewerCount((c) => c + 1);
       setEarnings((e) => e + Math.floor((event.coins || 0) / 2));
       setFeed((f) => [...f, { system: true, text: `${event.user_name} entered the room 💫`, created_at: new Date().toISOString() }].slice(-100));
+      // Iter-26: entry effect splash
+      if (event.entry_effect?.emoji) {
+        setFlying({ emoji: event.entry_effect.emoji, name: event.entry_effect.name, id: Date.now() });
+        setTimeout(() => setFlying(null), 2400);
+      }
       loadViewers();
     } else if (event.type === "live_viewer_left") {
       if (typeof event.viewer_count === "number") setViewerCount(event.viewer_count);
@@ -390,18 +396,7 @@ export default function BroadcastRoom() {
 
       {/* Flying gift */}
       <AnimatePresence>
-        {flying && (
-          <motion.div
-            key={flying.id}
-            initial={{ opacity: 0, scale: 0.5, y: 120 }}
-            animate={{ opacity: 1, scale: 2.6, y: -260 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 2 }}
-            className="absolute left-1/2 top-1/2 -translate-x-1/2 text-7xl pointer-events-none z-20"
-          >
-            {flying.emoji}
-          </motion.div>
-        )}
+        {flying && <GiftEffect key={flying.id} gift={flying} />}
       </AnimatePresence>
 
       {/* Floating hearts from viewers */}

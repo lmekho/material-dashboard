@@ -8,6 +8,19 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 26 (Fly-in slot approval + Animated Gifts + Store + My Bag) — DONE (Feb 12 2026)
+- **F1 · Fly-in Slot Approval**: Both `MultiBeamRoom.jsx` (user) and `ModelMultiBeam.jsx` (model/admin) diff `room.slots` on every state update; when a previously-empty slot has a new `occupant.id`, a framer-motion `<motion.img>` overlay flies the occupant's avatar from the screen centre into the target tile's `getBoundingClientRect()` with a 720° rotation and elastic ease. Everyone in the room sees it (not just the approver).
+- **F2 · Animated Gifts Library**: New `<GiftEffect>` component (`/app/frontend/src/components/GiftEffect.jsx`) recognises gift `name` keywords → renders bespoke choreographies (rose petals rain, radial firework burst, crown drop with sparkles, heart shower, kiss blow with trailing lipsticks, sparkle spiral). Wired into LiveRoom, BroadcastRoom, CallRoom, ModelCallRoom, MultiBeamRoom, ModelMultiBeam. Backend gift events now carry `gift.name` so the client picks the right variant. Falls back to the original single-emoji float for anything unrecognised.
+- **F3 · Entry Effects Store (7-day rental)** & **F4 · Avatar Frames Store (permanent)**: Unified backend `store_catalog` collection (idempotently seeded from `STORE_ITEMS` on boot with 6 frames + 6 effects across common/rare/epic/legendary), `user_purchases` collection (frames = permanent, effects = 7-day rentals; extending a rental replaces the row rather than duplicating). Endpoints:
+  - `GET /store/catalog?kind=avatar_frame|entry_effect` — annotates each item with `owned` + `owned_until`; sorts by rarity → price
+  - `POST /store/buy/{item_id}` — deducts coins, inserts purchase (400 if already-owned frame, 400 if insufficient coins)
+  - `POST /me/equip` `{kind, item_id|null}` — validates ownership + non-expired rental, sets `active_frame_id` or `active_entry_effect_id`
+  - `GET /me/bag` — lists everything the caller owns (including expired) with `expired` flag + `active` block
+  - `GET /auth/me` now attaches `active_cosmetics: {frame, entry_effect}` (auto-drops expired rental pointer)
+  - Frontend: new `<AvatarWithFrame>` component + 6 CSS `.frame-*` conic-gradient rings with `@keyframes framespin`. New `/app/store` and `/app/bag` routes. Profile page shows equipped frame around the avatar; Me tab has "Store · frames & effects" (NEW badge) and "My Bag" buttons. Store cards are rarity-color-tinted with rarity badges. Tap effect emoji in store/bag to preview animation.
+  - **Entry effect splash on join**: Backend attaches `entry_effect` to `live_viewer_joined` events and broadcasts a new `mb_entry_effect` WS event on Multi-beam join. Live / BroadcastRoom / MultiBeamRoom / ModelMultiBeam all consume it and fire the flying gift animation.
+- Build compiles clean (`CI=true yarn run craco build` → 0 errors). Backend restarts clean, catalog seeded on boot, buy + equip round-trip validated via curl.
+
 ## Feb-2026 iteration 25 (Multi-beam bug fixes: cam-off, control order, chat reset, gift anim) — DONE (Feb 12 2026)
 - **B1 · Cam-off tiles now show avatar for late joiners** — New backend endpoint `POST /multi_beam/rooms/{room_id}/cam_state` persists `cam_off` on the slot and fans out a `mb_cam_state` WS event. Both Multi-beam pages: (1) seed `camOffUids` from `slot.cam_off` on room-state load, (2) listen to the WS event to keep it in sync, (3) POST cam state from their own `toggleCam`. Placeholder image = `occupant.photo_url` → `avatar_url` → dicebear.
 - **B2 · Controls moved to right of chat input.** Composer order is now `[input] [mic] [cam] [End/Leave/Step-down] [Send]` on both user & model sides.
