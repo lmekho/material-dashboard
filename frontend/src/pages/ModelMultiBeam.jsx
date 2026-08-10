@@ -8,8 +8,8 @@ import IncomingCallModal from "@/components/IncomingCallModal";
 import { playRingtone } from "@/lib/ringtone";
 import ViewerListDrawer from "@/components/ViewerListDrawer";
 import {
-  ArrowLeft, Broadcast, Crown, Star, Users, Microphone, MicrophoneSlash,
-  Camera, CameraSlash, Check, X, HandWaving, SignOut,
+  ArrowLeft, Crown, Star, Users, Microphone, MicrophoneSlash,
+  Camera, CameraSlash, Check, X, HandWaving, SignOut, PaperPlaneRight,
 } from "@phosphor-icons/react";
 
 /**
@@ -38,6 +38,7 @@ export default function ModelMultiBeam() {
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [muted, setMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
+  const [camOffUids, setCamOffUids] = useState({}); // remote uid → true when their camera is off
 
   const agoraRef = useRef(null);
   const localTileRef = useRef(null);
@@ -161,6 +162,12 @@ export default function ModelMultiBeam() {
         tryPlay();
       };
       const onRemoteLeft = (remote) => { delete remoteTracksRef.current[remote.uid]; };
+      const onRemoteVideoOff = (remote) => {
+        setCamOffUids((s) => ({ ...s, [remote.uid]: true }));
+      };
+      const onRemoteVideoOn = (remote) => {
+        setCamOffUids((s) => { const n = { ...s }; delete n[remote.uid]; return n; });
+      };
 
       try {
         // Priority: publish own video if on stage (model slot) OR seated as mb-admin
@@ -172,7 +179,7 @@ export default function ModelMultiBeam() {
             token: publishSlot.agora.token,
             uid: publishSlot.agora.uid,
             onRemoteVideo: playRemoteIntoTile,
-            onRemoteLeft,
+            onRemoteLeft, onRemoteVideoOff, onRemoteVideoOn,
           });
           if (cancelled) { await session.cleanup?.(); return; }
           const key = publishSlot.kind === "model" ? publishSlot.slot_index : publishSlot.kind;
@@ -186,7 +193,7 @@ export default function ModelMultiBeam() {
             token: room.agora.token,
             uid: room.agora.uid,
             onRemoteVideo: playRemoteIntoTile,
-            onRemoteLeft,
+            onRemoteLeft, onRemoteVideoOff, onRemoteVideoOn,
           });
         }
         agoraRef.current = session;
@@ -455,23 +462,23 @@ export default function ModelMultiBeam() {
             {s ? (
               <>
                 <div ref={(el) => { if (el) tilesRef.current[kind] = el; if (el && isSeatedAdmin && kind === "admin") localTileRef.current = el; }} className="absolute inset-0 rounded-2xl bg-black overflow-hidden" />
-                <div className="absolute top-1 left-1 flex items-center gap-1 bg-black/70 rounded-full px-1.5 py-0.5 z-10">
+                {/* Camera-off overlay — shows occupant photo until they turn cam back on */}
+                {((kind === "admin" && isSeatedAdmin && camOff) || (s.agora_uid && camOffUids[s.agora_uid])) && (
+                  <div data-testid={`mb-model-${kind}-camoff`} className="absolute inset-0 z-10 bg-black grid place-items-center">
+                    <img
+                      src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
+                      alt=""
+                      className="w-14 h-14 rounded-full object-cover border-2 border-white/20"
+                    />
+                  </div>
+                )}
+                <div className="absolute top-1 left-1 flex items-center gap-1 bg-black/70 rounded-full px-1.5 py-0.5 z-20">
                   <Icon size={9} weight="fill" className="text-white" />
                   <span className="text-[9px] font-black">{label}</span>
                 </div>
-                <div className="absolute bottom-1 left-1 right-1 text-[10px] text-white text-center bg-black/60 rounded z-10 truncate px-1">
+                <div className="absolute bottom-1 left-1 right-1 text-[10px] text-white text-center bg-black/60 rounded z-20 truncate px-1">
                   {s.occupant?.display_name || s.occupant?.name || "…"}
                 </div>
-                {kind === "admin" && isSeatedAdmin && (
-                  <div className="absolute top-1 right-1 flex flex-col gap-1 z-20">
-                    <button data-testid="mb-admin-mute-self" onClick={toggleMute} className={`w-6 h-6 rounded-full grid place-items-center ${muted ? "bg-white text-black" : "bg-black/70 text-white"}`}>
-                      {muted ? <MicrophoneSlash size={10} weight="fill" /> : <Microphone size={10} weight="fill" />}
-                    </button>
-                    <button data-testid="mb-admin-cam-self" onClick={toggleCam} className={`w-6 h-6 rounded-full grid place-items-center ${camOff ? "bg-white text-black" : "bg-black/70 text-white"}`}>
-                      {camOff ? <CameraSlash size={10} weight="fill" /> : <Camera size={10} weight="fill" />}
-                    </button>
-                  </div>
-                )}
               </>
             ) : kind === "host" ? (
               <div className="absolute inset-0 grid place-items-center bg-black/40 text-center px-2">
@@ -513,7 +520,17 @@ export default function ModelMultiBeam() {
                     }}
                     className="absolute inset-0 bg-black"
                   />
-                  <div className="absolute top-1 left-1 right-1 flex items-center justify-between z-10">
+                  {/* Camera-off overlay */}
+                  {((isMine && camOff) || (s.agora_uid && camOffUids[s.agora_uid])) && (
+                    <div data-testid={`mb-model-slot-${i}-camoff`} className="absolute inset-0 z-10 bg-black grid place-items-center">
+                      <img
+                        src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
+                        alt=""
+                        className="w-16 h-16 rounded-full object-cover border-2 border-white/20"
+                      />
+                    </div>
+                  )}
+                  <div className="absolute top-1 left-1 right-1 flex items-center justify-between z-20">
                     <span className={`text-[9px] font-bold px-1 rounded truncate max-w-[70%] ${isMine ? "bg-[#00E676] text-black" : "bg-black/60 text-white"}`}>
                       {isMine ? "YOU" : (s.occupant?.name || "…")}
                     </span>
@@ -614,82 +631,96 @@ export default function ModelMultiBeam() {
         ))}
       </div>
 
-      <div className="fixed bottom-16 left-3 right-3 z-20 flex items-center gap-2 max-w-lg mx-auto">
+      <div className="fixed bottom-4 left-3 right-3 z-30 flex items-center gap-1.5 max-w-lg mx-auto">
+        {isOnStage && (
+          <>
+            <button
+              data-testid="mb-model-mute"
+              onClick={toggleMute}
+              className={`w-10 h-10 rounded-full grid place-items-center shrink-0 ${muted ? "bg-white text-black" : "bg-black/60 backdrop-blur-md border border-white/20 text-white"}`}
+              aria-label={muted ? "Unmute mic" : "Mute mic"}
+            >{muted ? <MicrophoneSlash size={14} weight="fill" /> : <Microphone size={14} weight="fill" />}</button>
+            <button
+              data-testid="mb-model-cam"
+              onClick={toggleCam}
+              className={`w-10 h-10 rounded-full grid place-items-center shrink-0 ${camOff ? "bg-white text-black" : "bg-black/60 backdrop-blur-md border border-white/20 text-white"}`}
+              aria-label={camOff ? "Turn camera on" : "Turn camera off"}
+            >{camOff ? <CameraSlash size={14} weight="fill" /> : <Camera size={14} weight="fill" />}</button>
+            <button
+              data-testid="mb-model-leave-stage"
+              onClick={leaveStage}
+              className="h-10 px-2.5 rounded-full grid place-items-center shrink-0 bg-red-600 text-white text-[10px] font-black inline-flex items-center gap-1"
+              title="Leave stage"
+              aria-label="Leave stage"
+            >
+              <span data-testid="mb-model-timer" className={`${secondsLeft <= 10 ? "text-red-100 animate-pulse" : "text-white"}`}>{secondsLeft}s</span>
+              <SignOut size={12} weight="fill" />
+            </button>
+          </>
+        )}
+        {!isOnStage && isSeatedAdmin && (
+          <>
+            <button
+              data-testid="mb-admin-mute-self"
+              onClick={toggleMute}
+              className={`w-10 h-10 rounded-full grid place-items-center shrink-0 ${muted ? "bg-white text-black" : "bg-black/60 backdrop-blur-md border border-white/20 text-white"}`}
+              aria-label={muted ? "Unmute mic" : "Mute mic"}
+            >{muted ? <MicrophoneSlash size={14} weight="fill" /> : <Microphone size={14} weight="fill" />}</button>
+            <button
+              data-testid="mb-admin-cam-self"
+              onClick={toggleCam}
+              className={`w-10 h-10 rounded-full grid place-items-center shrink-0 ${camOff ? "bg-white text-black" : "bg-black/60 backdrop-blur-md border border-white/20 text-white"}`}
+              aria-label={camOff ? "Turn camera on" : "Turn camera off"}
+            >{camOff ? <CameraSlash size={14} weight="fill" /> : <Camera size={14} weight="fill" />}</button>
+            <button
+              data-testid="mb-model-end-stream"
+              onClick={endStream}
+              className="w-10 h-10 rounded-full grid place-items-center shrink-0 bg-red-600 text-white"
+              title="End the entire Multi-beam room"
+              aria-label="End room"
+            ><SignOut size={14} weight="fill" /></button>
+          </>
+        )}
+        {!isOnStage && !isSeatedAdmin && pendingReq && (
+          <div
+            data-testid="mb-model-pending"
+            className="h-10 px-3 rounded-full grid place-items-center shrink-0 bg-[#F59E0B]/15 border border-[#F59E0B]/40 text-[#F59E0B] font-black text-[10px]"
+            title="Waiting for Admin approval"
+          >⏳ Pending</div>
+        )}
+        {!isOnStage && !isSeatedAdmin && !pendingReq && (
+          <button
+            data-testid="mb-model-request-slot"
+            onClick={requestSlot}
+            className="h-10 px-3 rounded-full grid place-items-center shrink-0 brand-gradient text-white font-black text-[10px] inline-flex items-center gap-1"
+            title="Request a stage slot"
+          ><HandWaving size={12} weight="fill" /> Request</button>
+        )}
         <input
           data-testid="mb-model-chat-input"
           value={chatText}
           onChange={(e) => setChatText(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && sendChat()}
-          placeholder="Say something…"
-          className="flex-1 h-11 bg-black/50 backdrop-blur-md border border-white/20 rounded-full px-4 text-white text-sm outline-none focus:border-[#FF2A9D]"
+          placeholder="Say…"
+          className="flex-1 min-w-0 h-10 bg-black/50 backdrop-blur-md border border-white/20 rounded-full px-3 text-white text-sm outline-none focus:border-[#FF2A9D]"
         />
         <button
           data-testid="mb-model-chat-send"
           onClick={sendChat}
-          className="h-11 px-4 rounded-full brand-gradient text-white text-xs font-black"
-        >Send</button>
-      </div>
-
-      {/* Bottom action bar */}
-      <div className="fixed bottom-0 inset-x-0 z-40 bg-gradient-to-t from-black via-black/90 to-transparent p-3 pb-4 max-w-lg mx-auto">
-        {isOnStage ? (
-          <div className="flex items-center gap-2 bg-[#121217] rounded-full p-2 border border-white/10">
-            <div className="flex items-center gap-1 pl-2 pr-3">
-              <Broadcast size={14} weight="fill" className="text-[#FF2A9D]" />
-              <span data-testid="mb-model-timer" className={`font-black text-sm ${secondsLeft <= 10 ? "text-red-400 animate-pulse" : "text-white"}`}>{secondsLeft}s</span>
-            </div>
-            <div className="flex-1 flex items-center justify-center gap-2">
-              <button
-                data-testid="mb-model-mute"
-                onClick={toggleMute}
-                className={`w-10 h-10 rounded-full grid place-items-center ${muted ? "bg-white text-black" : "bg-black/60 text-white"}`}
-              >{muted ? <MicrophoneSlash size={14} weight="fill" /> : <Microphone size={14} weight="fill" />}</button>
-              <button
-                data-testid="mb-model-cam"
-                onClick={toggleCam}
-                className={`w-10 h-10 rounded-full grid place-items-center ${camOff ? "bg-white text-black" : "bg-black/60 text-white"}`}
-              >{camOff ? <CameraSlash size={14} weight="fill" /> : <Camera size={14} weight="fill" />}</button>
-            </div>
-            <button
-              data-testid="mb-model-leave-stage"
-              onClick={leaveStage}
-              className="h-10 px-4 rounded-full bg-red-600 text-white font-black text-xs"
-            >Leave stage</button>
-          </div>
-        ) : pendingReq ? (
-          <div
-            data-testid="mb-model-pending"
-            className="rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/40 text-[#F59E0B] font-black text-sm h-12 grid place-items-center"
-          >⏳ Waiting for Admin approval…</div>
-        ) : isSeatedAdmin ? (
-          <div className="flex items-center gap-2">
-            <div
-              data-testid="mb-model-admin-badge"
-              className="flex-1 rounded-full bg-gradient-to-r from-[#FF2A9D]/20 to-[#F59E0B]/20 border border-[#FF2A9D]/40 text-white font-black text-sm h-12 grid place-items-center px-4"
-            >
-              <span className="inline-flex items-center gap-2">
-                <Star size={14} weight="fill" className="text-[#FF2A9D]" />
-                You're the Multi-beam Admin · manage the room
-              </span>
-            </div>
-            <button
-              data-testid="mb-model-end-stream"
-              onClick={endStream}
-              className="h-12 px-4 rounded-full bg-red-600 text-white font-black text-sm inline-flex items-center gap-1"
-              title="End the entire Multi-beam room"
-            ><SignOut size={14} weight="fill" /> End</button>
-          </div>
-        ) : (
-          <button
-            data-testid="mb-model-request-slot"
-            onClick={requestSlot}
-            className="w-full h-12 rounded-full brand-gradient text-white font-black text-sm inline-flex items-center justify-center gap-2"
-          ><HandWaving size={16} weight="fill" /> Request a stage slot</button>
-        )}
+          className="w-10 h-10 rounded-full brand-gradient grid place-items-center shrink-0"
+          aria-label="Send"
+        ><PaperPlaneRight size={14} weight="fill" className="text-white" /></button>
       </div>
 
       <IncomingCallModal call={incoming} onAccept={acceptIncoming} onDecline={declineIncoming} />
-      <ViewerListDrawer open={showViewers} onClose={() => setShowViewers(false)} roomId={roomId} />
+      <ViewerListDrawer
+        open={showViewers}
+        onClose={() => setShowViewers(false)}
+        roomId={roomId}
+        canModerate={isSeatedAdmin}
+        onMuteUser={(id, name) => muteUser(id, name)}
+        onBanUser={(id, name) => banUser(id, name)}
+      />
       </div>
     </div>
   );

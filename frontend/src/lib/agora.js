@@ -8,13 +8,16 @@ AgoraRTC.setLogLevel(2);
  * Returns { client, localTracks, cleanup, subscribe } where
  * subscribe(cb) attaches a listener for remote user-published events.
  */
-export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVideo, onRemoteLeft, onPeerJoined, videoTrack, audioOnly = false }) {
+export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVideo, onRemoteLeft, onRemoteVideoOff, onRemoteVideoOn, onPeerJoined, videoTrack, audioOnly = false }) {
   const client = AgoraRTC.createClient({ mode: "rtc", codec: "vp8" });
 
   const subscribeAndPlay = async (user, mediaType) => {
     try {
       await client.subscribe(user, mediaType);
-      if (mediaType === "video" && onRemoteVideo) onRemoteVideo(user);
+      if (mediaType === "video") {
+        if (onRemoteVideo) onRemoteVideo(user);
+        if (onRemoteVideoOn) onRemoteVideoOn(user);
+      }
       if (mediaType === "audio") user.audioTrack?.play();
     } catch (e) {
       console.warn("[agora] subscribe failed", mediaType, e);
@@ -28,7 +31,13 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
 
   client.on("user-unpublished", (user, mediaType) => {
     console.log("[agora] user-unpublished", user.uid, mediaType);
-    if (mediaType === "video" && onRemoteLeft) onRemoteLeft(user);
+    // Camera-off (video unpublished) is distinct from user-left. Fire the
+    // dedicated callback if provided so the UI can show a "camera off" state
+    // (e.g. profile-picture placeholder) without losing the slot mapping.
+    if (mediaType === "video") {
+      if (onRemoteVideoOff) onRemoteVideoOff(user);
+      if (onRemoteLeft) onRemoteLeft(user);
+    }
   });
 
   client.on("user-joined", (user) => {
@@ -38,6 +47,7 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
 
   client.on("user-left", (user) => {
     console.log("[agora] user-left", user.uid);
+    if (onRemoteVideoOff) onRemoteVideoOff(user);
     if (onRemoteLeft) onRemoteLeft(user);
   });
 
@@ -264,19 +274,28 @@ export async function joinAgoraChannel({ appId, channel, token, uid, onRemoteVid
  * Join a channel as an AUDIENCE (viewer) — receive video/audio only, no publish.
  * Used for live broadcast rooms.
  */
-export async function joinAgoraAsAudience({ appId, channel, token, uid, onRemoteVideo, onRemoteLeft }) {
+export async function joinAgoraAsAudience({ appId, channel, token, uid, onRemoteVideo, onRemoteLeft, onRemoteVideoOff, onRemoteVideoOn }) {
   const client = AgoraRTC.createClient({ mode: "live", codec: "vp8" });
   await client.setClientRole("audience");
 
   client.on("user-published", async (user, mediaType) => {
     await client.subscribe(user, mediaType);
-    if (mediaType === "video" && onRemoteVideo) onRemoteVideo(user);
+    if (mediaType === "video") {
+      if (onRemoteVideo) onRemoteVideo(user);
+      if (onRemoteVideoOn) onRemoteVideoOn(user);
+    }
     if (mediaType === "audio") user.audioTrack?.play();
   });
   client.on("user-unpublished", (user, mediaType) => {
-    if (mediaType === "video" && onRemoteLeft) onRemoteLeft(user);
+    if (mediaType === "video") {
+      if (onRemoteVideoOff) onRemoteVideoOff(user);
+      if (onRemoteLeft) onRemoteLeft(user);
+    }
   });
-  client.on("user-left", (user) => { if (onRemoteLeft) onRemoteLeft(user); });
+  client.on("user-left", (user) => {
+    if (onRemoteVideoOff) onRemoteVideoOff(user);
+    if (onRemoteLeft) onRemoteLeft(user);
+  });
 
   await client.join(appId, channel, token || null, uid);
   return {

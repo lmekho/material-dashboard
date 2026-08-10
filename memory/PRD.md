@@ -8,6 +8,18 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 24 (Composer bar, cam-off avatar, drawer moderation) — DONE (Feb 12 2026)
+- **Composer bar now hosts role-specific controls (right next to Send)** — freeing the tiles from clutter and shortening the typing bar:
+  - **`MultiBeamRoom.jsx` (user side)**: when `isUserHost`, mic + cam + step-down (SignOut) are inline pill buttons on the left of the input. Removed from the host tile top-right.
+  - **`ModelMultiBeam.jsx` (model/admin side)**: single unified composer at `fixed bottom-4`. States:
+    - On stage → mic + cam + leave-stage pill (with `{secondsLeft}s` inside)
+    - Seated Multi-beam Admin → mic + cam + End (red)
+    - Regular model → "Request" pill (or "⏳ Pending" when awaiting approval)
+  - Deleted the separate `fixed bottom-0` bottom action bar and the tile-mounted admin mic/cam.
+- **Camera-off shows profile picture in the grid tile** — for the user host, mb-admin, on-stage model AND every remote publisher. Implemented via new `onRemoteVideoOff` / `onRemoteVideoOn` callbacks on `joinAgoraChannel` / `joinAgoraAsAudience` in `/app/frontend/src/lib/agora.js`. Both Multi-beam pages track `camOffUids: {uid: true}` and overlay `<img src="occupant.photo_url || avatar_url || dicebear">` on the tile when cam is off (own tile uses local `camOff` state, remote tiles use `camOffUids[slot.agora_uid]`).
+- **Viewer drawer moderation**: `ViewerListDrawer.jsx` now accepts `canModerate` + `onMuteUser` / `onBanUser` props. When the seated mb-admin opens the drawer, every user AND model row shows inline mute (yellow) + ban (red) round buttons that call the existing `/multi_beam/rooms/{id}/mod/*` endpoints.
+- Build compiles clean (`CI=true yarn run craco build` → 0 errors).
+
 ## Feb-2026 iteration 23 (Multi-beam desktop scaling) — DONE (Feb 12 2026)
 - **Multi-beam no longer stretches to full-screen on desktop.** Both `MultiBeamRoom.jsx` (user side) and `ModelMultiBeam.jsx` (model/admin side) now wrap all room content in a `max-w-md sm:max-w-lg mx-auto` phone-shaped column centered on the viewport, with a soft brand-tinted side glow and subtle border on ≥sm screens. Boss + Admin tiles stay compact and the 3×2 model grid fits cleanly without cropping.
 - Fixed/floating chat composer + action sheets already had `max-w-lg mx-auto` so they still align inside the phone column.

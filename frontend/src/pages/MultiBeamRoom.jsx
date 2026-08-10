@@ -7,7 +7,7 @@ import { joinAgoraAsAudience, joinAgoraChannel } from "@/lib/agora";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import {
   ArrowLeft, Gift, VideoCamera, Crown, Star, Users, Microphone, MicrophoneSlash,
-  Camera, CameraSlash, PaperPlaneRight,
+  Camera, CameraSlash, PaperPlaneRight, SignOut,
 } from "@phosphor-icons/react";
 import GiftDrawer from "@/components/GiftDrawer";
 import ViewerListDrawer from "@/components/ViewerListDrawer";
@@ -33,6 +33,7 @@ export default function MultiBeamRoom() {
   const [chatText, setChatText] = useState("");
   const [muted, setMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
+  const [camOffUids, setCamOffUids] = useState({}); // { uid: true } — remotes whose camera is off
   const [showViewers, setShowViewers] = useState(false);
   const [nowTick, setNowTick] = useState(Date.now()); // for client-side slot expiry
   const [banned, setBanned] = useState(null);          // set if backend banned us
@@ -144,6 +145,12 @@ export default function MultiBeamRoom() {
       const onRemoteLeft = (remote) => {
         delete remoteTracksRef.current[remote.uid];
       };
+      const onRemoteVideoOff = (remote) => {
+        setCamOffUids((s) => ({ ...s, [remote.uid]: true }));
+      };
+      const onRemoteVideoOn = (remote) => {
+        setCamOffUids((s) => { const n = { ...s }; delete n[remote.uid]; return n; });
+      };
       try {
         if (isUserHost) {
           // 🔑 Publish using the HOST SLOT's agora creds (slot-specific uid),
@@ -155,7 +162,7 @@ export default function MultiBeamRoom() {
             appId: hostAgora.app_id, channel: hostAgora.channel,
             token: hostAgora.token, uid: hostAgora.uid,
             onRemoteVideo: playRemoteIntoTile,
-            onRemoteLeft,
+            onRemoteLeft, onRemoteVideoOff, onRemoteVideoOn,
           });
           if (cancelled) { await session.cleanup?.(); return; }
           const hostEl = tilesRef.current["host"];
@@ -166,7 +173,7 @@ export default function MultiBeamRoom() {
             appId: room.agora.app_id, channel: room.agora.channel,
             token: room.agora.token, uid: room.agora.uid,
             onRemoteVideo: playRemoteIntoTile,
-            onRemoteLeft,
+            onRemoteLeft, onRemoteVideoOff, onRemoteVideoOn,
           });
         }
         agoraRef.current = session;
@@ -329,24 +336,23 @@ export default function MultiBeamRoom() {
               {s ? (
                 <>
                   <div ref={(el) => { if (el) tilesRef.current[kind] = el; }} className="absolute inset-0 rounded-2xl bg-black overflow-hidden" />
-                  <div className="absolute top-1 left-1 flex items-center gap-1 bg-black/70 rounded-full px-1.5 py-0.5 z-10">
+                  {/* Camera-off overlay — shows occupant photo until they turn cam back on */}
+                  {((kind === "host" && isUserHost && camOff) || (s.agora_uid && camOffUids[s.agora_uid])) && (
+                    <div data-testid={`mb-${kind}-camoff`} className="absolute inset-0 z-10 bg-black grid place-items-center">
+                      <img
+                        src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
+                        alt=""
+                        className="w-14 h-14 rounded-full object-cover border-2 border-white/20"
+                      />
+                    </div>
+                  )}
+                  <div className="absolute top-1 left-1 flex items-center gap-1 bg-black/70 rounded-full px-1.5 py-0.5 z-20">
                     <Icon size={9} weight="fill" className="text-white" />
                     <span className="text-[9px] font-black">{label}</span>
                   </div>
-                  <div className="absolute bottom-1 left-1 right-1 text-[10px] text-white text-center bg-black/60 rounded z-10 truncate px-1">
+                  <div className="absolute bottom-1 left-1 right-1 text-[10px] text-white text-center bg-black/60 rounded z-20 truncate px-1">
                     {s.occupant?.display_name || s.occupant?.name || "…"}
                   </div>
-                  {kind === "host" && isUserHost && (
-                    <div className="absolute top-1 right-1 flex flex-col gap-1 z-20">
-                      <button data-testid="mb-host-mute" onClick={(e) => { e.stopPropagation(); toggleMute(); }} className={`w-6 h-6 rounded-full grid place-items-center ${muted ? "bg-white text-black" : "bg-black/70 text-white"}`}>
-                        {muted ? <MicrophoneSlash size={10} weight="fill" /> : <Microphone size={10} weight="fill" />}
-                      </button>
-                      <button data-testid="mb-host-cam" onClick={(e) => { e.stopPropagation(); toggleCam(); }} className={`w-6 h-6 rounded-full grid place-items-center ${camOff ? "bg-white text-black" : "bg-black/70 text-white"}`}>
-                        {camOff ? <CameraSlash size={10} weight="fill" /> : <Camera size={10} weight="fill" />}
-                      </button>
-                      <button data-testid="mb-host-stepdown" onClick={(e) => { e.stopPropagation(); stepDownHost(); }} className="w-6 h-6 rounded-full bg-red-600 text-white grid place-items-center text-[9px] font-black">✕</button>
-                    </div>
-                  )}
                 </>
               ) : kind === "host" ? (
                 <button data-testid="mb-claim-host" onClick={claimHost} className="absolute inset-0 grid place-items-center bg-black/40 hover:bg-black/25">
@@ -380,7 +386,16 @@ export default function MultiBeamRoom() {
               {s ? (
                 <>
                   <div ref={(el) => { if (el) tilesRef.current[i] = el; }} className="absolute inset-0 bg-black" />
-                  <div className="absolute top-1 left-1 right-1 flex items-center justify-between z-10">
+                  {s.agora_uid && camOffUids[s.agora_uid] && (
+                    <div data-testid={`mb-slot-${i}-camoff`} className="absolute inset-0 z-10 bg-black grid place-items-center">
+                      <img
+                        src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
+                        alt=""
+                        className="w-16 h-16 rounded-full object-cover border-2 border-white/20"
+                      />
+                    </div>
+                  )}
+                  <div className="absolute top-1 left-1 right-1 flex items-center justify-between z-20">
                     <span className="bg-black/60 text-white text-[9px] font-bold px-1 rounded truncate max-w-[70%]">
                       {s.occupant?.name || "…"}
                     </span>
@@ -420,23 +435,46 @@ export default function MultiBeamRoom() {
         ))}
       </div>
 
-      <div className="absolute bottom-4 left-3 right-3 z-20 flex items-center gap-2">
+      <div className="absolute bottom-4 left-3 right-3 z-20 flex items-center gap-1.5">
+        {isUserHost && (
+          <>
+            <button
+              data-testid="mb-host-mute"
+              onClick={toggleMute}
+              className={`w-10 h-10 rounded-full grid place-items-center shrink-0 ${muted ? "bg-white text-black" : "bg-black/60 backdrop-blur-md border border-white/20 text-white"}`}
+              aria-label={muted ? "Unmute mic" : "Mute mic"}
+            >{muted ? <MicrophoneSlash size={14} weight="fill" /> : <Microphone size={14} weight="fill" />}</button>
+            <button
+              data-testid="mb-host-cam"
+              onClick={toggleCam}
+              className={`w-10 h-10 rounded-full grid place-items-center shrink-0 ${camOff ? "bg-white text-black" : "bg-black/60 backdrop-blur-md border border-white/20 text-white"}`}
+              aria-label={camOff ? "Turn camera on" : "Turn camera off"}
+            >{camOff ? <CameraSlash size={14} weight="fill" /> : <Camera size={14} weight="fill" />}</button>
+            <button
+              data-testid="mb-host-stepdown"
+              onClick={stepDownHost}
+              className="w-10 h-10 rounded-full grid place-items-center shrink-0 bg-red-600 text-white"
+              aria-label="Leave host seat"
+              title="Leave host seat"
+            ><SignOut size={14} weight="fill" /></button>
+          </>
+        )}
         <input
           data-testid="mb-chat-input"
           value={chatText}
           onChange={(e) => setChatText(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && sendChat()}
-          placeholder={textMuted ? "You're muted…" : "Say something…"}
+          placeholder={textMuted ? "You're muted…" : "Say…"}
           disabled={textMuted}
-          className="flex-1 h-12 bg-black/50 backdrop-blur-md border border-white/20 rounded-full px-4 text-white text-sm outline-none focus:border-[#FF2A9D] disabled:opacity-50"
+          className="flex-1 min-w-0 h-10 bg-black/50 backdrop-blur-md border border-white/20 rounded-full px-3 text-white text-sm outline-none focus:border-[#FF2A9D] disabled:opacity-50"
         />
         <button
           data-testid="mb-chat-send"
           onClick={sendChat}
           disabled={textMuted}
-          className="w-12 h-12 rounded-full brand-gradient grid place-items-center disabled:opacity-50"
+          className="w-10 h-10 rounded-full brand-gradient grid place-items-center disabled:opacity-50 shrink-0"
         >
-          <PaperPlaneRight size={18} weight="fill" className="text-white" />
+          <PaperPlaneRight size={14} weight="fill" className="text-white" />
         </button>
       </div>
 

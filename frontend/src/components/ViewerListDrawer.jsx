@@ -1,13 +1,17 @@
 import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { api } from "@/lib/api";
-import { X } from "@phosphor-icons/react";
+import { X, MicrophoneSlash, Prohibit } from "@phosphor-icons/react";
 
 /**
  * Shared drawer that lists everyone currently in a Multi-beam room, split by
  * "Users" and "Models" tabs. Fetches `/api/multi_beam/rooms/{room_id}/viewers`.
+ *
+ * If the caller passes `canModerate={true}` (i.e. the seated Multi-beam Admin),
+ * each row exposes inline "mute" and "ban" buttons that invoke the provided
+ * `onMuteUser` / `onBanUser` callbacks with `(id, displayName)`.
  */
-export default function ViewerListDrawer({ open, onClose, roomId }) {
+export default function ViewerListDrawer({ open, onClose, roomId, canModerate = false, onMuteUser, onBanUser }) {
   const [tab, setTab] = useState("users");
   const [data, setData] = useState({ users: [], models: [] });
 
@@ -62,6 +66,24 @@ export default function ViewerListDrawer({ open, onClose, roomId }) {
                       className="w-10 h-10 rounded-full object-cover"
                     />
                     <p className="flex-1 font-bold text-white truncate">{p.display_name}</p>
+                    {canModerate && (
+                      <>
+                        <button
+                          data-testid={`mb-viewer-mute-${p.id}`}
+                          onClick={() => onMuteUser?.(p.id, p.display_name)}
+                          className="w-9 h-9 rounded-full bg-yellow-500 text-black grid place-items-center"
+                          title={`Mute ${p.display_name}`}
+                          aria-label={`Mute ${p.display_name}`}
+                        ><MicrophoneSlash size={14} weight="fill" /></button>
+                        <button
+                          data-testid={`mb-viewer-ban-${p.id}`}
+                          onClick={() => onBanUser?.(p.id, p.display_name)}
+                          className="w-9 h-9 rounded-full bg-red-600 text-white grid place-items-center"
+                          title={`Ban ${p.display_name}`}
+                          aria-label={`Ban ${p.display_name}`}
+                        ><Prohibit size={14} weight="fill" /></button>
+                      </>
+                    )}
                   </div>
                 ))
               )}
