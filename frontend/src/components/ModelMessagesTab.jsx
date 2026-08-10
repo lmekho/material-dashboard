@@ -3,11 +3,13 @@ import { motion } from "framer-motion";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import {
-  PaperPlaneRight, VideoCamera, ArrowLeft, ChatCircleDots, Prohibit, Flag, Warning,
+  PaperPlaneRight, VideoCamera, ArrowLeft, ChatCircleDots, Prohibit, Flag, Warning, Lock,
 } from "@phosphor-icons/react";
 import { useNavigate } from "react-router-dom";
 import ReportDialog from "@/components/ReportDialog";
 import MessageBubble from "@/components/MessageBubble";
+import LockedMediaBubble from "@/components/LockedMediaBubble";
+import LockedMediaComposer from "@/components/LockedMediaComposer";
 
 /**
  * Model's conversations view: list of users + active thread + free video-call button.
@@ -20,6 +22,7 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
   const [thread, setThread] = useState({ user: null, messages: [] });
   const [text, setText] = useState("");
   const [reportOpen, setReportOpen] = useState(false);
+  const [lockedOpen, setLockedOpen] = useState(false);
   const scrollRef = useRef(null);
   const unreadAdmin = adminMessages.filter((m) => !m.read).length;
 
@@ -196,6 +199,8 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
                   <span className="text-xl mr-1">{m.gift_emoji}</span>
                   <span className="text-sm">{m.gift_name}</span>
                 </div>
+              ) : m.locked_media_id ? (
+                <LockedMediaBubble mediaId={m.locked_media_id} isMine={m.sender === "model"} />
               ) : (
                 <MessageBubble m={m} isMine={m.sender === "model"} perspective="model" />
               )}
@@ -206,6 +211,14 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
         </div>
 
         <div className="px-3 py-3 border-t border-white/10 flex items-center gap-2">
+          <button
+            data-testid="model-msg-locked-media"
+            onClick={() => setLockedOpen(true)}
+            className="w-11 h-11 rounded-full bg-gradient-to-br from-[#FF2A9D] to-[#F59E0B] grid place-items-center shrink-0"
+            title="Send paid photo / video"
+          >
+            <Lock size={16} weight="fill" className="text-white" />
+          </button>
           <input
             data-testid="model-msg-input"
             value={text} onChange={(e) => setText(e.target.value)}
@@ -217,6 +230,12 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
             <PaperPlaneRight size={18} weight="fill" className="text-white" />
           </button>
         </div>
+        <LockedMediaComposer
+          open={lockedOpen}
+          onClose={() => setLockedOpen(false)}
+          targetUserId={active.user_id}
+          onSent={(msg) => { setThread((th) => ({ ...th, messages: [...(th.messages || []), msg] })); }}
+        />
         <ReportDialog
           open={reportOpen}
           onClose={() => setReportOpen(false)}

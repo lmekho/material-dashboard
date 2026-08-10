@@ -8,6 +8,13 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 30 (Locked Media DM composer for models) — DONE (Feb 12 2026)
+- **Model DM chat now has a locked-media button** next to the reply input (`ModelMessagesTab.jsx`). Tapping opens `<LockedMediaComposer>` — a bottom-sheet that uploads a photo or video (max 50 MB), lets the model set an unlock price (10–100 000 🪙), preview the 50 % share, add an optional caption, and fire it as a locked DM.
+- The composer calls `POST /upload/image` for storage, then `POST /model/locked_media` with `target="dm"` + `target_user_id`. Backend inserts a `messages` row carrying `locked_media_id` + fans out `new_message` WS, so the user's Chat instantly renders a `<LockedMediaBubble>` (blurred + "Unlock for X 🪙" button). On unlock, coins move 50/50 and the bubble reveals the media inline.
+- End-to-end validated via curl: locked DM creation returns full doc; the user's `GET /locked_media/{id}` returns `media_url: null` + `unlocked: false` while locked, flips to the real URL after `POST /locked_media/{id}/unlock`.
+- Model-side `ModelMessagesTab` bubble list now also renders unlocked/locked bubbles for the model's own view (so she sees her sent paid content in-thread).
+- Build compiles clean.
+
 ## Feb-2026 iteration 29 (Streak · Analytics · PWA · Language · Frame everywhere · MB chat wipe) — DONE (Feb 12 2026)
 - **Analytics (F7)**: New `GET /admin/analytics` aggregates last-7-days KPIs (users, models, active, gifts, coins gifted/billed, call minutes) + top 10 spenders + top 10 earning models with 50% payout owed. New Analytics tab in `AdminPanel.jsx` renders 8 KPI cards + two ranked tables using new `<AdminAnalytics>` component.
 - **Streak Rewards**: `GET /me/streak` returns streak length + today's reward + week schedule (10,20,35,50,80,120,200 coins/day, resets on day 8). `POST /me/streak/claim` deducts idempotently (400 if already claimed today), continues streak only when last claim was yesterday. New `<StreakCard>` renders on Discover with 7-day fire chip strip, one-tap claim + celebratory scale-up "+X 🪙" pop.
