@@ -289,6 +289,13 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - BroadcastRoom + LiveRoom goal moved to compact pills
 - `live_kicked` immediate teardown
 
+## Recent updates (Feb 11, 2026 — iter 40 batch)
+- **Welcome-back toast removed** on `/login` (email + Google mock + admin) and `/model/login`.
+- **Model auto-online** at login — `POST /api/model/auth/login` now sets `is_online=true`; header toggle reflects this instantly. She can still flip off manually.
+- **MB ban reset on new session** — `mb_room_bans` for the room is wiped alongside `mb_chat` + `mb_stage_requests` inside the admin-claim flow. Previously-banned fans can rejoin once a fresh admin session starts.
+- **Private-chat vanish bug fixed** — Chat.jsx WS presence trigger tightened to `event.model_id === modelId`; both Chat.jsx and ModelMessagesTab.jsx guarded with a `loadTokenRef` so stale GET responses can't overwrite fresh optimistic state.
+- **LockedMediaComposer above bottom-nav** — composer z-index bumped to `z-[60]` (nav z-40) and `pb-24` added so the Send button always clears the bottom-nav strip on small viewports.
+
 ## Recent updates (Feb 11, 2026 — iter 39 batch)
 - **Full-screen model chat**: Dashboard → Chat detail view no longer looks like a 70vh floating popup; now a `fixed inset-x-0 top-0 bottom-16 max-w-[480px]` full-height panel.
 - **More tab redesigned**: previous bottom-sheet drawer (clipped on some phones) is gone. The `more` tab is now a list-style page (`data-testid='model-more-tab'`) with three sections — Activity (Notices, Gifts, History, Blocked), Studio (Timeline studio, Support) and Account (Sign out, red-tone).

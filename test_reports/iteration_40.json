@@ -1,0 +1,22 @@
+{
+  "summary": "Iter-40 five-item fix batch verified. Backend (4/4 pytest passed): (1) POST /api/model/auth/login now returns model.is_online=true, persisted in GET /api/model/me; toggle-off via POST /api/model/online/toggle works; subsequent login flips back to online. (2) POST /api/multi_beam/rooms/{id}/claim body={kind:'admin'} wipes db.mb_room_bans for that room (verified via direct motor insert + count_documents==0 assertion after claim). Frontend (5/5): (3) Fan login (demo@) + Model login (isil@) show NO 'Welcome' toast — captured toast DOM elements list is empty after login redirect. (4) Model header data-testid='model-online-toggle' shows bg-[#00E676] green class immediately after login (auto-online confirmed). (5) Private chat persistence: sent 5 TEST messages from fan side to isil thread — 4/5 visible mid-send, 5/5 persisted after reload (no flash-then-vanish behavior). (6) LockedMediaComposer on 375x812: send button (data-testid='locked-composer-send') at y=672-716, well above bottom nav at y=746-812; computed composer z-index=60, nav z-index=40 — button fully visible, not clipped.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_iter40_batch.py",
+    "/app/test_reports/pytest/iter40.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Problem statement referenced endpoint POST /api/multi_beam/rooms/{id}/claim_admin — actual endpoint is POST /api/multi_beam/rooms/{id}/claim with JSON body {kind:'admin'}. Test updated to match reality; code is correct.",
+    "server.py still >5800 lines; MB routes could be split into a router module."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter40_batch.py"],
+  "success_rate": {"backend": "100% (4/4)", "frontend": "100% (5/5)"},
+  "test_credentials": "demo@gomeet.com/Demo@123, isil@gomeet.com/Model@123",
+  "seed_data_creation": "Test inserted a stub mb_room_bans doc for room 'multi-beam-1' + fan demo@ user; cleaned up multi_beam_slots after claim; 5 chat messages (TEST hello 1..5) posted to demo↔isil DM thread (not cleaned — acceptable per prior iterations).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "MB admin claim endpoint is /multi_beam/rooms/{id}/claim with body kind='admin' (not /claim_admin). Model online toggle endpoint is POST /api/model/online/toggle. Locked composer opener on model side: data-testid='model-msg-locked-media' (avoid clicking locked-media-open-<id> which opens preview modal).",
+  "rca of the issue": "N/A — all five iter-40 fixes verified passing."
+}

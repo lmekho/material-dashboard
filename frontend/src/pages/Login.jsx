@@ -26,7 +26,6 @@ export default function Login() {
       const payload = mode === "login" ? { email, password } : { email, password, display_name: name };
       const { data } = await api.post(endpoint, payload);
       setSession(data.token, data.user);
-      toast.success(`Welcome ${data.user.display_name}!`);
       nav("/app/discover");
     } catch (err) {
       toast.error(err.response?.data?.detail || "Authentication failed");
@@ -59,7 +58,6 @@ export default function Login() {
         picture: `https://api.dicebear.com/7.x/avataaars/svg?seed=${mockedEmail}`,
       });
       setSession(data.token, data.user);
-      toast.success(`Signed in as ${mockedName}`);
       nav("/app/discover");
     } catch (err) {
       toast.error("Google sign-in failed");
@@ -72,7 +70,6 @@ export default function Login() {
     try {
       const { data } = await api.post("/auth/admin/login", { email, password });
       setSession(data.token, data.user);
-      toast.success("Admin signed in");
       nav("/admin");
     } catch (err) {
       toast.error(err.response?.data?.detail || "Admin login failed");

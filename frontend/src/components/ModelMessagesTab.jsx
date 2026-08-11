@@ -24,6 +24,7 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
   const [reportOpen, setReportOpen] = useState(false);
   const [lockedOpen, setLockedOpen] = useState(false);
   const scrollRef = useRef(null);
+  const threadTokenRef = useRef(0);
   const unreadAdmin = adminMessages.filter((m) => !m.read).length;
 
   const loadConversations = async () => {
@@ -32,7 +33,11 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
   };
 
   const loadThread = async (userId) => {
+    // Stale-response guard — protects against out-of-order loads racing
+    // with the model's own optimistic UI (was wiping just-typed replies).
+    const myToken = ++threadTokenRef.current;
     const { data } = await api.get(`/model/messages/${userId}`);
+    if (myToken !== threadTokenRef.current) return;
     setThread(data);
     setTimeout(() => scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight), 60);
   };

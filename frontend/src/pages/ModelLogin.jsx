@@ -22,7 +22,6 @@ export default function ModelLogin() {
       const { data } = await api.post("/model/auth/login", { email, password });
       const modelUser = { ...data.model, role: "model" };
       setSession(data.token, modelUser);
-      toast.success(`Welcome back, ${data.model.name}!`);
       if (data.model.kyc_status !== "approved") {
         nav("/model/onboarding");
       } else {

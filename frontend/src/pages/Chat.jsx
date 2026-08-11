@@ -24,15 +24,20 @@ export default function Chat() {
   const { refreshWallet } = useAuth();
   const { refresh: refreshUnread } = useUnread();
 
+  const loadTokenRef = useRef(0);
   const scrollToBottom = () => {
     setTimeout(() => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }), 50);
   };
 
   const load = useCallback(async () => {
+    const myToken = ++loadTokenRef.current;
     const { data } = await api.get(`/messages/${modelId}`);
+    // Stale-response guard: if a newer load() has fired while this request
+    // was in flight, drop the old response so it can't overwrite fresh state
+    // (this was flashing user messages that had just been typed).
+    if (myToken !== loadTokenRef.current) return;
     setThread(data);
     scrollToBottom();
-    // Backend auto-marks read on GET; refresh the top-level unread badge
     refreshUnread?.();
   }, [modelId, refreshUnread]);
 
@@ -41,14 +46,18 @@ export default function Chat() {
     api.get(`/friends/${modelId}/status`).then((r) => setIsFriend(r.data.is_friend));
   }, [modelId, load]);
 
-  // Real-time: reload thread when this model sends us a new message OR her presence changes
+  // Real-time: reload thread when THIS model sends us a new message or the
+  // model's own presence/busy state changes. We deliberately require
+  // event.model_id === modelId (no broad "any presence event") so unrelated
+  // WS chatter can't race with our own optimistic UI and wipe messages
+  // that were just typed.
   useAppWebSocket((event) => {
     if (!event) return;
     if (event.type === "new_message" && event.from_model_id === modelId) {
       load();
     } else if (
       (event.type === "busy_state" || event.type === "presence" || event.type === "call_ended") &&
-      (event.model_id === modelId || !event.model_id)
+      event.model_id === modelId
     ) {
       // Refresh model presence chip in the chat header
       load();

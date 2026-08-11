@@ -1969,7 +1969,9 @@ async def model_login(body: ModelLoginIn, request: Request):
     if m.get("is_disabled"):
         raise HTTPException(403, m.get("disabled_reason") or "Your account has been disabled. Please contact support.")
     geo = geolocate_ip(client_ip(request))
-    updates = {"last_ip": geo["ip"], "last_seen_at": now_iso()}
+    # Iter-40: auto-flip the model to Online at login so fans can find her
+    # immediately. She can still toggle off from the Dashboard header.
+    updates = {"last_ip": geo["ip"], "last_seen_at": now_iso(), "is_online": True}
     if geo["country_code"]:
         updates["detected_country_code"] = geo["country_code"]
         updates["detected_country"] = geo["country"]
@@ -4674,8 +4676,11 @@ async def mb_claim_slot(room_id: str, body: MBClaimIn, request: Request, authori
     await db.multi_beam_slots.delete_many({"occupant_id": subject_id, "kind": "admin"})
     # Iter-29: a NEW admin session starts fresh — wipe stale chat, gifts,
     # pending stage requests and cam-off states from any previous session.
+    # Iter-40: also wipe the previous session's user bans so returning fans
+    # aren't silently locked out by a ban issued by the last MB-Admin.
     await db.mb_chat.delete_many({"room_id": room_id})
     await db.mb_stage_requests.delete_many({"room_id": room_id})
+    await db.mb_room_bans.delete_many({"room_id": room_id})
     uid = int(str(uuid.uuid4().int)[:9])
     slot = {
         "id": str(uuid.uuid4()), "room_id": room_id, "kind": "admin", "slot_index": 0,
