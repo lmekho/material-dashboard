@@ -289,6 +289,15 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - BroadcastRoom + LiveRoom goal moved to compact pills
 - `live_kicked` immediate teardown
 
+## Recent updates (Feb 11, 2026 — iter 38 batch)
+- **/model/login demo credentials removed** — creator sign-in page no longer exposes seed emails/passwords.
+- **Timeline post ownership** — `ModelTimeline` accepts `ownerMode`; the Profile-tab feed and /model/studio both show a trash icon on every post and call DELETE `/api/model/posts/{id}`.
+- **TopBar daily-streak sheet** — 🗓 icon on every user tab opens a Daily Streak popover (uses the shared StreakCard); the standalone StreakCard on Discover was removed.
+- **HowItWorks moved to Overview** — the "How you earn on GoMeet" collapsible panel now lives under the Overview tab, out of Profile.
+- **/model/studio simplified** — Paid-Posts tab removed; only the Timeline composer + grid remain (paid pic/video content is composed inline from Chat DM via LockedMediaComposer).
+- **Paid-media caption** — LockedMediaBubble now shows a tiny `text-[10px]` caption under the unlocked media: "You paid N 🪙 for this image/video" (fan) / "Paid image · N 🪙" (model).
+- **Model Dashboard bottom nav** — replaces the horizontal top pill scroller with a 5-tab bottom nav (Home / Profile / Chat / Payouts / More); the More tab opens a bottom sheet housing Notices, Gifts, Blocked, History, Studio, Support and Sign out. Header slimmed to identity + Online + Live toggles.
+
 ## Recent updates (Feb 11, 2026 — iter 37 batch)
 - **Games rebalance**: All bets clamped to {50, 100, 150} via `GAMES_ALLOWED_BETS` + `_enforce_allowed_bet`. Slots single 7️⃣ = 1×, three-of-a-kind (incl. triple 7s) = 2×. Dice `mode` reduced to `Literal['exact']` — Low/High removed.
 - **Locked media payout fixed**: unlock now credits `models.total_earnings_coins` (canonical field the dashboard reads) instead of the phantom `coins_earned`. Second unlock is a no-op (idempotent).

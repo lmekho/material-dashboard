@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { Heart, ChatCircle, Play, DotsThreeVertical } from "@phosphor-icons/react";
+import { Heart, ChatCircle, Play, DotsThreeVertical, Trash } from "@phosphor-icons/react";
 import { toast } from "sonner";
 
 /**
@@ -14,7 +14,7 @@ import { toast } from "sonner";
  *   modelPhoto — model's avatar (for the chip)
  *   badge      — small pill next to the name (e.g. "P25")
  */
-export default function ModelTimeline({ modelId, modelName = "Model", modelPhoto, badge }) {
+export default function ModelTimeline({ modelId, modelName = "Model", modelPhoto, badge, ownerMode = false }) {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [openPost, setOpenPost] = useState(null);
@@ -23,6 +23,15 @@ export default function ModelTimeline({ modelId, modelName = "Model", modelPhoto
     setLoading(true);
     api.get(`/models/${modelId}/posts`).then((r) => setPosts(r.data || [])).catch(() => setPosts([])).finally(() => setLoading(false));
   }, [modelId]);
+
+  const removePost = async (id) => {
+    if (!window.confirm("Delete this post?")) return;
+    try {
+      await api.delete(`/model/posts/${id}`);
+      setPosts((ps) => ps.filter((p) => p.id !== id));
+      toast.success("Post deleted");
+    } catch { toast.error("Delete failed"); }
+  };
 
   const toggleLike = async (post) => {
     setPosts((ps) => ps.map((p) => p.id === post.id ? { ...p, _liked: !p._liked, likes_count: (p.likes_count || 0) + (p._liked ? -1 : 1) } : p));
@@ -51,6 +60,8 @@ export default function ModelTimeline({ modelId, modelName = "Model", modelPhoto
               modelName={modelName}
               modelPhoto={modelPhoto}
               badge={badge}
+              ownerMode={ownerMode}
+              onDelete={() => removePost(p.id)}
               onLike={() => toggleLike(p)}
               onOpen={() => setOpenPost(p)}
             />
@@ -63,7 +74,7 @@ export default function ModelTimeline({ modelId, modelName = "Model", modelPhoto
   );
 }
 
-function PostCard({ post, modelName, modelPhoto, badge, onLike, onOpen }) {
+function PostCard({ post, modelName, modelPhoto, badge, onLike, onOpen, ownerMode = false, onDelete }) {
   const isVideo = post.media_type === "video";
   const [showComments, setShowComments] = useState(false);
   const [comments, setComments] = useState(null);
@@ -117,7 +128,18 @@ function PostCard({ post, modelName, modelPhoto, badge, onLike, onOpen }) {
           {modelName} <span aria-hidden>💜</span>
         </span>
         {badge && <span className="text-[10px] font-black text-white bg-[#FF2A9D] rounded-full px-1.5 py-0.5">{badge}</span>}
-        <button className="ml-auto w-7 h-7 rounded-full hover:bg-white/5 grid place-items-center text-white/40"><DotsThreeVertical size={16} weight="bold" /></button>
+        {ownerMode ? (
+          <button
+            data-testid={`timeline-delete-${post.id}`}
+            onClick={onDelete}
+            className="ml-auto w-7 h-7 rounded-full hover:bg-red-500/10 grid place-items-center text-red-400"
+            title="Delete post"
+          >
+            <Trash size={15} weight="bold" />
+          </button>
+        ) : (
+          <button className="ml-auto w-7 h-7 rounded-full hover:bg-white/5 grid place-items-center text-white/40"><DotsThreeVertical size={16} weight="bold" /></button>
+        )}
       </div>
 
       {post.caption && <p className="px-3 pb-2 text-white/90 text-sm whitespace-pre-wrap">{post.caption}</p>}

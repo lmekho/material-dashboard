@@ -96,6 +96,15 @@ export default function LockedMediaBubble({ mediaId, isMine }) {
           )}
           {seenSeal}
           {media.caption && <p className="text-white/90 text-xs px-2 py-1">{media.caption}</p>}
+          {/* Small "paid" caption both sides see once the media is unlocked. */}
+          <p
+            data-testid={`locked-media-paid-caption-${mediaId}`}
+            className="px-2 pb-1 text-white/70 text-[10px] font-medium tracking-wide"
+          >
+            {isMine
+              ? `Paid ${media.media_type} · ${media.price_coins} 🪙`
+              : `You paid ${media.price_coins} 🪙 for this ${media.media_type}`}
+          </p>
         </div>
 
         <AnimatePresence>

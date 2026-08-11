@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import ModelCard from "@/components/ModelCard";
-import StreakCard from "@/components/StreakCard";
 import { Trophy, MagnifyingGlass, X } from "@phosphor-icons/react";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import { useT } from "@/lib/i18n";
@@ -104,9 +103,6 @@ export default function Discover() {
       </div>
 
       <div className="px-3 pt-4 grid grid-cols-2 gap-3">
-        <div className="col-span-2">
-          <StreakCard />
-        </div>
         <button
           data-testid="discover-leaderboard-tile"
           onClick={() => nav("/app/leaderboard")}

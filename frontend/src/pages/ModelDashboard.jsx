@@ -12,6 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import LanguagePicker from "@/components/LanguagePicker";
 import ModelTimeline from "@/components/ModelTimeline";
+import ModelBottomNav from "@/components/ModelBottomNav";
 import { API } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -365,60 +366,10 @@ export default function ModelDashboard() {
             <Broadcast size={16} weight={me.is_live ? "fill" : "regular"} />
             <span className="hidden sm:inline">{me.is_live ? "LIVE" : "Go Live"}</span>
           </button>
-          <button
-            data-testid="model-studio"
-            onClick={() => nav("/model/studio")}
-            className="w-10 h-10 grid place-items-center rounded-full bg-white/5 border border-white/10 shrink-0"
-            title="Studio (posts + paid content)"
-          >
-            <Camera size={18} className="text-white/70" />
-          </button>
-          <button
-            data-testid="model-support"
-            onClick={() => nav("/model/support")}
-            className="w-10 h-10 grid place-items-center rounded-full bg-white/5 border border-white/10 shrink-0"
-            title="Support"
-          >
-            <Ticket size={18} className="text-white/70" />
-          </button>
-          <button
-            data-testid="model-logout"
-            onClick={async () => {
-              try { await api.post("/model/auth/logout"); } catch {}
-              logout();
-              nav("/model/login");
-            }}
-            className="w-10 h-10 grid place-items-center rounded-full bg-white/5 border border-white/10 shrink-0"
-            title="Sign out"
-          >
-            <SignOut size={18} className="text-white/70" />
-          </button>
         </div>
       </header>
 
-      <div className="max-w-2xl mx-auto px-5">
-        <div className="mt-6 flex gap-2 overflow-x-auto no-scrollbar">
-          {[
-            ["overview", "Overview"],
-            ["profile", "Profile"],
-            ["messages", `Messages${unreadMsgs ? ` (${unreadMsgs > 99 ? "99+" : unreadMsgs})` : ""}`],
-            ["gifts", "Gifts"],
-            ["notices", `Notices${unreadNotices ? ` (${unreadNotices})` : ""}`],
-            ["blocked", `Blocked${blocks.length ? ` (${blocks.length})` : ""}`],
-            ["payouts", "Payouts"],
-            ["history", "History"],
-          ].map(([t, label]) => (
-            <button
-              key={t}
-              data-testid={`dash-tab-${t}`}
-              onClick={() => setTab(t)}
-              className={`h-9 px-4 rounded-full text-sm font-bold shrink-0 relative ${
-                tab === t ? "bg-white text-black" : "bg-white/5 border border-white/10 text-white/70"
-              } ${t === "messages" && unreadMsgs > 0 && tab !== "messages" ? "ring-2 ring-[#FF2A9D]/40" : ""}`}
-            >{label}</button>
-          ))}
-        </div>
-
+      <div className="max-w-2xl mx-auto px-5 pb-24">
         {tab === "overview" && earnings && (
           <div className="mt-4 space-y-4">
             {/* Multi-beam — visible ONLY when the model is an approved Multi-beam Admin.
@@ -452,13 +403,14 @@ export default function ModelDashboard() {
               <StatCard icon={VideoCamera} label="Minutes" value={earnings.total_minutes} tid="stat-minutes" />
               <StatCard icon={Gift} label="Gifts" value={earnings.total_gifts} tid="stat-gifts" />
             </div>
+
+            <HowItWorksPanel />
           </div>
         )}
 
         {tab === "profile" && (
           <div className="mt-4 space-y-4">
             <PhotoGallery me={me} onChange={(m) => setMe(m)} />
-            <HowItWorksPanel />
             <ProfileTimelineSection me={me} />
             <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-5 space-y-4">
             <div>
@@ -724,6 +676,20 @@ export default function ModelDashboard() {
       </div>
 
       <IncomingCallModal call={incoming} onAccept={acceptCall} onDecline={declineCall} />
+      <ModelBottomNav
+        tab={tab}
+        setTab={setTab}
+        unreadMsgs={unreadMsgs}
+        unreadNotices={unreadNotices}
+        blockedCount={blocks.length}
+        onStudio={() => nav("/model/studio")}
+        onSupport={() => nav("/model/support")}
+        onLogout={async () => {
+          try { await api.post("/model/auth/logout"); } catch {}
+          logout();
+          nav("/model/login");
+        }}
+      />
     </div>
   );
 }
@@ -1397,6 +1363,7 @@ function ProfileTimelineSection({ me }) {
         modelId={me.id}
         modelName={me.name || "You"}
         modelPhoto={photoSrc}
+        ownerMode
       />
     </div>
   );

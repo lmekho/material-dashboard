@@ -89,15 +89,6 @@ export default function ModelLogin() {
       >
         ← Back to main login
       </button>
-
-      <div className="mt-10 rounded-2xl bg-[#121217] border border-white/[0.06] p-4 w-full">
-        <p className="text-white/50 text-[11px] uppercase tracking-widest font-bold">Demo accounts</p>
-        <p className="text-white/80 text-xs mt-1 font-mono">
-          isil@gomeet.com / Model@123<br />
-          mally@gomeet.com / Model@123<br />
-          bebel@gomeet.com / Model@123
-        </p>
-      </div>
     </div>
   );
 }
