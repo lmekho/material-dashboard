@@ -8,7 +8,7 @@ import {
   Broadcast, Coins, VideoCamera, Gift, ChatCircleDots,
   SignOut, Star, Lock, Phone, Sparkle, Bank, CurrencyBtc, ArrowRight,
   ShieldCheck, Warning, Camera, Trash, ImageSquare, CreditCard, UploadSimple,
-  Power, Ticket,
+  Power, Ticket, Info, Users, CaretDown, CaretRight,
 } from "@phosphor-icons/react";
 import LanguagePicker from "@/components/LanguagePicker";
 import ModelTimeline from "@/components/ModelTimeline";
@@ -458,6 +458,7 @@ export default function ModelDashboard() {
         {tab === "profile" && (
           <div className="mt-4 space-y-4">
             <PhotoGallery me={me} onChange={(m) => setMe(m)} />
+            <HowItWorksPanel />
             <ProfileTimelineSection me={me} />
             <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-5 space-y-4">
             <div>
@@ -1401,3 +1402,98 @@ function ProfileTimelineSection({ me }) {
   );
 }
 
+
+
+// ─────────────────────────────────────────────────────────────────────
+// "How it works" info panel for the model. Explains the three revenue
+// streams (Multi-beam group rooms, Private 1-on-1 calls, In-chat gifts)
+// with concrete coin values so she knows what every interaction pays.
+// Collapsed by default to keep the profile tab compact.
+// ─────────────────────────────────────────────────────────────────────
+function HowItWorksPanel() {
+  const [open, setOpen] = React.useState(false);
+  const [gifts, setGifts] = React.useState([]);
+  React.useEffect(() => {
+    if (!open || gifts.length) return;
+    api.get("/gifts").then((r) => setGifts(r.data || [])).catch(() => {});
+  }, [open, gifts.length]);
+
+  return (
+    <div
+      className="rounded-2xl bg-gradient-to-r from-[#FF2A9D]/8 via-[#7C3AED]/6 to-[#F59E0B]/8 border border-white/[0.08] overflow-hidden"
+      data-testid="how-it-works-panel"
+    >
+      <button
+        data-testid="how-it-works-toggle"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full flex items-center gap-3 p-4 text-left hover:bg-white/[0.03]"
+      >
+        <Info size={22} weight="duotone" className="text-[#00E5FF]" />
+        <div className="flex-1">
+          <div className="text-white font-black text-sm">How you earn on GoMeet</div>
+          <div className="text-white/50 text-[11px] mt-0.5">Multi-beam · Private chat · Gift catalog</div>
+        </div>
+        {open ? <CaretDown size={18} className="text-white/60" /> : <CaretRight size={18} className="text-white/60" />}
+      </button>
+
+      {open && (
+        <div className="px-4 pb-4 space-y-4 border-t border-white/[0.06]">
+          <section>
+            <div className="flex items-center gap-2 mt-3 mb-1">
+              <Users size={18} weight="duotone" className="text-[#FF2A9D]" />
+              <h4 className="text-white font-black text-xs uppercase tracking-widest">Multi-beam group rooms</h4>
+            </div>
+            <p className="text-white/70 text-[12.5px] leading-snug">
+              8-slot public rooms hosted by an MB-Admin. You claim any of 6 model slots for a 60-second timer
+              (auto-refreshed while you keep the camera on). Every gift a fan sends inside the room splits
+              <b className="text-white"> 50% to you</b>, 25% to the MB-Admin, and 25% to the platform. If no MB-Admin is
+              seated, the split is a simpler <b className="text-white">50% to you, 50% platform</b>. Room entrances are
+              free for fans — you earn purely through gifts and any private call you strike up.
+            </p>
+          </section>
+
+          <section>
+            <div className="flex items-center gap-2 mt-1 mb-1">
+              <VideoCamera size={18} weight="duotone" className="text-[#00E676]" />
+              <h4 className="text-white font-black text-xs uppercase tracking-widest">Private chat & calls</h4>
+            </div>
+            <ul className="text-white/70 text-[12.5px] leading-snug space-y-1 pl-1">
+              <li>• 1-on-1 video call: <b className="text-white">120 🪙/min</b> billed to the fan · you keep <b className="text-white">50%</b> (60 🪙/min)</li>
+              <li>• Private show from a live broadcast: your own price (default <b className="text-white">240 🪙/min</b>), same 50% split</li>
+              <li>• DM text messages: free to send · gifts and paid-media unlocks pay you 50%</li>
+              <li>• Paid photo / video DM: <b className="text-white">50%</b> of the fan's unlock price lands in your payout balance instantly, and you get an <b className="text-white">"Opened ✓"</b> receipt when she views it.</li>
+            </ul>
+          </section>
+
+          <section>
+            <div className="flex items-center gap-2 mt-1 mb-1">
+              <Gift size={18} weight="duotone" className="text-[#F59E0B]" />
+              <h4 className="text-white font-black text-xs uppercase tracking-widest">Gift catalog & payouts</h4>
+            </div>
+            <p className="text-white/70 text-[12.5px] mb-2 leading-snug">
+              Every gift is worth its coin cost — you receive 50% of that value into your earnings balance.
+              Payouts start at <b className="text-white">10,000 🪙 ($50)</b> via bank transfer or crypto.
+            </p>
+            {gifts.length === 0 ? (
+              <p className="text-white/40 text-xs">Loading gifts…</p>
+            ) : (
+              <div className="grid grid-cols-2 gap-1.5" data-testid="how-it-works-gifts">
+                {gifts.map((g) => (
+                  <div key={g.id} className="flex items-center gap-2 p-1.5 rounded-xl bg-black/25 border border-white/[0.05]">
+                    <span className="text-xl leading-none">{g.emoji}</span>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-white/90 text-[11.5px] font-bold truncate">{g.name}</div>
+                      <div className="text-[10.5px] font-black text-[#F59E0B]">
+                        {g.cost}🪙 → +{Math.floor(g.cost * 0.5)}🪙 you
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}

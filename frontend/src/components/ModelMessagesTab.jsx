@@ -56,6 +56,13 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
           ? { ...prev, user: { ...prev.user, is_online: !!wsEvent.is_online } }
           : prev);
       }
+    } else if (wsEvent.type === "locked_media_unlocked") {
+      // A fan just paid to open a paid photo/video. Refresh the open thread
+      // so the "Opened ✓" seal appears on the corresponding bubble, and
+      // refresh conversations so the earnings counter ticks up.
+      toast.success(`${wsEvent.buyer_name || "A fan"} unlocked your paid ${wsEvent.media_type || "media"} · +${wsEvent.model_share || 0} 🪙`);
+      loadConversations();
+      if (active && active.user_id === wsEvent.buyer_id) loadThread(active.user_id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wsEvent]);

@@ -1266,14 +1266,16 @@ async def user_blocks_list(user=Depends(current_user)):
 
 
 # ---------- Coin-based mini games ----------
-GAMES_MIN_BET = 10
-GAMES_MAX_BET = 5000
+# Bets are clamped to the trio {50, 100, 150} across every game (dice, slots,
+# coin-flip) to keep the economy predictable — see `GAMES_ALLOWED_BETS` below.
+GAMES_MIN_BET = 50
+GAMES_MAX_BET = 150
+GAMES_ALLOWED_BETS = {50, 100, 150}
 GAMES_COINFLIP_PAYOUT = 1.9        # 2× minus 5% house edge (RTP 95%)
-GAMES_DICE_HILO_PAYOUT = 1.9       # High/Low (RTP 95%)
 GAMES_DICE_EXACT_PAYOUT = 5.5      # Exact roll (RTP 91.7%)
-GAMES_SLOTS_TRIPLE = 8             # Any triple (other than 7️⃣) — RTP ~59% base, boosted by jackpot to ~100%
-GAMES_SLOTS_TRIPLE_SEVEN = 120     # Triple 7s — rare jackpot (~0.03%)
-GAMES_SLOTS_ANY_SEVEN = 3          # Consolation for having at least one 7️⃣ in the spin
+GAMES_SLOTS_TRIPLE = 2             # Any three-of-a-kind pays 2×
+GAMES_SLOTS_TRIPLE_SEVEN = 2       # Triple 7s also 2× (parity with other triples)
+GAMES_SLOTS_ANY_SEVEN = 1          # A single 7️⃣ returns the wager (1×)
 GAMES_SLOT_SYMBOLS = ["🍒", "🍋", "🍇", "🔔", "⭐", "7️⃣"]
 GAMES_SLOT_WEIGHTS = [26, 22, 18, 15, 12, 7]
 
@@ -1321,16 +1323,23 @@ class GameCoinFlipIn(BaseModel):
     side: Literal["heads", "tails"]
 
 class GameDiceIn(BaseModel):
+    # `mode` is fixed to `exact` (Hi/Lo removed) so callers only pass a guess.
     bet: int = Field(..., ge=GAMES_MIN_BET, le=GAMES_MAX_BET)
-    mode: Literal["high", "low", "exact"]
-    guess: int = Field(6, ge=1, le=6)
+    mode: Literal["exact"] = "exact"
+    guess: int = Field(..., ge=1, le=6)
 
 class GameSlotsIn(BaseModel):
     bet: int = Field(..., ge=GAMES_MIN_BET, le=GAMES_MAX_BET)
 
 
+def _enforce_allowed_bet(amount: int):
+    if int(amount) not in GAMES_ALLOWED_BETS:
+        raise HTTPException(400, f"Bet must be one of {sorted(GAMES_ALLOWED_BETS)}")
+
+
 @api.post("/games/flip")
 async def game_flip(body: GameCoinFlipIn, user=Depends(current_user)):
+    _enforce_allowed_bet(body.bet)
     balance = await _games_debit(user["id"], body.bet)
     landed = _rand.choice(["heads", "tails"])
     won = landed == body.side
@@ -1343,39 +1352,30 @@ async def game_flip(body: GameCoinFlipIn, user=Depends(current_user)):
 
 @api.post("/games/dice")
 async def game_dice(body: GameDiceIn, user=Depends(current_user)):
+    _enforce_allowed_bet(body.bet)
     balance = await _games_debit(user["id"], body.bet)
     roll = _rand.randint(1, 6)
-    won = False
-    payout = 0
-    if body.mode == "high":
-        won = roll >= 4
-        if won: payout = int(body.bet * GAMES_DICE_HILO_PAYOUT)
-    elif body.mode == "low":
-        won = roll <= 3
-        if won: payout = int(body.bet * GAMES_DICE_HILO_PAYOUT)
-    else:  # exact
-        won = roll == body.guess
-        if won: payout = int(body.bet * GAMES_DICE_EXACT_PAYOUT)
+    won = roll == body.guess
+    payout = int(body.bet * GAMES_DICE_EXACT_PAYOUT) if won else 0
     if payout:
         balance = await _games_credit(user["id"], payout)
-    await _games_log(user["id"], "dice", body.bet, payout, {"mode": body.mode, "guess": body.guess, "roll": roll, "won": won})
+    await _games_log(user["id"], "dice", body.bet, payout, {"mode": "exact", "guess": body.guess, "roll": roll, "won": won})
     return {"game": "dice", "roll": roll, "won": won, "bet": body.bet, "payout": payout, "coins": balance}
 
 
 @api.post("/games/slots")
 async def game_slots(body: GameSlotsIn, user=Depends(current_user)):
+    _enforce_allowed_bet(body.bet)
     balance = await _games_debit(user["id"], body.bet)
     reels = _rand.choices(GAMES_SLOT_SYMBOLS, weights=GAMES_SLOT_WEIGHTS, k=3)
     a, b, c = reels
     payout = 0
     tier = "loss"
     if a == b == c:
-        if a == "7️⃣":
-            payout = int(body.bet * GAMES_SLOTS_TRIPLE_SEVEN); tier = "jackpot"
-        else:
-            payout = int(body.bet * GAMES_SLOTS_TRIPLE); tier = "triple"
+        # Every triple pays 2× (including three 7s)
+        payout = int(body.bet * GAMES_SLOTS_TRIPLE); tier = "triple"
     elif "7️⃣" in reels:
-        # Consolation: any single 7 pays a small consolation
+        # A single 7️⃣ returns the wager (1×)
         payout = int(body.bet * GAMES_SLOTS_ANY_SEVEN); tier = "any_seven"
     if payout:
         balance = await _games_credit(user["id"], payout)
@@ -4770,8 +4770,11 @@ async def mb_send_gift(room_id: str, body: MBGiftIn, user=Depends(current_user))
         m_doc = await db.models.find_one({"id": body.to_model_id}, {"_id": 0, "name": 1})
         to_name = m_doc.get("name") if m_doc else None
     else:
-        u_doc = await db.users.find_one({"id": body.to_model_id}, {"_id": 0, "display_name": 1})
-        to_name = u_doc.get("display_name") if u_doc else None
+        # MB Admins are stored in the models collection too (they earn via
+        # `mb_admin_earnings_coins`), so look them up there — not in `users`.
+        # This was previously mis-routed and left `to_user` blank in chat.
+        a_doc = await db.models.find_one({"id": body.to_model_id}, {"_id": 0, "name": 1})
+        to_name = (a_doc.get("name") if a_doc else None) or "the host"
     sys_msg = {
         "id": str(uuid.uuid4()),
         "room_id": room_id,
@@ -5396,7 +5399,8 @@ async def create_locked_media(body: LockedMediaIn, m=Depends(current_model)):
 
 async def _locked_media_view(media: dict, viewer_id: Optional[str]) -> dict:
     """Return the locked-media doc with `unlocked` + (only when unlocked)
-    the real `media_url`."""
+    the real `media_url`. Also surfaces `opened_by_target` so the owning
+    model can see a `✓ Opened` indicator on her own DM bubble."""
     m = dict(media)
     m.pop("_id", None)
     unlocked = False
@@ -5409,6 +5413,10 @@ async def _locked_media_view(media: dict, viewer_id: Optional[str]) -> dict:
         # Hide the raw storage URL from clients that haven't paid
         m["media_url"] = None
     m["unlocked"] = unlocked
+    # `opened_by_target` is set once the target user unlocks the DM. Used by
+    # the model side to render an "Opened" seal on her own bubble.
+    m["opened_by_target"] = bool(m.get("opened_by_target", False))
+    m["opened_at"] = m.get("opened_at")
     return m
 
 
@@ -5447,21 +5455,27 @@ async def unlock_locked_media(media_id: str, user=Depends(current_user)):
     doc = await db.locked_media.find_one({"id": media_id})
     if not doc:
         raise HTTPException(404, "Locked media not found")
-    # Already unlocked → no-op
+    # Already unlocked → no-op (idempotent). Still mark opened_by_target=true
+    # so a re-open by the same buyer doesn't reset the flag.
     already = await db.locked_media_unlocks.find_one({"media_id": media_id, "user_id": user["id"]})
     if already:
         return await _locked_media_view(doc, user["id"])
     price = int(doc.get("price_coins", 0))
     if int(user.get("coins", 0)) < price:
         raise HTTPException(400, "Not enough coins")
-    # 50/50 split
-    model_share = price // 2
+    # 50/50 split — model share credited to the SAME field the model dashboard
+    # aggregates (`total_earnings_coins`) so paid-media earnings appear in the
+    # model's real payout balance. `mb_admin_earnings_coins`/etc. remain zero.
+    model_share = int(price * MODEL_SHARE)
     system_share = price - model_share
     # Debit the buyer
     await db.users.update_one({"id": user["id"]}, {"$inc": {"coins": -price}})
-    # Credit the model
-    await db.models.update_one({"id": doc["model_id"]}, {"$inc": {"coins_earned": model_share, "coins_pending_payout": model_share}})
-    # Record unlock + earnings row
+    # Credit the model into the canonical earnings bucket
+    await db.models.update_one(
+        {"id": doc["model_id"]},
+        {"$inc": {"total_earnings_coins": model_share}},
+    )
+    # Record unlock + earnings row for accounting
     await db.locked_media_unlocks.insert_one({
         "id": str(uuid.uuid4()),
         "media_id": media_id,
@@ -5472,6 +5486,15 @@ async def unlock_locked_media(media_id: str, user=Depends(current_user)):
         "system_share": system_share,
         "unlocked_at": now_iso(),
     })
+    # Stamp the locked media doc so the model sees "Opened" on her own bubble.
+    # For DM (single target) we record `opened_by_target=true`; for broadcast
+    # feeds we don't stamp (many fans unlock the same asset).
+    if doc.get("target") == "dm" and doc.get("target_user_id") == user["id"]:
+        await db.locked_media.update_one(
+            {"id": media_id},
+            {"$set": {"opened_by_target": True, "opened_at": now_iso()}},
+        )
+        doc["opened_by_target"] = True
     # Notify the model in real-time
     await manager.send_to_model(doc["model_id"], {
         "type": "locked_media_unlocked",
@@ -5479,6 +5502,7 @@ async def unlock_locked_media(media_id: str, user=Depends(current_user)):
         "buyer_id": user["id"],
         "buyer_name": user.get("display_name"),
         "coins": price,
+        "model_share": model_share,
     })
     return await _locked_media_view(doc, user["id"])
 

@@ -1,0 +1,26 @@
+{
+  "summary": "Iteration 37 verification of a large batch (11 features/bugs). Wrote pytest suite `test_iteration37.py` — 8/8 backend tests PASS covering: dice bet=200 rejected, dice mode='high' rejected (Literal['exact']), dice mode='exact' returns valid roll, /games/flip rejects bet=75 & accepts bet=100, /games/slots contract (triple=2× / any_seven=1×), MB tip-to-admin now derives `to_user` from db.models (verified isil claimed admin slot then rose gift sent → chat row has `to_user='Isil'`), locked_media unlock credits models.total_earnings_coins by 50% (before/after delta +50 on price=100), sets opened_by_target=true, idempotent second unlock does NOT double-credit, and model-side GET /locked_media/{id} returns opened_by_target=true (dual-auth from prev iter still works). Frontend UI verified via Playwright: Wallet has NO 'Instant' button and 'Pay with Stripe' remains; Games page shows only bet chips 50/100/150 (no 250/500/1000), 'Pick your number (5.5×)' present, 'Triple 2×' subtitle present, no Low/High buttons; Model profile has no 'Honor' tab, only 'Moments'; Discover story-ring uses static gradient (animationName='none', linear-gradient background) — tapping a ringed avatar opens fullscreen StoryViewer (data-testid=story-viewer with story-close & story-see-profile present); Model Dashboard → Profile tab renders HowItWorksPanel collapsed by default, toggling shows Multi-beam section (50%/25%/25% wording), Private chat section (120 & 240 rates), and how-it-works-gifts grid with 18 gift cards including emoji + name + cost + share; dashboard-timeline still renders. LockedMediaBubble code inspected: fullscreen viewer (locked-media-viewer-{id}) + close + Opened seal (locked-media-seen-{id}) all wired correctly. No regressions found; NO code changes needed this iteration.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_iteration37.py",
+    "/app/test_reports/pytest/iter37.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Games rebalance & backend enforcement is clean: `_enforce_allowed_bet` + Literal['exact'] on GameDiceIn give both 400 (business) and 422 (schema) rejection paths — good defensive layering.",
+    "MB gift `to_name` lookup: both `slot.kind=='model'` and `'admin'` now use db.models — no risk of `to_user=None` on the chat row. Consider extracting the two-branch lookup into a helper if a third slot type is added.",
+    "LockedMediaBubble.jsx still swallows GET errors silently (`catch { }` on line 26) → a permanent 'Loading…' if the endpoint 5xxs. Same feedback carried over from iter 36; not blocking now that dual-auth is in place, but recommended for resilience.",
+    "server.py is 5810 lines — long overdue for module extraction (games/, multi_beam/, locked_media/ each ~200-400 lines could be split into routers)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration37.py"
+  ],
+  "success_rate": {"backend": "100% (8/8 pytest)", "frontend": "100% of testable deltas (Wallet, Games, Profile, Discover story ring + viewer, HowItWorksPanel, dashboard-timeline)"},
+  "test_credentials": "demo@gomeet.com / Demo@123 (user), isil@gomeet.com / Model@123 (model, promoted to mb_admin_status=approved for MB test), admin@gomeet.com / Admin@123 (admin for coin top-up)",
+  "seed_data_creation": "Force-set isil model.is_online=true and mb_admin_status='approved' for the MB admin claim/tip test; inserted 1 TEST_iter37 model_posts row for the Discover story-ring visibility. Cleaned up admin slot at end of MB test.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "All deltas from the iter-37 batch shipped and green. Backend uses `_enforce_allowed_bet` guard + Literal['exact'] dice mode. Locked-media unlock now credits `models.total_earnings_coins` (canonical) and stamps `opened_by_target=true` on DM docs. MB tip to admin slot resolves name via db.models. Frontend: StoryViewer is production-ready, HowItWorksPanel is collapsed by default and lists all 18 gifts. If future work re-enables higher bet tiers, remember to widen `GAMES_ALLOWED_BETS` AND the `Field(ge=50, le=150)` bounds on all three game input models, else you'll get a 422 before the 400.",
+  "rca_of_the_issue": "N/A — no bugs found this iteration."
+}

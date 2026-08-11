@@ -25,17 +25,6 @@ export default function Wallet() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const buyInstant = async (pkg) => {
-    setBusy(pkg.id);
-    try {
-      const { data } = await api.post("/wallet/topup", { package_id: pkg.id });
-      await refreshWallet();
-      toast.success(`+${data.added} coins added!`);
-    } catch (e) {
-      toast.error(e.response?.data?.detail || "Top-up failed");
-    } finally { setBusy(null); }
-  };
-
   const buyStripe = async (pkg) => {
     setBusy(pkg.id);
     try {
@@ -82,22 +71,14 @@ export default function Wallet() {
             )}
             <p className="text-white/50 text-xs mt-1">coins</p>
             <p className="text-white font-bold text-lg mt-3">${p.price_usd}</p>
-            <div className="mt-3 space-y-2">
-              <button
-                data-testid={`buy-instant-${p.id}`}
-                onClick={() => buyInstant(p)}
-                disabled={busy === p.id}
-                className="w-full h-9 rounded-full brand-gradient text-white text-xs font-bold active:scale-95 disabled:opacity-50"
-              >
-                {busy === p.id ? "…" : "Instant (Test)"}
-              </button>
+            <div className="mt-3">
               <button
                 data-testid={`buy-stripe-${p.id}`}
                 onClick={() => buyStripe(p)}
                 disabled={busy === p.id}
-                className="w-full h-9 rounded-full bg-white/10 border border-white/20 text-white text-xs font-bold hover:bg-white/15 disabled:opacity-50"
+                className="w-full h-10 rounded-full brand-gradient text-white text-xs font-black active:scale-95 disabled:opacity-50 shadow-lg"
               >
-                Pay with Stripe
+                {busy === p.id ? "…" : "Pay with Stripe"}
               </button>
             </div>
           </motion.div>

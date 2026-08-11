@@ -36,10 +36,8 @@ export default function ModelTimeline({ modelId, modelName = "Model", modelPhoto
 
   return (
     <div className="mt-6" data-testid="model-timeline">
-      {/* "Moments / Honor" section header — matches reference */}
       <div className="flex items-center gap-5 mb-3 px-1 border-b border-white/[0.06]">
-        <button className="pb-2 border-b-2 border-[#FF2A9D] text-white font-black text-sm">Moments</button>
-        <button className="pb-2 border-b-2 border-transparent text-white/50 font-bold text-sm">Honor</button>
+        <span className="pb-2 border-b-2 border-[#FF2A9D] text-white font-black text-sm">Moments</span>
       </div>
 
       {posts.length === 0 ? (

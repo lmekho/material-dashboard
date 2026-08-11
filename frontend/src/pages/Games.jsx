@@ -3,13 +3,15 @@ import { motion } from "framer-motion";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { toast } from "sonner";
-import { Coin, DiceFive, Sparkle, ArrowsClockwise, Trophy } from "@phosphor-icons/react";
+import { Coin, ArrowsClockwise, Trophy } from "@phosphor-icons/react";
 
 /**
  * Games hub — three coin-based games sharing the user's wallet.
- * Each game debits the wager atomically on the backend, then returns the outcome.
+ * Bets are FIXED to {50, 100, 150} to keep the economy predictable.
+ * Slots: three-of-a-kind (any symbol including 7️⃣) = 2×, single 7️⃣ = 1×.
+ * Dice: guess the exact roll (1-6) for 5.5×.
  */
-const bets = [50, 100, 250, 500, 1000];
+const bets = [50, 100, 150];
 
 function BetPicker({ value, onChange }) {
   return (
@@ -19,7 +21,7 @@ function BetPicker({ value, onChange }) {
           key={b}
           data-testid={`bet-${b}`}
           onClick={() => onChange(b)}
-          className={`h-9 px-3 rounded-full text-xs font-black transition-all ${
+          className={`h-9 px-4 rounded-full text-xs font-black transition-all ${
             value === b ? "bg-[#F59E0B] text-black" : "bg-white/5 border border-white/10 text-white/70"
           }`}
         >{b} 🪙</button>
@@ -46,7 +48,7 @@ function Card({ title, subtitle, children, testid }) {
 }
 
 function CoinFlipGame({ onBalance }) {
-  const [bet, setBet] = useState(100);
+  const [bet, setBet] = useState(50);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const play = async (side) => {
@@ -93,15 +95,16 @@ function CoinFlipGame({ onBalance }) {
 }
 
 function DiceGame({ onBalance }) {
-  const [bet, setBet] = useState(100);
+  const [bet, setBet] = useState(50);
   const [busy, setBusy] = useState(false);
   const [guess, setGuess] = useState(6);
   const [result, setResult] = useState(null);
   const dieFaces = { 1: "⚀", 2: "⚁", 3: "⚂", 4: "⚃", 5: "⚄", 6: "⚅" };
-  const play = async (mode) => {
+  const play = async (n) => {
+    setGuess(n);
     setBusy(true); setResult(null);
     try {
-      const { data } = await api.post("/games/dice", { bet, mode, guess });
+      const { data } = await api.post("/games/dice", { bet, mode: "exact", guess: n });
       setResult(data);
       onBalance?.(data.coins);
       if (data.won) toast.success(`Rolled ${data.roll} · +${data.payout} 🪙`);
@@ -111,7 +114,7 @@ function DiceGame({ onBalance }) {
     } finally { setBusy(false); }
   };
   return (
-    <Card testid="game-dice" title="Dice Roll" subtitle="Hi/Lo 1.9× · Exact 5.5×">
+    <Card testid="game-dice" title="Dice Roll" subtitle="Guess the roll · 5.5×">
       <div className="flex items-center justify-center py-4">
         <motion.div
           key={result?.roll}
@@ -123,53 +126,35 @@ function DiceGame({ onBalance }) {
         </motion.div>
       </div>
       <BetPicker value={bet} onChange={setBet} />
-      <div className="grid grid-cols-2 gap-2 mt-4">
-        <button
-          data-testid="dice-low"
-          disabled={busy}
-          onClick={() => play("low")}
-          className="h-11 rounded-full bg-white/10 border border-white/20 text-white font-black disabled:opacity-40"
-        >Low · 1-3</button>
-        <button
-          data-testid="dice-high"
-          disabled={busy}
-          onClick={() => play("high")}
-          className="h-11 rounded-full bg-white/10 border border-white/20 text-white font-black disabled:opacity-40"
-        >High · 4-6</button>
-      </div>
-      <div className="mt-3">
-        <p className="text-white/60 text-xs mb-1.5">Exact roll (5.5×)</p>
-        <div className="flex gap-1.5 justify-center">
-          {[1,2,3,4,5,6].map((n) => (
-            <button
-              key={n}
-              data-testid={`dice-exact-${n}`}
-              disabled={busy}
-              onClick={() => { setGuess(n); play("exact"); }}
-              className={`w-10 h-10 rounded-full font-black text-lg ${guess === n ? "bg-[#F59E0B] text-black" : "bg-white/5 border border-white/10 text-white/70"}`}
-            >{n}</button>
-          ))}
-        </div>
+      <p className="text-white/60 text-xs mb-1.5 mt-4 text-center">Pick your number (5.5×)</p>
+      <div className="flex gap-1.5 justify-center">
+        {[1,2,3,4,5,6].map((n) => (
+          <button
+            key={n}
+            data-testid={`dice-exact-${n}`}
+            disabled={busy}
+            onClick={() => play(n)}
+            className={`w-11 h-11 rounded-full font-black text-lg ${guess === n ? "bg-[#F59E0B] text-black" : "bg-white/5 border border-white/10 text-white/70"}`}
+          >{n}</button>
+        ))}
       </div>
     </Card>
   );
 }
 
 function SlotsGame({ onBalance }) {
-  const [bet, setBet] = useState(100);
+  const [bet, setBet] = useState(50);
   const [busy, setBusy] = useState(false);
   const [reels, setReels] = useState(["🍒", "🍋", "🔔"]);
   const [tier, setTier] = useState(null);
   const play = async () => {
     setBusy(true); setTier(null);
     try {
-      // Small spinning animation with random symbols
       const startedAt = Date.now();
       const int = setInterval(() => {
         setReels((r) => r.map(() => ["🍒","🍋","🍇","🔔","⭐","7️⃣"][Math.floor(Math.random()*6)]));
       }, 60);
       const { data } = await api.post("/games/slots", { bet });
-      // Ensure animation runs at least 700ms
       const gap = Math.max(0, 700 - (Date.now() - startedAt));
       setTimeout(() => {
         clearInterval(int);
@@ -177,7 +162,7 @@ function SlotsGame({ onBalance }) {
         setTier(data.tier);
         onBalance?.(data.coins);
         if (data.won) {
-          const label = data.tier === "jackpot" ? "🎰 JACKPOT!" : data.tier === "triple" ? "TRIPLE!" : data.tier === "any_seven" ? "Lucky 7 ⭐" : "match!";
+          const label = data.tier === "triple" ? "TRIPLE! · 2×" : data.tier === "any_seven" ? "Lucky 7 · 1×" : "match!";
           toast.success(`${label}  +${data.payout} 🪙`);
         } else {
           toast.info(`No match — spin again ✨`);
@@ -190,14 +175,14 @@ function SlotsGame({ onBalance }) {
     }
   };
   return (
-    <Card testid="game-slots" title="Lucky Slots" subtitle="Triple 8× · 777 120× · Any 7️⃣ 3×">
+    <Card testid="game-slots" title="Lucky Slots" subtitle="Triple 2× · Single 7️⃣ 1×">
       <div className="flex items-center justify-center py-4 gap-2">
         {reels.map((s, i) => (
           <motion.div
             key={`${i}-${s}`}
             initial={{ y: -20, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
-            className={`w-20 h-24 rounded-2xl grid place-items-center text-5xl bg-white shadow-lg ${tier === "jackpot" ? "ring-4 ring-[#F59E0B] animate-pulse" : ""}`}
+            className={`w-20 h-24 rounded-2xl grid place-items-center text-5xl bg-white shadow-lg ${tier === "triple" ? "ring-4 ring-[#F59E0B]" : ""}`}
           >{s}</motion.div>
         ))}
       </div>
@@ -241,7 +226,7 @@ export default function Games() {
           <span className="text-white font-black text-sm">{balance}</span>
         </div>
       </div>
-      <p className="text-white/50 text-xs mb-5">Play with your coins. All games are provably random on the server. House edge 5-9%.</p>
+      <p className="text-white/50 text-xs mb-5">All bets are 50, 100 or 150 coins. Rounds are provably random on the server.</p>
 
       <div className="grid grid-cols-1 gap-4">
         <CoinFlipGame onBalance={onBalance} />

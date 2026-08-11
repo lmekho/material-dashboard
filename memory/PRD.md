@@ -289,7 +289,19 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - BroadcastRoom + LiveRoom goal moved to compact pills
 - `live_kicked` immediate teardown
 
-## Recent updates (Feb 11, 2026)
+## Recent updates (Feb 11, 2026 — iter 37 batch)
+- **Games rebalance**: All bets clamped to {50, 100, 150} via `GAMES_ALLOWED_BETS` + `_enforce_allowed_bet`. Slots single 7️⃣ = 1×, three-of-a-kind (incl. triple 7s) = 2×. Dice `mode` reduced to `Literal['exact']` — Low/High removed.
+- **Locked media payout fixed**: unlock now credits `models.total_earnings_coins` (canonical field the dashboard reads) instead of the phantom `coins_earned`. Second unlock is a no-op (idempotent).
+- **Paid media "Opened ✓" receipt**: DM unlock stamps `opened_by_target=true` + `opened_at`; WS `locked_media_unlocked` fires with `model_share`; model side ModelMessagesTab listens and refreshes to render green seal.
+- **Fullscreen paid media viewer**: LockedMediaBubble now tap-to-expand (image + video) with close X and caption overlay.
+- **MB tip-to-admin attribution**: chat message now resolves the admin's name from `db.models` (they're stored there for earnings). Was blank before.
+- **Story tap-through**: New `<StoryViewer>` (last-24h moments, auto-cycle 5s, tap-to-nav). Discover ModelCard opens it when `has_recent_post`.
+- **Story ring calmed**: static dual-colour gradient border (removed the spinning conic animation).
+- **Wallet cleanup**: "Instant (Test)" button removed — Stripe-only.
+- **Honor tab removed** from ModelTimeline.
+- **How-it-works panel** in Model Dashboard → Profile: collapsible explainer for Multi-beam splits (50/25/25 with admin, 50/50 without), Private chat rates (120/240 🪙/min), paid media 50% share, and full gift catalog with each gift's coin cost and the +50% model share.
+
+## Recent updates (Feb 11, 2026 — iter 36 batch)
 - **Locked media DM bug fixed** — `create_locked_media` now writes the DM message with the standard `user_id/model_id/sender/text/locked_media_id` schema so both `/model/messages/{user_id}` and `/messages/{model_id}` return the row. Both user AND model see the LockedMediaBubble instantly.
 - **`GET /locked_media/{id}` dual-auth** — now accepts model bearer tokens. Owning model short-circuits to `unlocked=true` so the bubble resolves on her side of the DM thread.
 - **`GET /model/posts/{id}/reactions` dual-auth** — accepts both user and model tokens (returns `my_reaction: null` for model callers) so the model can see reaction counts on her own Moments.
