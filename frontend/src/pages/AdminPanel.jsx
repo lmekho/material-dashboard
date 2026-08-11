@@ -70,6 +70,7 @@ export default function AdminPanel() {
     }
   };
   const [modelSearch, setModelSearch] = useState("");
+  const [modelSort, setModelSort] = useState("default");
   const [form, setForm] = useState({
     name: "", country: "", country_code: "us", bio: "", photo_url: "",
     private_price_per_min: 240, languages: "English",
@@ -337,6 +338,7 @@ export default function AdminPanel() {
             ["mbadmin", `MB Admin${mbApps.filter((a) => a.mb_admin_status === "pending").length ? ` (${mbApps.filter((a) => a.mb_admin_status === "pending").length})` : ""}`],
             ["payouts", `Payouts${payouts.filter((p) => p.status === "pending").length ? ` (${payouts.filter((p) => p.status === "pending").length})` : ""}`],
             ["reports", `Reports${reports.filter((r) => r.status === "open").length ? ` (${reports.filter((r) => r.status === "open").length})` : ""}`],
+            ["post-reports", "Post Reports"],
             ["tickets", `Tickets${tickets.filter((t) => t.status !== "resolved" && t.status !== "closed").length ? ` (${tickets.filter((t) => t.status !== "resolved" && t.status !== "closed").length})` : ""}`],
             ["users", "Users"],
             ["ipblocks", "IP Blocks"],
@@ -385,11 +387,29 @@ export default function AdminPanel() {
               <span className="text-white/50 text-xs font-mono">
                 {models.filter((m) => !modelSearch.trim() || m.name.toLowerCase().includes(modelSearch.toLowerCase())).length} / {models.length}
               </span>
+              <select
+                data-testid="model-sort"
+                value={modelSort}
+                onChange={(e) => setModelSort(e.target.value)}
+                className="ml-auto bg-black/40 border border-white/10 rounded-full px-3 h-8 text-white text-xs"
+              >
+                <option value="default">Default order</option>
+                <option value="rating_desc">Rating: high → low</option>
+                <option value="rating_asc">Rating: low → high</option>
+                <option value="followers_desc">Followers: high → low</option>
+              </select>
             </div>
 
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               {models
                 .filter((m) => !modelSearch.trim() || m.name.toLowerCase().includes(modelSearch.toLowerCase()))
+                .slice()
+                .sort((a, b) => {
+                  if (modelSort === "rating_desc") return (b.rating_score ?? -1) - (a.rating_score ?? -1);
+                  if (modelSort === "rating_asc") return (a.rating_score ?? 101) - (b.rating_score ?? 101);
+                  if (modelSort === "followers_desc") return (b.followers_count || 0) - (a.followers_count || 0);
+                  return 0;
+                })
                 .map((m) => (
                 <div key={m.id} className="rounded-2xl overflow-hidden bg-[#121217] border border-white/[0.06] relative">
                   <img src={m.photo_url} className="w-full aspect-square object-cover" alt="" />
@@ -405,6 +425,9 @@ export default function AdminPanel() {
                       {m.kyc_status === "pending" && <ShieldWarning size={14} weight="fill" className="text-[#F59E0B]" />}
                     </p>
                     <p className="text-white/50 text-xs">{m.country} · {m.total_earnings_coins || 0} 🪙</p>
+                    <p className="text-white/40 text-[10px] mt-0.5">
+                      ⭐ {m.rating_score != null ? `${m.rating_score}% (${m.rating_count})` : "no ratings"} · 👥 {m.followers_count || 0}
+                    </p>
                     <div className="mt-2 grid grid-cols-2 gap-1">
                       <button
                         data-testid={`msg-model-${m.id}`}
@@ -439,6 +462,11 @@ export default function AdminPanel() {
                         onClick={() => modelAction(m, "warn")}
                         className="h-8 rounded-full bg-[#FF2A9D]/20 text-[#FF2A9D] text-[10px] font-bold flex items-center justify-center gap-1"
                       ><Warning size={12} weight="bold" /> Warn</button>
+                      <button
+                        data-testid={`reset-model-${m.id}`}
+                        onClick={() => adminResetPassword("model", m.login_email || m.email)}
+                        className="h-8 rounded-full bg-[#00E5FF]/15 border border-[#00E5FF]/30 text-[#00E5FF] text-[10px] font-bold flex items-center justify-center gap-1"
+                      >🔑 Reset</button>
                       <button
                         data-testid={`del-model-${m.id}`}
                         onClick={() => modelAction(m, "delete")}
@@ -710,6 +738,12 @@ export default function AdminPanel() {
                             ><Prohibit size={12} weight="bold" /></button>
                           )}
                           <button
+                            data-testid={`reset-user-${u.id}`}
+                            onClick={() => adminResetPassword("user", u.email)}
+                            className="h-8 px-2 rounded-full bg-white/10 text-[#00E5FF] border border-[#00E5FF]/30 font-bold text-xs inline-flex items-center gap-1"
+                            title="Reset password"
+                          >🔑</button>
+                          <button
                             data-testid={`delete-user-${u.id}`}
                             onClick={() => userAction(u, "delete")}
                             className="h-8 w-8 grid place-items-center rounded-full bg-red-600/20 text-red-400 border border-red-500/30"
@@ -738,6 +772,8 @@ export default function AdminPanel() {
             onModelAction={modelAction}
           />
         )}
+
+        {tab === "post-reports" && <PostReportsPanel />}
 
         {tab === "tickets" && (
           <TicketsPanel
@@ -1289,3 +1325,79 @@ function StatCard({ icon: Icon, label, value, tid }) {
     </div>
   );
 }
+
+function PostReportsPanel() {
+  const [reports, setReports] = useState([]);
+  const [statusFilter, setStatusFilter] = useState("open");
+  const load = React.useCallback(async () => {
+    try {
+      const { data } = await api.get(`/admin/post_reports?status=${statusFilter}`);
+      setReports(data || []);
+    } catch { setReports([]); }
+  }, [statusFilter]);
+  useEffect(() => { load(); }, [load]);
+
+  const resolve = async (r, del) => {
+    const label = del ? "delete this post AND resolve" : "resolve";
+    if (!window.confirm(`Are you sure you want to ${label}?`)) return;
+    try {
+      await api.post(`/admin/post_reports/${r.id}/resolve?delete_post=${del}`);
+      toast.success(del ? "Post deleted" : "Marked resolved");
+      load();
+    } catch { toast.error("Failed"); }
+  };
+
+  return (
+    <div data-testid="post-reports-panel" className="space-y-3">
+      <div className="flex gap-2">
+        {["open", "resolved"].map((s) => (
+          <button
+            key={s}
+            data-testid={`post-report-filter-${s}`}
+            onClick={() => setStatusFilter(s)}
+            className={`h-9 px-4 rounded-full text-xs font-black ${statusFilter === s ? "bg-white text-black" : "bg-white/5 border border-white/10 text-white/70"}`}
+          >{s}</button>
+        ))}
+      </div>
+      {reports.length === 0 ? (
+        <p className="text-white/50 text-sm py-8 text-center">No {statusFilter} post reports.</p>
+      ) : reports.map((r) => (
+        <div key={r.id} data-testid={`post-report-${r.id}`} className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4 flex gap-4">
+          {r.post ? (
+            r.post.media_type === "video" ? (
+              <video src={r.post.media_url} className="w-24 h-24 rounded-xl object-cover bg-black" muted />
+            ) : (
+              <img src={r.post.media_url} alt="" className="w-24 h-24 rounded-xl object-cover bg-black" />
+            )
+          ) : <div className="w-24 h-24 rounded-xl bg-red-500/10 grid place-items-center text-red-400 text-[10px]">DELETED</div>}
+          <div className="flex-1 min-w-0">
+            <p className="text-white/40 text-[10px] uppercase font-black">{new Date(r.created_at).toLocaleString()}</p>
+            <p className="text-white font-black text-sm">
+              {r.model?.name || "Unknown model"} · reported by <span className="text-white/80">{r.reporter?.display_name || r.reporter?.email || "anon"}</span>
+            </p>
+            <p className="text-white/80 text-sm mt-1">"{r.reason}"</p>
+            {r.post?.caption && <p className="text-white/40 text-xs mt-1">Caption: {r.post.caption}</p>}
+            {!r.resolved && (
+              <div className="mt-3 flex gap-2">
+                <button data-testid={`post-report-resolve-${r.id}`} onClick={() => resolve(r, false)} className="h-8 px-3 rounded-full bg-white/10 border border-white/20 text-white text-xs font-black">Mark resolved</button>
+                <button data-testid={`post-report-delete-${r.id}`} onClick={() => resolve(r, true)} className="h-8 px-3 rounded-full bg-red-600/20 border border-red-500/40 text-red-400 text-xs font-black">Delete post</button>
+              </div>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Admin — Reset password for user or model.
+// Called from the Users table row menu (added to header actions).
+async function adminResetPassword(role, email) {
+  const newPw = window.prompt(`Set a new password for this ${role}:\n${email}`);
+  if (!newPw || newPw.length < 6) { toast.error("Password must be ≥ 6 chars"); return; }
+  try {
+    await api.post("/admin/reset_password", { email, role, new_password: newPw });
+    toast.success(`Password updated for ${email}`);
+  } catch (e) { toast.error(e?.response?.data?.detail || "Reset failed"); }
+}
+

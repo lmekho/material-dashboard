@@ -18,11 +18,12 @@ export default function ModelProfile() {
   const [gifts, setGifts] = useState([]);
   const [showGift, setShowGift] = useState(false);
   const [isFriend, setIsFriend] = useState(false);
+  const [isFollowing, setIsFollowing] = useState(false);
+  const [followBusy, setFollowBusy] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [isBlocked, setIsBlocked] = useState(false);
 
   useEffect(() => {
-    // Pass the viewer's UI language so the backend auto-translates bio + captions
     const lang = (typeof navigator !== "undefined" && (navigator.language || "en")).split("-")[0];
     api.get(`/models/${modelId}?lang=${lang}`).then((r) => setModel(r.data));
     api.get("/gifts").then((r) => setGifts(r.data));
@@ -30,7 +31,19 @@ export default function ModelProfile() {
     api.get("/me/blocks").then((r) => {
       setIsBlocked(!!(r.data || []).find((b) => b.model_id === modelId));
     }).catch(() => {});
+    api.get(`/models/${modelId}/stats`).then((r) => setIsFollowing(!!r.data.is_following)).catch(() => {});
   }, [modelId]);
+
+  const toggleFollow = async () => {
+    if (followBusy) return;
+    setFollowBusy(true);
+    try {
+      const { data } = await api.post(`/models/${modelId}/follow`);
+      setIsFollowing(!!data.following);
+      setModel((m) => m ? { ...m, followers_count: (m.followers_count || 0) + (data.following ? 1 : -1) } : m);
+    } catch (e) { toast.error(e?.response?.data?.detail || "Failed"); }
+    finally { setFollowBusy(false); }
+  };
 
   const toggleBlock = async () => {
     try {
@@ -73,18 +86,33 @@ export default function ModelProfile() {
           <ArrowLeft size={20} className="text-white" />
         </button>
 
-        {/* Friend toggle */}
-        <button
-          data-testid="profile-friend-toggle"
-          onClick={toggleFriend}
-          className={`absolute top-4 right-4 h-10 px-4 rounded-full flex items-center gap-2 font-bold text-sm ${
-            isFriend
-              ? "bg-white/10 border border-white/30 text-white"
-              : "brand-gradient text-white"
-          }`}
-        >
-          {isFriend ? <><UserMinus size={16} weight="bold" /> Friends</> : <><UserPlus size={16} weight="bold" /> Add friend</>}
-        </button>
+        {/* Follow / Friend actions */}
+        <div className="absolute top-4 right-4 flex gap-2">
+          <button
+            data-testid="profile-follow-toggle"
+            onClick={toggleFollow}
+            disabled={followBusy}
+            className={`h-10 px-4 rounded-full flex items-center gap-2 font-bold text-sm ${
+              isFollowing
+                ? "bg-white/10 border border-white/30 text-white"
+                : "bg-[#F59E0B] text-black"
+            }`}
+          >
+            {isFollowing ? "✓ Following" : "+ Follow"}
+          </button>
+          <button
+            data-testid="profile-friend-toggle"
+            onClick={toggleFriend}
+            className={`h-10 w-10 rounded-full flex items-center justify-center font-bold text-sm ${
+              isFriend
+                ? "bg-white/10 border border-white/30 text-white"
+                : "brand-gradient text-white"
+            }`}
+            title={isFriend ? "Remove friend" : "Add friend"}
+          >
+            {isFriend ? <UserMinus size={16} weight="bold" /> : <UserPlus size={16} weight="bold" />}
+          </button>
+        </div>
 
         {model.is_live && (
           <div className="absolute top-16 right-4 px-3 py-1.5 rounded-full bg-[#FF2A9D] flex items-center gap-1.5">
@@ -109,12 +137,20 @@ export default function ModelProfile() {
             {model.is_online && <span className="w-3 h-3 rounded-full bg-[#00E676] pulse-dot" />}
             <h1 className="font-display text-5xl font-black text-white tracking-tighter">{model.name}</h1>
           </div>
-          <div className="flex items-center gap-3 mt-2 text-white/80">
+          <div className="flex items-center gap-3 mt-2 text-white/80 flex-wrap">
             <img src={`https://flagcdn.com/w40/${model.country_code}.png`} className="w-5 h-4" alt="" />
             <span className="text-sm font-medium">{model.country}</span>
             <span className="text-white/40">·</span>
             <Star size={14} weight="fill" className="text-[#F59E0B]" />
-            <span className="text-sm font-mono font-bold">{model.rating?.toFixed(1)}</span>
+            <span data-testid="model-rating-score" className="text-sm font-mono font-bold">
+              {model.rating_score != null ? `${model.rating_score}%` : "—"}
+              {model.rating_count > 0 && <span className="text-white/40 text-[11px] ml-1">({model.rating_count})</span>}
+            </span>
+            <span className="text-white/40">·</span>
+            <span data-testid="model-followers-count" className="text-sm font-mono font-bold inline-flex items-center gap-1">
+              👥 {model.followers_count ?? 0}
+              <span className="text-white/40 text-[11px]">followers</span>
+            </span>
           </div>
         </div>
       </div>

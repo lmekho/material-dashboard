@@ -1,0 +1,39 @@
+{
+  "summary": "Iteration 41 batch — backend + frontend testing. Backend: 10/10 pytest passing after fixing an ObjectId leak in GET /api/models/{id}/stats. Frontend: latest-feed, model followers/rating badges, follow toggle, admin post-reports panel, quick-topup and model-sort testids present. One functional gap found: Chat.jsx has no visible chat-attach button (sendPicture handler is wired but the file-input + camera button are missing from the composer JSX), so users cannot send picture DMs from UI.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/models/{id}/stats", "issue": "Was returning HTTP 500 due to Mongo _id leak (jsonable_encoder ObjectId not iterable). Fixed in /app/backend/server.py line ~6051 by excluding _id in find_one projection."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Chat.jsx composer", "issue": "The chat-attach (camera) button and file input for sendPicture are not rendered. The sendPicture() JS function and Camera icon import exist (lines 4, 95, fileRef ref) but there is NO <button data-testid='chat-attach'> or <input type='file' ref={fileRef}> anywhere in the JSX composer (lines 216-239). Users cannot send image DMs from the UI even though the backend accepts image_url-only payloads.", "selector": "[data-testid=chat-attach]", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter41_batch.py",
+    "/app/test_reports/pytest/iter41.xml"
+  ],
+  "action_items": [
+    "Chat.jsx: add the missing composer chat-attach button + hidden <input type='file' ref={fileRef} accept='image/*' onChange={(e)=>sendPicture(e.target.files?.[0])} /> next to the chat-gift button so pictures can actually be selected & uploaded. Use data-testid='chat-attach' as spec requires."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 6081 lines — should be split into routers per resource (auth, chat, models, admin, multibeam, timeline, etc.). This is a maintainability risk.",
+    "Several endpoints reading model docs pass the whole find_one() result (including _id) into responses via jsonable_encoder — one such leak was in /models/{id}/stats. Recommend a global sanitizer or consistently pass {'_id': 0} projection.",
+    "model_ratings/follows collections have no created unique index on (user_id, model_id) — a race between two concurrent /follow calls could double-increment followers_count. Recommend adding a unique index."
+  ],
+  "updated_files": [
+    "/app/backend/server.py (fix _id leak in /models/{id}/stats)",
+    "/app/backend/tests/test_iter41_batch.py (new pytest suite, 10 tests)"
+  ],
+  "success_rate": {"backend": "100% (10/10 after fix)", "frontend": "~90% — 1 missing UI button"},
+  "test_credentials": "As per /app/memory/test_credentials.md — admin@gomeet.com/Admin@123, demo@gomeet.com/Demo@123, isil@gomeet.com/Model@123",
+  "seed_data_creation": "Test posts created on Isil for report flow are cleaned up (delete_post=true resolves + explicit DELETE on remaining). Follow/rate votes remain on Isil (idempotent — repeated up-vote returns changed:false; can be flipped later).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "iter-41 backend all green after the /models/{id}/stats _id fix. The only remaining bug is Chat.jsx missing the composer chat-attach button (see action_items). Verified via UI: latest-feed loads at /app/match; ModelProfile shows model-followers-count, model-rating-score, profile-follow-toggle (toggling increments 0→1 in-place). Admin panel PostReportsPanel is wired (post-report-<id>, post-report-resolve-<id>, post-report-delete-<id> testids). model-sort, dash-followers, dash-rating, quick-topup-sheet, call-topup, live-topup, mb-topup, rate-call-modal, rate-call-up, rate-call-down, phoneRing keyframes, streak-glow all exist in the source. Not verified end-to-end (need real call session): RateCallModal appearing after endCall.",
+  "rca of the issue": "Chat.jsx: developer wrote the sendPicture handler + Camera icon import + fileRef, but forgot to render the actual <button data-testid='chat-attach'> and hidden <input type='file'> inside the composer <div>. Fix: insert next to chat-gift button — button opens fileRef.current.click(); input's onChange calls sendPicture(e.target.files[0])."
+}

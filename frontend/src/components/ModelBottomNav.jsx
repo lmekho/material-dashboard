@@ -2,25 +2,26 @@ import React from "react";
 import {
   House, User, ChatCircleDots, Wallet, DotsThreeCircle,
 } from "@phosphor-icons/react";
+import { useT } from "@/lib/i18n";
 
 /**
- * Bottom navigation for the Model Dashboard — mirrors the shape of the
- * user-side BottomNav so switching apps feels consistent. Five tabs:
- * Home / Profile / Chat / Payouts / More. Tapping "More" simply flips
- * the dashboard into a list-style page (no drawer/sheet anymore).
+ * Bottom navigation for the Model Dashboard — mirrors the user-side nav.
+ * Labels are pulled through `useT()` so switching language in the picker
+ * instantly translates every tab across the whole dashboard.
  */
-const PRIMARY = [
-  { id: "overview", icon: House,           label: "Home" },
-  { id: "profile",  icon: User,            label: "Profile" },
-  { id: "messages", icon: ChatCircleDots,  label: "Chat" },
-  { id: "payouts",  icon: Wallet,          label: "Payouts" },
-  { id: "more",     icon: DotsThreeCircle, label: "More" },
-];
-
 export default function ModelBottomNav({
   tab, setTab,
   unreadMsgs = 0, unreadNotices = 0, blockedCount = 0,
 }) {
+  const { t } = useT();
+  const PRIMARY = [
+    { id: "overview", icon: House,           label: t("nav.home", "Home") },
+    { id: "profile",  icon: User,            label: t("nav.me", "Profile") },
+    { id: "messages", icon: ChatCircleDots,  label: t("nav.chat", "Chat") },
+    { id: "payouts",  icon: Wallet,          label: t("model.nav.payouts", "Payouts") },
+    { id: "more",     icon: DotsThreeCircle, label: t("model.nav.more", "More") },
+  ];
+
   return (
     <nav
       data-testid="model-bottom-nav"

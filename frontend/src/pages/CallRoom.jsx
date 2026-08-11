@@ -10,6 +10,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import GiftDrawer from "@/components/GiftDrawer";
 import GiftEffect from "@/components/GiftEffect";
 import FilterPicker, { CSS_FILTERS } from "@/components/FilterPicker";
+import QuickTopUp from "@/components/QuickTopUp";
+import RateCallModal from "@/components/RateCallModal";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { joinAgoraChannel, createCameraTrack, createCustomTrack } from "@/lib/agora";
@@ -35,6 +37,8 @@ export default function CallRoom() {
   const [connectError, setConnectError] = useState(null);
   const [isFriend, setIsFriend] = useState(false);
   const [flipping, setFlipping] = useState(false);
+  const [showTopUp, setShowTopUp] = useState(false);
+  const [showRate, setShowRate] = useState(false);
 
   const localVideoRef = useRef(null);
   const remoteVideoRef = useRef(null);
@@ -150,6 +154,14 @@ export default function CallRoom() {
     }
     try { Promise.resolve(agoraRef.current?.cleanup?.()).catch(() => {}); } catch {}
     refreshWallet().catch(() => {});
+    // Show the rating modal in-place instead of navigating away instantly.
+    // We keep it on the same screen so the fan sees who they're rating.
+    if (call?.model_id) setShowRate(true);
+    else nav("/app/discover", { replace: true });
+  };
+
+  const closeRateAndLeave = () => {
+    setShowRate(false);
     nav("/app/discover", { replace: true });
   };
 
@@ -429,6 +441,14 @@ export default function CallRoom() {
           <Gift size={16} weight="fill" className="text-white" />
         </button>
         <button
+          data-testid="call-topup"
+          onClick={() => setShowTopUp(true)}
+          className="w-9 h-9 rounded-full bg-[#F59E0B] grid place-items-center shrink-0"
+          title="Top up coins"
+        >
+          <Sparkle size={16} weight="fill" className="text-black" />
+        </button>
+        <button
           data-testid="call-end"
           onClick={() => endCall(false)}
           className="w-9 h-9 rounded-full bg-red-600 grid place-items-center shadow-2xl active:scale-95 shrink-0"
@@ -493,6 +513,15 @@ export default function CallRoom() {
         active={activeFilter}
         onClose={() => setShowFilters(false)}
         onPick={applyFilter}
+      />
+      <QuickTopUp open={showTopUp} onClose={() => setShowTopUp(false)} />
+      <RateCallModal
+        open={showRate}
+        modelId={call.model_id}
+        modelName={call.model?.name}
+        modelPhoto={call.model?.photo_url}
+        callId={call.id}
+        onClose={closeRateAndLeave}
       />
     </div>
   );

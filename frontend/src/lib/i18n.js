@@ -18,6 +18,9 @@ const DICTIONARY = {
     "nav.match": "Match",
     "nav.chat": "Chat",
     "nav.me": "Yo",
+    "nav.home": "Inicio",
+    "model.nav.payouts": "Pagos",
+    "model.nav.more": "Más",
     // Profile
     "profile.topup": "Recargar monedas",
     "profile.language": "Idioma",

@@ -289,6 +289,21 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - BroadcastRoom + LiveRoom goal moved to compact pills
 - `live_kicked` immediate teardown
 
+## Recent updates (Feb 11, 2026 — iter 41 batch, 15 items)
+- **Chat preview localized**: new `_preview_for(msg, lang)` in `list_conversations` + `model_messages` returns the translated copy when the viewer's language matches the stored `target_lang`. Model & user both see previews in their picked language.
+- **Model UI language sync**: `ModelBottomNav` uses `useT()`; `ModelLogin` and `Login` sync `data.model.language` / `data.user.language` into i18n on sign-in so the app UI matches the saved preference.
+- **Admin resets user AND model passwords**: new `POST /api/admin/reset_password` (model lookup matches `login_email` OR `email`); Users + Models tables show a 🔑 button.
+- **Send picture in DM**: `SendMessageIn.image_url` added server-side; Chat.jsx composer now has a `chat-attach` camera button + hidden file input; MessageBubble renders image-only bubbles with `msg-image-{id}`.
+- **Calendar-icon glow**: TopBar polls `/me/streak`; button pulses gold (`.streak-glow`) when today's coins are unclaimed.
+- **Report post + admin view**: new `POST /api/model/posts/{id}/report`, admin `GET /api/admin/post_reports` + resolve endpoint; ModelTimeline 3-dot menu → Report; new PostReportsPanel in Admin.
+- **Quick top-up widget**: `<QuickTopUp>` mounts in CallRoom (`call-topup`), LiveRoom (`live-topup`), MultiBeam admin-slot sheet (`mb-topup`); opens Stripe checkout in a new tab.
+- **Follower + rating**: `POST /api/models/{id}/follow` toggle; `POST /api/models/{id}/rate` with thumbs vote; both counts embedded in `GET /api/models/{id}` and `/model/me`; ModelProfile shows `model-followers-count` + `model-rating-score`; Follow button `profile-follow-toggle`; Model Dashboard shows `dash-rating` + `dash-followers` in the header.
+- **Post-call rating popup**: `<RateCallModal>` (`rate-call-modal`) appears on `endCall` in CallRoom with 👍/👎 buttons submitting to the rate endpoint.
+- **Latest posts feed**: `GET /api/timeline/latest` global feed; `/app/match` route now renders `<LatestFeed>`; bottom nav label swapped from "Match" to "Latest" with a FireSimple icon.
+- **Gift-sent toast removed** in `GiftDrawer.jsx`.
+- **Animated phone icon** on the LiveRoom take-private button (Phone icon + `phoneRing` + `phoneShake` keyframes).
+- **Admin models grid** shows rating + follower badges per model with a `model-sort` dropdown (rating asc/desc, followers desc).
+
 ## Recent updates (Feb 11, 2026 — iter 40 batch)
 - **Welcome-back toast removed** on `/login` (email + Google mock + admin) and `/model/login`.
 - **Model auto-online** at login — `POST /api/model/auth/login` now sets `is_online=true`; header toggle reflects this instantly. She can still flip off manually.

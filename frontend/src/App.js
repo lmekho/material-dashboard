@@ -18,6 +18,7 @@ import BroadcastRoom from "@/pages/BroadcastRoom";
 import Leaderboard from "@/pages/Leaderboard";
 import GiftSoundPlayer from "@/components/GiftSoundPlayer";
 import FirstImpressions from "@/pages/FirstImpressions";
+import LatestFeed from "@/pages/LatestFeed";
 import Messages from "@/pages/Messages";
 import Chat from "@/pages/Chat";
 import ModelProfile from "@/pages/ModelProfile";
@@ -190,7 +191,8 @@ function App() {
           <Route element={<ProtectedShell />}>
             <Route path="/app/discover" element={<Discover />} />
             <Route path="/app/live" element={<Live />} />
-            <Route path="/app/match" element={<FirstImpressions />} />
+            <Route path="/app/match" element={<LatestFeed />} />
+            <Route path="/app/first-impressions" element={<FirstImpressions />} />
             <Route path="/app/messages" element={<Messages />} />
             <Route path="/app/leaderboard" element={<Leaderboard />} />
             <Route path="/app/wallet" element={<Wallet />} />

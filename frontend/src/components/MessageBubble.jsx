@@ -51,6 +51,18 @@ export default function MessageBubble({ m, isMine }) {
   const display = showTranslated ? m.translated_text : m.text;
   const langLabel = LANG_LABELS[showTranslated ? m.source_lang : m.target_lang] || (m.source_lang || m.target_lang || "");
 
+  // Image message (photo the user or model sent through the DM composer).
+  if (m.image_url && !m.text) {
+    return (
+      <div
+        data-testid={`msg-image-${m.id}`}
+        className={`max-w-[70%] rounded-2xl overflow-hidden shadow-lg ${isMine ? "rounded-tr-sm" : "rounded-tl-sm"}`}
+      >
+        <img src={m.image_url} alt="attachment" className="w-full max-h-[320px] object-cover bg-black" />
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid={`msg-bubble-${m.id}`}

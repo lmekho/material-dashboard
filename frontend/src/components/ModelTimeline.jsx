@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { Heart, ChatCircle, Play, DotsThreeVertical, Trash } from "@phosphor-icons/react";
+import { Heart, ChatCircle, Play, DotsThreeVertical, Trash, Flag } from "@phosphor-icons/react";
 import { toast } from "sonner";
 
 /**
@@ -75,6 +75,16 @@ export default function ModelTimeline({ modelId, modelName = "Model", modelPhoto
 }
 
 function PostCard({ post, modelName, modelPhoto, badge, onLike, onOpen, ownerMode = false, onDelete }) {
+  const [menuOpen, setMenuOpen] = React.useState(false);
+  const reportPost = async () => {
+    setMenuOpen(false);
+    const reason = window.prompt("Why are you reporting this post? (min 3 chars)");
+    if (!reason || reason.trim().length < 3) return;
+    try {
+      await api.post(`/model/posts/${post.id}/report`, { reason: reason.trim() });
+      toast.success("Thanks — an admin will review shortly");
+    } catch (e) { toast.error(e?.response?.data?.detail || "Report failed"); }
+  };
   const isVideo = post.media_type === "video";
   const [showComments, setShowComments] = useState(false);
   const [comments, setComments] = useState(null);
@@ -138,7 +148,27 @@ function PostCard({ post, modelName, modelPhoto, badge, onLike, onOpen, ownerMod
             <Trash size={15} weight="bold" />
           </button>
         ) : (
-          <button className="ml-auto w-7 h-7 rounded-full hover:bg-white/5 grid place-items-center text-white/40"><DotsThreeVertical size={16} weight="bold" /></button>
+          <div className="ml-auto relative">
+            <button
+              data-testid={`timeline-menu-${post.id}`}
+              onClick={() => setMenuOpen((v) => !v)}
+              className="w-7 h-7 rounded-full hover:bg-white/5 grid place-items-center text-white/40"
+            ><DotsThreeVertical size={16} weight="bold" /></button>
+            {menuOpen && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
+                <div className="absolute right-0 top-8 z-20 bg-[#1a1a22] border border-white/10 rounded-xl overflow-hidden shadow-2xl w-44">
+                  <button
+                    data-testid={`timeline-report-${post.id}`}
+                    onClick={reportPost}
+                    className="w-full flex items-center gap-2 px-3 py-2.5 text-red-400 text-xs font-semibold hover:bg-red-500/10"
+                  >
+                    <Flag size={14} weight="bold" /> Report post
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         )}
       </div>
 

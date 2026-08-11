@@ -8,10 +8,12 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { GoogleLogo, Envelope, DeviceMobile } from "@phosphor-icons/react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
+import { useT } from "@/lib/i18n";
 
 export default function Login() {
   const nav = useNavigate();
   const { setSession } = useAuth();
+  const { setLang } = useT();
   const [mode, setMode] = useState("login"); // login|register
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -26,6 +28,7 @@ export default function Login() {
       const payload = mode === "login" ? { email, password } : { email, password, display_name: name };
       const { data } = await api.post(endpoint, payload);
       setSession(data.token, data.user);
+      if (data.user?.language) setLang(data.user.language);
       nav("/app/discover");
     } catch (err) {
       toast.error(err.response?.data?.detail || "Authentication failed");

@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
-import { ArrowLeft, PaperPlaneRight, Gift, VideoCamera, UserPlus, UserMinus, Flag } from "@phosphor-icons/react";
+import { ArrowLeft, PaperPlaneRight, Gift, VideoCamera, UserPlus, UserMinus, Flag, Camera } from "@phosphor-icons/react";
 import { motion } from "framer-motion";
 import GiftDrawer from "@/components/GiftDrawer";
 import ReportDialog from "@/components/ReportDialog";
@@ -21,6 +21,7 @@ export default function Chat() {
   const [showReport, setShowReport] = useState(false);
   const [isFriend, setIsFriend] = useState(false);
   const scrollRef = useRef(null);
+  const fileRef = useRef(null);
   const { refreshWallet } = useAuth();
   const { refresh: refreshUnread } = useUnread();
 
@@ -89,6 +90,19 @@ export default function Chat() {
       setText(t);
       toast.error(e.response?.data?.detail || "Could not send");
     }
+  };
+
+  const sendPicture = async (file) => {
+    if (!file) return;
+    if (file.size > 15 * 1024 * 1024) { toast.error("Max 15 MB per picture"); return; }
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const { data: uploaded } = await api.post("/upload/image", fd, { headers: { "Content-Type": "multipart/form-data" } });
+      const image_url = uploaded.url || `${process.env.REACT_APP_BACKEND_URL}/api/files/${uploaded.path}`;
+      await api.post(`/messages/${modelId}`, { image_url });
+      await load();
+    } catch (e) { toast.error(e?.response?.data?.detail || "Picture upload failed"); }
   };
 
   const toggleFriend = async () => {
@@ -207,6 +221,21 @@ export default function Chat() {
         >
           <Gift size={18} weight="fill" className="text-[#FF2A9D]" />
         </button>
+        <button
+          data-testid="chat-attach"
+          onClick={() => fileRef.current?.click()}
+          className="w-10 h-10 grid place-items-center rounded-full bg-white/5 border border-white/15"
+          title="Send a photo"
+        >
+          <Camera size={18} weight="regular" className="text-white/80" />
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => sendPicture(e.target.files?.[0])}
+        />
         <input
           data-testid="chat-input"
           value={text} onChange={(e) => setText(e.target.value)}

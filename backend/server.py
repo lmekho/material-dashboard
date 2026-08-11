@@ -707,6 +707,7 @@ class SendMessageIn(BaseModel):
     text: Optional[str] = None
     gift_id: Optional[str] = None
     call_id: Optional[str] = None  # if present, message is in-call — hidden from everyday thread
+    image_url: Optional[str] = None  # picture the user attached to the DM
 
 class LiveJoinIn(BaseModel):
     pass
@@ -1458,6 +1459,12 @@ async def list_models(filter: Optional[str] = None, q: Optional[str] = None, inc
     active_set = set(active_ids)
     for d in docs:
         d["has_recent_post"] = d.get("id") in active_set
+        # Attach live-computed rating + follower fields (mirrors _augment_model)
+        up, dn = int(d.get("rating_up", 0) or 0), int(d.get("rating_down", 0) or 0)
+        total = up + dn
+        d["rating_score"] = round(100.0 * up / total, 1) if total > 0 else None
+        d["rating_count"] = total
+        d["followers_count"] = int(d.get("followers_count", 0) or 0)
     return docs
 
 @api.get("/models/{model_id}")
@@ -1501,6 +1508,12 @@ async def get_model(model_id: str, lang: Optional[str] = None):
                 else:
                     asyncio.create_task(_bg_translate_and_cache(cap, src, tgt, cap_key))
         m["gallery"] = gallery
+    # Attach live-computed follower + rating stats for the profile header.
+    up, dn = int(m.get("rating_up", 0) or 0), int(m.get("rating_down", 0) or 0)
+    total = up + dn
+    m["rating_score"] = round(100.0 * up / total, 1) if total > 0 else None
+    m["rating_count"] = total
+    m["followers_count"] = int(m.get("followers_count", 0) or 0)
     return m
 
 
@@ -1984,6 +1997,11 @@ async def model_login(body: ModelLoginIn, request: Request):
 @api.get("/model/me")
 async def model_me(m=Depends(current_model)):
     m.pop("password_hash", None)
+    up, dn = int(m.get("rating_up", 0) or 0), int(m.get("rating_down", 0) or 0)
+    total = up + dn
+    m["rating_score"] = round(100.0 * up / total, 1) if total > 0 else None
+    m["rating_count"] = total
+    m["followers_count"] = int(m.get("followers_count", 0) or 0)
     return m
 
 @api.patch("/model/me")
@@ -2491,17 +2509,31 @@ async def model_incoming_calls(m=Depends(current_model)):
         out.append(c)
     return out
 
+def _preview_for(m: dict, lang: str) -> str:
+    """Pick the best text preview for a conversation row given the viewer's
+    preferred language. Returns the translated copy if it exists and the
+    target language matches, otherwise falls back to the original text /
+    gift caption."""
+    if m.get("gift_name"):
+        return f"{m.get('gift_name')} 🎁"
+    if lang and m.get("translated_text") and m.get("target_lang") == lang:
+        return m["translated_text"]
+    if m.get("translated_text") and (not m.get("source_lang") or m.get("source_lang") != lang):
+        return m["translated_text"]
+    return m.get("text") or ""
+
 @api.get("/model/messages")
 async def model_messages(m=Depends(current_model)):
     # group messages by user; compute unread count of user→model msgs the model
     # hasn't read yet (`read_by_model` flag written by /model/messages/{user_id}/read).
+    lang = m.get("language") or "en"
     conv = {}
     async for msg in db.messages.find({"model_id": m["id"], "is_call": {"$ne": True}}).sort("created_at", -1):
         uid = msg["user_id"]
         if uid not in conv:
             conv[uid] = {
                 "user_id": uid,
-                "last_message": msg.get("text") or (msg.get("gift_name") or "Gift"),
+                "last_message": _preview_for(msg, lang),
                 "last_at": msg["created_at"],
                 "unread": 0,
             }
@@ -3077,11 +3109,17 @@ async def model_get_call(call_id: str, m=Depends(current_model)):
 @api.get("/messages/conversations")
 async def list_conversations(user=Depends(current_user)):
     # Fetch all NON-CALL messages involving user, group by model
+    lang = user.get("language") or "en"
     conv = {}
     async for m in db.messages.find({"user_id": user["id"], "is_call": {"$ne": True}}).sort("created_at", -1):
         mid = m["model_id"]
         if mid not in conv:
-            conv[mid] = {"model_id": mid, "last_message": m.get("text") or (m.get("gift_name", "Gift") + " 🎁"), "last_at": m["created_at"], "unread": 0}
+            conv[mid] = {
+                "model_id": mid,
+                "last_message": _preview_for(m, lang),
+                "last_at": m["created_at"],
+                "unread": 0,
+            }
     # Count unread model→user messages per conversation
     unread_pipeline = [
         {"$match": {"user_id": user["id"], "sender": "model", "read_by_user": {"$ne": True}, "is_call": {"$ne": True}}},
@@ -3151,7 +3189,7 @@ async def send_message(model_id: str, body: SendMessageIn, user=Depends(current_
         raise HTTPException(404, "Model not found")
     if await _is_blocked(model_id, user["id"]):
         raise HTTPException(403, "This model is not accepting messages from you")
-    if not body.text and not body.gift_id:
+    if not body.text and not body.gift_id and not body.image_url:
         raise HTTPException(400, "Empty message")
     gift_meta = None
     if body.gift_id:
@@ -3183,6 +3221,7 @@ async def send_message(model_id: str, body: SendMessageIn, user=Depends(current_
         "gift_id": body.gift_id,
         "gift_name": gift_meta["name"] if gift_meta else None,
         "gift_emoji": gift_meta["emoji"] if gift_meta else None,
+        "image_url": body.image_url,
         "is_call": bool(body.call_id),
         "call_id": body.call_id,
         "created_at": now_iso(),
@@ -5811,6 +5850,207 @@ async def my_bag(user=Depends(current_user)):
         p["expired"] = bool(p.get("expires_at") and p["expires_at"] < now_iso)
     active = await _get_active_cosmetics(user["id"])
     return {"items": purchases, "active": active}
+
+
+# ═════════════════════════════════════════════════════════════════════
+# Iter-41 · Follow / Rating / Post-report / Latest-feed / Admin actions
+# ═════════════════════════════════════════════════════════════════════
+
+async def _augment_model(doc: dict, viewer_user_id: Optional[str] = None) -> dict:
+    """Attach live-computed followers_count / rating fields to a model doc
+    before returning it to the client. Also computes `is_following` when a
+    signed-in fan requested it."""
+    if not doc: return doc
+    doc = {k: v for k, v in doc.items() if k != "password_hash"}
+    doc["followers_count"] = int(doc.get("followers_count", 0) or 0)
+    up, dn = int(doc.get("rating_up", 0) or 0), int(doc.get("rating_down", 0) or 0)
+    doc["rating_up"] = up
+    doc["rating_down"] = dn
+    total = up + dn
+    doc["rating_score"] = round(100.0 * up / total, 1) if total > 0 else None
+    doc["rating_count"] = total
+    if viewer_user_id:
+        f = await db.follows.find_one({"user_id": viewer_user_id, "model_id": doc.get("id")})
+        doc["is_following"] = bool(f)
+    return doc
+
+
+class FollowIn(BaseModel):
+    pass  # body-less toggle
+
+
+@api.post("/models/{model_id}/follow")
+async def toggle_follow(model_id: str, user=Depends(current_user)):
+    """Toggle follow state. Increments/decrements the cached counter."""
+    m = await db.models.find_one({"id": model_id}, {"_id": 0, "id": 1})
+    if not m: raise HTTPException(404, "Model not found")
+    existing = await db.follows.find_one({"user_id": user["id"], "model_id": model_id})
+    if existing:
+        await db.follows.delete_one({"_id": existing["_id"]})
+        await db.models.update_one({"id": model_id}, {"$inc": {"followers_count": -1}})
+        return {"following": False}
+    await db.follows.insert_one({
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        "model_id": model_id,
+        "followed_at": now_iso(),
+    })
+    await db.models.update_one({"id": model_id}, {"$inc": {"followers_count": 1}})
+    return {"following": True}
+
+
+class RateModelIn(BaseModel):
+    call_id: Optional[str] = None
+    vote: Literal["up", "down"]
+
+
+@api.post("/models/{model_id}/rate")
+async def rate_model(model_id: str, body: RateModelIn, user=Depends(current_user)):
+    """A fan rates a model after a call. One rating per user per model
+    (upserted). If the fan changes their vote we adjust the counters."""
+    m = await db.models.find_one({"id": model_id}, {"_id": 0, "id": 1})
+    if not m: raise HTTPException(404, "Model not found")
+    prev = await db.model_ratings.find_one({"user_id": user["id"], "model_id": model_id})
+    inc = {}
+    if prev and prev.get("vote") == body.vote:
+        return {"vote": body.vote, "changed": False}
+    if prev:
+        # Flip: subtract from the old bucket
+        inc[f"rating_{prev['vote']}"] = -1
+    inc[f"rating_{body.vote}"] = inc.get(f"rating_{body.vote}", 0) + 1
+    await db.models.update_one({"id": model_id}, {"$inc": inc})
+    await db.model_ratings.update_one(
+        {"user_id": user["id"], "model_id": model_id},
+        {"$set": {
+            "user_id": user["id"],
+            "model_id": model_id,
+            "vote": body.vote,
+            "call_id": body.call_id,
+            "updated_at": now_iso(),
+        }},
+        upsert=True,
+    )
+    return {"vote": body.vote, "changed": True}
+
+
+@api.get("/models/{model_id}/rating")
+async def get_model_rating(model_id: str):
+    m = await db.models.find_one({"id": model_id}, {"_id": 0, "rating_up": 1, "rating_down": 1, "followers_count": 1})
+    if not m: raise HTTPException(404, "Model not found")
+    up, dn = int(m.get("rating_up", 0) or 0), int(m.get("rating_down", 0) or 0)
+    total = up + dn
+    return {
+        "rating_up": up,
+        "rating_down": dn,
+        "rating_count": total,
+        "rating_score": round(100.0 * up / total, 1) if total else None,
+        "followers_count": int(m.get("followers_count", 0) or 0),
+    }
+
+
+class ReportPostIn(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=280)
+
+
+@api.post("/model/posts/{post_id}/report")
+async def report_post(post_id: str, body: ReportPostIn, user=Depends(current_user)):
+    p = await db.model_posts.find_one({"id": post_id}, {"_id": 0, "id": 1, "model_id": 1})
+    if not p: raise HTTPException(404, "Post not found")
+    dup = await db.post_reports.find_one({"post_id": post_id, "reporter_user_id": user["id"]})
+    if dup: return {"reported": True, "duplicate": True}
+    await db.post_reports.insert_one({
+        "id": str(uuid.uuid4()),
+        "post_id": post_id,
+        "post_model_id": p["model_id"],
+        "reporter_user_id": user["id"],
+        "reason": body.reason,
+        "resolved": False,
+        "created_at": now_iso(),
+    })
+    return {"reported": True}
+
+
+@api.get("/admin/post_reports")
+async def admin_list_post_reports(status: Optional[str] = None, _=Depends(require_admin)):
+    q = {}
+    if status == "open": q["resolved"] = False
+    elif status == "resolved": q["resolved"] = True
+    reports = await db.post_reports.find(q, {"_id": 0}).sort("created_at", -1).to_list(200)
+    # Attach post + reporter + model previews
+    out = []
+    for r in reports:
+        post = await db.model_posts.find_one({"id": r["post_id"]}, {"_id": 0, "media_url": 1, "media_type": 1, "caption": 1})
+        model = await db.models.find_one({"id": r["post_model_id"]}, {"_id": 0, "name": 1, "photo_url": 1, "email": 1})
+        reporter = await db.users.find_one({"id": r["reporter_user_id"]}, {"_id": 0, "display_name": 1, "email": 1})
+        r["post"] = post; r["model"] = model; r["reporter"] = reporter
+        out.append(r)
+    return out
+
+
+@api.post("/admin/post_reports/{report_id}/resolve")
+async def admin_resolve_report(report_id: str, delete_post: bool = False, _=Depends(require_admin)):
+    r = await db.post_reports.find_one({"id": report_id})
+    if not r: raise HTTPException(404, "Report not found")
+    if delete_post:
+        await db.model_posts.delete_one({"id": r["post_id"]})
+        # Also cascade-clean comments & reactions
+        await db.model_post_comments.delete_many({"post_id": r["post_id"]})
+        await db.model_post_reactions.delete_many({"post_id": r["post_id"]})
+    await db.post_reports.update_one({"id": report_id}, {"$set": {"resolved": True, "resolved_at": now_iso()}})
+    return {"resolved": True}
+
+
+class AdminResetPasswordIn(BaseModel):
+    email: EmailStr
+    role: Literal["user", "model"]
+    new_password: str = Field(..., min_length=6, max_length=200)
+
+
+@api.post("/admin/reset_password")
+async def admin_reset_password(body: AdminResetPasswordIn, _=Depends(require_admin)):
+    """Admin sets a new password directly for a user OR model. Useful when
+    a fan reports the password-reset email never arrived."""
+    if body.role == "user":
+        doc = await db.users.find_one({"email": body.email.lower()}, {"_id": 0, "id": 1})
+        coll = db.users
+    else:
+        # Models are stored with either `login_email` (dashboard sign-in) or
+        # a plain `email`. Match either one for admin convenience.
+        e = body.email.lower()
+        doc = await db.models.find_one(
+            {"$or": [{"login_email": e}, {"email": e}]}, {"_id": 0, "id": 1},
+        )
+        coll = db.models
+    if not doc:
+        raise HTTPException(404, f"{body.role.title()} not found")
+    ph = hash_pw(body.new_password)
+    await coll.update_one({"id": doc["id"]}, {"$set": {"password_hash": ph, "password_reset_at": now_iso()}})
+    return {"reset": True, "role": body.role}
+
+
+@api.get("/timeline/latest")
+async def timeline_latest(limit: int = 30, skip: int = 0):
+    """A public 'Latest Moments' feed pulling posts from every model, newest
+    first. Used by the fan-side Latest tab that replaced the Match feature."""
+    posts = await db.model_posts.find({}, {"_id": 0}).sort("created_at", -1).skip(skip).limit(min(max(limit, 1), 60)).to_list(60)
+    # Attach owning-model preview so the feed renders as `<Model> · <caption>`
+    out = []
+    for p in posts:
+        m = await db.models.find_one({"id": p["model_id"]}, {"_id": 0, "name": 1, "photo_url": 1})
+        p["model"] = m or {}
+        out.append(p)
+    return out
+
+
+# --- Follower + rating augmentation on existing model endpoints ------------
+
+@api.get("/models/{model_id}/stats")
+async def model_public_stats(model_id: str, user_id: Optional[str] = None):
+    """Standalone endpoint frontends can call to lazily fetch stats without
+    reloading the whole model doc (used by the profile page header)."""
+    m = await db.models.find_one({"id": model_id}, {"_id": 0})
+    if not m: raise HTTPException(404, "Model not found")
+    return await _augment_model(m, viewer_user_id=user_id)
 
 
 

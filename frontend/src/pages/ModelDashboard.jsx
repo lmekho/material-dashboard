@@ -332,12 +332,19 @@ export default function ModelDashboard() {
                 <ShieldCheck size={16} weight="fill" className="text-[#00E676] shrink-0" />
               )}
             </p>
-            <div className="flex items-center gap-1 mt-0.5 min-w-0">
+            <div className="flex items-center gap-1 mt-0.5 min-w-0 flex-wrap">
               <img src={`https://flagcdn.com/w20/${me.country_code}.png`} alt="" className="w-3.5 h-2.5 shrink-0" />
               <span className="text-[11px] text-white/60 truncate">{me.country}</span>
               <span className="text-white/30">·</span>
               <Star size={10} weight="fill" className="text-[#F59E0B] shrink-0" />
-              <span className="text-[11px] font-mono">{me.rating?.toFixed(1)}</span>
+              <span data-testid="dash-rating" className="text-[11px] font-mono">
+                {me.rating_score != null ? `${me.rating_score}%` : "—"}
+                {me.rating_count > 0 && <span className="text-white/40 ml-0.5">({me.rating_count})</span>}
+              </span>
+              <span className="text-white/30">·</span>
+              <span data-testid="dash-followers" className="text-[11px] font-mono inline-flex items-center gap-0.5">
+                👥 {me.followers_count ?? 0}
+              </span>
             </div>
           </div>
         </div>

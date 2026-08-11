@@ -1,19 +1,34 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CalendarCheck, X } from "@phosphor-icons/react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAuth } from "@/context/AuthContext";
 import StreakCard from "@/components/StreakCard";
+import { api } from "@/lib/api";
 
 /**
- * Top bar shown on every user-facing tab.
- * Right side: coin balance chip + a 🗓 button that opens the Daily Streak
- * popover (bottom-sheet on mobile). Tapping outside dismisses it.
+ * Top bar shown on every user-facing tab. The calendar 🗓 button opens
+ * the Daily Streak sheet. When the current-day reward is unclaimed the
+ * button gets a gold pulse (`.streak-glow`) to invite the tap.
  */
 export default function TopBar() {
   const { user } = useAuth();
   const nav = useNavigate();
   const [streakOpen, setStreakOpen] = useState(false);
+  const [unclaimed, setUnclaimed] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const fetchStreak = () =>
+      api.get("/me/streak").then((r) => { if (!cancelled) setUnclaimed(!r.data.claimed_today); }).catch(() => {});
+    fetchStreak();
+    // Re-check every 5 min so the glow appears if the user leaves the tab
+    // open through midnight.
+    const t = setInterval(fetchStreak, 5 * 60 * 1000);
+    return () => { cancelled = true; clearInterval(t); };
+  }, [user]);
+
   if (!user) return null;
   return (
     <>
@@ -55,9 +70,13 @@ export default function TopBar() {
 
         <button
           data-testid="top-bar-daily"
-          onClick={() => setStreakOpen(true)}
-          className="w-10 h-10 grid place-items-center rounded-full bg-black/40 border border-white/10 text-white/70 hover:border-[#F59E0B]/50 hover:text-[#F59E0B] transition-colors"
-          title="Daily streak"
+          onClick={() => { setStreakOpen(true); setUnclaimed(false); }}
+          className={`w-10 h-10 grid place-items-center rounded-full border transition-colors ${
+            unclaimed
+              ? "bg-[#F59E0B]/15 border-[#F59E0B]/60 text-[#F59E0B] streak-glow"
+              : "bg-black/40 border-white/10 text-white/70 hover:border-[#F59E0B]/50 hover:text-[#F59E0B]"
+          }`}
+          title={unclaimed ? "🔥 Claim today's coins!" : "Daily streak"}
         >
           <CalendarCheck size={22} weight="duotone" />
         </button>

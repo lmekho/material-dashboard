@@ -7,10 +7,12 @@ import { Input } from "@/components/ui/input";
 import { Star, Broadcast } from "@phosphor-icons/react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
+import { useT } from "@/lib/i18n";
 
 export default function ModelLogin() {
   const nav = useNavigate();
   const { setSession } = useAuth();
+  const { setLang } = useT();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -22,6 +24,9 @@ export default function ModelLogin() {
       const { data } = await api.post("/model/auth/login", { email, password });
       const modelUser = { ...data.model, role: "model" };
       setSession(data.token, modelUser);
+      // Sync UI language to what the model saved server-side, so switching
+      // languages via LanguagePicker persists across sessions.
+      if (data.model.language) setLang(data.model.language);
       if (data.model.kyc_status !== "approved") {
         nav("/model/onboarding");
       } else {

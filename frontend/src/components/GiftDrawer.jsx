@@ -29,7 +29,8 @@ export default function GiftDrawer({ open, onClose, modelId, inCall = false, cal
       } else {
         await api.post(`/gifts/send/${modelId}`, { gift_id: g.id });
       }
-      toast.success(`Sent ${g.emoji} ${g.name}!`);
+      // Broadcast to fan clients (in a call room they still see the fly animation)
+      // No on-screen toast — the animation and coin deduction are feedback enough.
       await refreshWallet();
       if (onSent) onSent(g.emoji);
       onClose?.();

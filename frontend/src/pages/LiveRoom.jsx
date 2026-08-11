@@ -4,12 +4,13 @@ import { motion, AnimatePresence } from "framer-motion";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import {
-  ArrowLeft, PaperPlaneRight, Gift, Users, Coins, Heart, Broadcast, Lock,
+  ArrowLeft, PaperPlaneRight, Gift, Users, Coins, Heart, Broadcast, Lock, Phone,
 } from "@phosphor-icons/react";
 import { useAuth } from "@/context/AuthContext";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import { joinAgoraAsAudience } from "@/lib/agora";
 import GiftDrawer from "@/components/GiftDrawer";
+import QuickTopUp from "@/components/QuickTopUp";
 import GiftEffect from "@/components/GiftEffect";
 import EntryBeamBanner from "@/components/EntryBeamBanner";
 
@@ -28,6 +29,7 @@ export default function LiveRoom() {
   const [feed, setFeed] = useState([]);
   const [text, setText] = useState("");
   const [showGift, setShowGift] = useState(false);
+  const [showTopUp, setShowTopUp] = useState(false);
   const [viewerCount, setViewerCount] = useState(0);
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [flying, setFlying] = useState(null);
@@ -469,10 +471,10 @@ export default function LiveRoom() {
               nav(`/app/call/${data.id}`);
             } catch (e) { toast.error(e.response?.data?.detail || "Failed to take private"); }
           }}
-          className="w-12 h-12 rounded-full bg-[#00E676] grid place-items-center shadow-lg relative"
+          className="w-12 h-12 rounded-full bg-[#00E676] grid place-items-center shadow-lg relative animate-[phoneRing_1.4s_ease-in-out_infinite]"
           title="Take private"
         >
-          <Lock size={20} weight="fill" className="text-black" />
+          <Phone size={22} weight="fill" className="text-black animate-[phoneShake_0.9s_ease-in-out_infinite]" />
           {(session.model?.take_private_fee || 0) > 0 && (
             <span className="absolute -top-1 -right-1 bg-black text-[8px] font-black text-white rounded-full px-1 py-0.5">{session.model.take_private_fee}🪙</span>
           )}
@@ -483,6 +485,14 @@ export default function LiveRoom() {
           className="w-12 h-12 rounded-full bg-[#F59E0B] grid place-items-center shadow-lg"
         >
           <Gift size={20} weight="fill" className="text-black" />
+        </button>
+        <button
+          data-testid="live-topup"
+          onClick={() => setShowTopUp(true)}
+          className="w-12 h-12 rounded-full bg-white/10 border border-white/20 grid place-items-center shadow-lg"
+          title="Top up coins"
+        >
+          <Coins size={20} weight="fill" className="text-[#F59E0B]" />
         </button>
       </div>
 
@@ -496,6 +506,7 @@ export default function LiveRoom() {
           await refreshWallet();
         }}
       />
+      <QuickTopUp open={showTopUp} onClose={() => setShowTopUp(false)} />
     </div>
   );
 }

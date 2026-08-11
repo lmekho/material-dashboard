@@ -288,3 +288,23 @@ body {
   z-index: 1;
   pointer-events: none;
 }
+
+
+/* Iter-41 · Animated "Take Private" phone icon in live rooms. */
+@keyframes phoneRing {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(0,230,118,0.55); }
+  50%      { box-shadow: 0 0 0 12px rgba(0,230,118,0); }
+}
+@keyframes phoneShake {
+  0%, 100% { transform: rotate(0deg); }
+  25%      { transform: rotate(-14deg); }
+  50%      { transform: rotate(0deg); }
+  75%      { transform: rotate(14deg); }
+}
+
+/* Iter-41 · Daily-streak calendar-icon glow when reward is unclaimed. */
+@keyframes streakGlow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(245,158,11,0.55); }
+  50%      { box-shadow: 0 0 0 8px rgba(245,158,11,0); }
+}
+.streak-glow { animation: streakGlow 1.8s ease-in-out infinite; }

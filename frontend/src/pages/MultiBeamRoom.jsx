@@ -11,6 +11,7 @@ import {
   Camera, CameraSlash, PaperPlaneRight, SignOut,
 } from "@phosphor-icons/react";
 import GiftDrawer from "@/components/GiftDrawer";
+import QuickTopUp from "@/components/QuickTopUp";
 import GiftEffect from "@/components/GiftEffect";
 import EntryBeamBanner from "@/components/EntryBeamBanner";
 import ViewerListDrawer from "@/components/ViewerListDrawer";
@@ -31,6 +32,7 @@ export default function MultiBeamRoom() {
   const [selected, setSelected] = useState(null);
   const [selectedKind, setSelectedKind] = useState("model"); // 'model' | 'admin'
   const [showGift, setShowGift] = useState(false);
+  const [showTopUp, setShowTopUp] = useState(false);
   const [gifts, setGifts] = useState([]);
   const [chatMsgs, setChatMsgs] = useState([]);
   const [chatText, setChatText] = useState("");
@@ -614,13 +616,13 @@ export default function MultiBeamRoom() {
             </div>
             <button data-testid="mb-close-sheet" onClick={() => setSelected(null)} className="w-9 h-9 rounded-full bg-white/5 grid place-items-center">✕</button>
           </div>
-          <div className={`grid ${selectedKind === "model" ? "grid-cols-2" : "grid-cols-1"} gap-2`}>
+          <div className={`grid ${selectedKind === "model" ? "grid-cols-2" : "grid-cols-2"} gap-2`}>
             <button
               data-testid="mb-gift"
               onClick={() => setShowGift(true)}
               className="h-12 rounded-full brand-gradient text-white font-black inline-flex items-center justify-center gap-2"
             ><Gift size={16} weight="fill" /> {selectedKind === "admin" ? "Tip Admin" : "Send gift"}</button>
-            {selectedKind === "model" && (
+            {selectedKind === "model" ? (
               <button
                 data-testid="mb-invite-private"
                 onClick={() => invitePrivate(selected.occupant_id)}
@@ -629,6 +631,12 @@ export default function MultiBeamRoom() {
                 <span className="inline-flex items-center gap-1"><VideoCamera size={16} weight="fill" /> Private call</span>
                 <span className="text-[9px] font-bold opacity-80">40 🪙/min · 3 min discount</span>
               </button>
+            ) : (
+              <button
+                data-testid="mb-topup"
+                onClick={() => { setSelected(null); setShowTopUp(true); }}
+                className="h-12 rounded-full bg-white/10 border border-white/20 text-white font-black inline-flex items-center justify-center gap-2"
+              >⚡ Top up coins</button>
             )}
           </div>
         </div>
@@ -640,6 +648,7 @@ export default function MultiBeamRoom() {
         gifts={gifts}
         onSend={doGift}
       />
+      <QuickTopUp open={showTopUp} onClose={() => setShowTopUp(false)} />
 
       <ViewerListDrawer open={showViewers} onClose={() => setShowViewers(false)} roomId={roomId} />
       {/* Fly-in avatar when a slot becomes newly occupied */}
