@@ -16,7 +16,7 @@ import { useAuth } from "@/context/AuthContext";
  * roundtrip.
  */
 export default function LockedMediaComposer({ open, onClose, targetUserId, onSent }) {
-  const { session, user: currentUser } = useAuth();
+  const { user: currentUser } = useAuth();
   const [file, setFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
   const [price, setPrice] = useState(500);
@@ -43,15 +43,13 @@ export default function LockedMediaComposer({ open, onClose, targetUserId, onSen
     if (isNaN(p) || p < 10 || p > 100000) { toast.error("Price must be 10–100 000 🪙"); return; }
     setBusy(true);
     try {
-      // 1. Upload the raw media
+      // 1. Upload the raw media (interceptor attaches the bearer token)
       const fd = new FormData();
       fd.append("file", file);
-      const up = await fetch(`${API}/upload/image`, {
-        method: "POST", body: fd, headers: { Authorization: `Bearer ${session}` },
+      const { data: uploaded } = await api.post("/upload/image", fd, {
+        headers: { "Content-Type": "multipart/form-data" },
       });
-      if (!up.ok) throw new Error("Upload failed");
-      const { path } = await up.json();
-      const media_url = `${API}/files/${path}`;
+      const media_url = `${API}/files/${uploaded.path}`;
       const media_type = (file.type || "").startsWith("video/") ? "video" : "image";
       // 2. Create the locked-media doc as a DM
       const { data: locked } = await api.post("/model/locked_media", {

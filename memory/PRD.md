@@ -289,6 +289,13 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - BroadcastRoom + LiveRoom goal moved to compact pills
 - `live_kicked` immediate teardown
 
+## Recent updates (Feb 11, 2026)
+- **Locked media DM bug fixed** — `create_locked_media` now writes the DM message with the standard `user_id/model_id/sender/text/locked_media_id` schema so both `/model/messages/{user_id}` and `/messages/{model_id}` return the row. Both user AND model see the LockedMediaBubble instantly.
+- **`GET /locked_media/{id}` dual-auth** — now accepts model bearer tokens. Owning model short-circuits to `unlocked=true` so the bubble resolves on her side of the DM thread.
+- **`GET /model/posts/{id}/reactions` dual-auth** — accepts both user and model tokens (returns `my_reaction: null` for model callers) so the model can see reaction counts on her own Moments.
+- **Model Dashboard Profile → "Your Moments" section** — new `ProfileTimelineSection` embeds the Instagram-style `<ModelTimeline>` inside the Profile tab so the model reviews likes/reactions/comments inline and can post a new Moment in one tap (`data-testid="dashboard-timeline"` / `-add` / `-caption`).
+- **i18n dictionary (`/app/frontend/src/lib/i18n.js`)** — new `LangProvider` + `useT()` hook covering 16 languages. Wired to BottomNav, Profile tiles, Wallet/Live/Messages/Discover headings and LanguagePicker. Persists via `localStorage.preferred_lang`; RTL auto-applied for Arabic.
+
 ## Backend architecture
 - FastAPI monolith `/app/backend/server.py` (>3300 lines — split when needed)
 - Motor async MongoDB via `MONGO_URL` (never modified)

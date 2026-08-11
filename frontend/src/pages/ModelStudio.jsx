@@ -15,7 +15,8 @@ import { toast } from "sonner";
  */
 export default function ModelStudio() {
   const nav = useNavigate();
-  const { user, session } = useAuth();
+  const { user: currentUser } = useAuth();
+  const user = currentUser;
   const [tab, setTab] = useState("posts");
   const [posts, setPosts] = useState([]);
   const [locked, setLocked] = useState([]);
@@ -48,13 +49,12 @@ export default function ModelStudio() {
       const fd = new FormData();
       fd.append("file", file);
       const isVideo = (file.type || "").startsWith("video/");
-      // Upload to storage
-      const up = await fetch(`${API}/upload/image`, {
-        method: "POST", body: fd, headers: { Authorization: `Bearer ${session}` },
+      // Upload via `api` so the axios interceptor attaches the correct
+      // model bearer token from localStorage.
+      const { data: uploaded } = await api.post("/upload/image", fd, {
+        headers: { "Content-Type": "multipart/form-data" },
       });
-      if (!up.ok) throw new Error("Upload failed");
-      const { path } = await up.json();
-      const media_url = `${API}/files/${path}`;
+      const media_url = `${API}/files/${uploaded.path}`;
       const media_type = isVideo ? "video" : "image";
       if (pendingKind === "post") {
         await api.post("/model/posts", { media_url, media_type, caption });

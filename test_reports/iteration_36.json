@@ -1,0 +1,41 @@
+{
+  "summary": "Verified 3 deltas: (1) Model Dashboard Profile → 'Your Moments' timeline section renders with correct data-testids and lists model's own posts; (2) Locked-media DM message row is now persisted in messages collection and returned by BOTH /model/messages/{user_id} and /messages/{model_id} threads (backend contract green); reactions endpoint now accepts model tokens (200 with my_reaction=null); (3) i18n language picker successfully translates nav labels, profile tiles, wallet/live/messages headings, discover search placeholder; persists across reload via localStorage key `preferred_lang`. All 4 pytest cases (test_iteration36.py) PASS. Discovered ONE regression-adjacent critical bug for the DM locked-media flow: GET /api/locked_media/{id} still requires current_user, so when the MODEL opens her own DM thread the LockedMediaBubble hits 401 and stays stuck on 'Loading…' forever — same root cause pattern as the paid_feed/reactions issues (endpoints that both sides need but only accept user tokens).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/locked_media/{media_id}", "issue": "Uses Depends(current_user) → 401 for model bearer tokens. As a result, on the model side of the DM thread the LockedMediaBubble stays permanently on 'Loading…' (screenshot: model_thread.png shows three `locked-media-loading` bubbles). Fix: accept both user and model tokens (dual-auth like _current_uploader) and treat the owning model as already-unlocked (already handled in _locked_media_view via viewer_id==model_id branch).", "priority": "HIGH"}
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "LockedMediaBubble (model side of DM thread)", "issue": "Stuck at 'Loading…' because GET /locked_media/{id} 401s for model tokens. Message row IS persisted and appears (msg-bubble rendered), but the preview never resolves. User-side works fine.", "selector": "[data-testid=locked-media-loading]", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Profile page (Language row)", "issues": ["The literal label 'Language' in the LanguagePicker row remains English even after switching language (dictionary key seems un-wired for that label). Cosmetic; all other headings translate correctly."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration36.py",
+    "/app/test_reports/pytest/iter36.xml"
+  ],
+  "action_items": [
+    "Make GET /api/locked_media/{media_id} accept model bearer tokens (dual-auth), so the model side of the DM thread can render its own LockedMediaBubble (currently stuck at 'Loading…'). Owning model should short-circuit to unlocked=True.",
+    "(Cosmetic) Also localize the 'Language' row label in Profile.jsx using useT() so it translates like the other tile labels."
+  ],
+  "critical_code_review_comments": [
+    "Recurring auth-scope smell: several endpoints that BOTH users and models legitimately consume are still hard-gated to current_user (e.g. GET /models/{id}/paid_feed from iter35, GET /locked_media/{id} discovered here). Consider a small helper _current_user_or_model that returns the caller with a `role` field, and update these read endpoints in one sweep.",
+    "LockedMediaBubble swallows the load error silently (empty catch) and shows an indefinite 'Loading…'. Add an error/timeout state (or at least log e?.response?.status) so future auth regressions surface as a visible 'Unavailable' bubble rather than a permanent skeleton.",
+    "i18n LangProvider uses localStorage key `preferred_lang` but the task doc referenced `gm_lang` — worth aligning naming with the other `gm_*` keys (gm_token, etc.) for consistency."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration36.py"
+  ],
+  "success_rate": {"backend": "100% (4/4 pytest cases)", "frontend": "80% — timeline + i18n green; model-side locked bubble stuck loading due to backend auth"},
+  "test_credentials": "isil@gomeet.com / Model@123 (model), demo@gomeet.com / Demo@123 (user)",
+  "seed_data_creation": "Created ~4 TEST_iter36 rows: 2 model_posts (isil), 1 broadcast + several dm locked_media entries in Alice↔Isil thread.",
+  "retest_needed": true,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend deltas (dm-locked message persistence, reactions dual-auth) confirmed working via test_iteration36.py. Frontend i18n + dashboard timeline confirmed via UI. Only remaining blocker for the locked-media DM UX is GET /api/locked_media/{id} rejecting model tokens — trivial fix mirroring list_reactions pattern. After that fix, revisit /model/dashboard → Messages → Alice thread and confirm the 3 stuck `locked-media-loading` bubbles turn into unlocked images (owning model should see the raw media_url).",
+  "rca_of_the_issue": "Model side DM locked bubble stays on 'Loading…' → LockedMediaBubble calls api.get('/locked_media/{id}'); backend requires current_user (JWT with role=user); model token has role=model → 401; catch is empty so `media` stays null and the component renders the loading skeleton indefinitely. Backend already knows how to render 'owning-model view' (see _locked_media_view line 5403), the only missing piece is switching the endpoint dependency to accept both token types."
+}

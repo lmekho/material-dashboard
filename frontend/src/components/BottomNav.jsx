@@ -2,22 +2,24 @@ import React from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { VideoCamera, Planet, Heartbeat, ChatCircleDots, User } from "@phosphor-icons/react";
 import { useUnread } from "@/context/UnreadContext";
-
-const items = [
-  { to: "/app/live", icon: VideoCamera, label: "Live", tid: "nav-live" },
-  { to: "/app/discover", icon: Planet, label: "Discover", tid: "nav-discover" },
-  { to: "/app/match", icon: Heartbeat, label: "Match", tid: "nav-match" },
-  { to: "/app/messages", icon: ChatCircleDots, label: "Chat", tid: "nav-messages", badgeKey: "messages" },
-  { to: "/app/profile", icon: User, label: "Me", tid: "nav-profile" },
-];
+import { useT } from "@/lib/i18n";
 
 export default function BottomNav() {
   const { unread, reset } = useUnread();
+  const { t } = useT();
   const loc = useLocation();
   React.useEffect(() => {
     if (loc.pathname.startsWith("/app/messages") || loc.pathname.startsWith("/app/chat")) reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loc.pathname]);
+
+  const items = [
+    { to: "/app/live", icon: VideoCamera, label: t("nav.live", "Live"), tid: "nav-live" },
+    { to: "/app/discover", icon: Planet, label: t("nav.discover", "Discover"), tid: "nav-discover" },
+    { to: "/app/match", icon: Heartbeat, label: t("nav.match", "Match"), tid: "nav-match" },
+    { to: "/app/messages", icon: ChatCircleDots, label: t("nav.chat", "Chat"), tid: "nav-messages", badgeKey: "messages" },
+    { to: "/app/profile", icon: User, label: t("nav.me", "Me"), tid: "nav-profile" },
+  ];
 
   return (
     <nav

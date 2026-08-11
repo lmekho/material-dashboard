@@ -3,6 +3,7 @@ import { Translate, Check } from "@phosphor-icons/react";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
+import { useT } from "@/lib/i18n";
 
 const LANGS = [
   ["en", "English"], ["es", "Spanish"], ["pt", "Portuguese"], ["fr", "French"],
@@ -19,6 +20,7 @@ const LANGS = [
  */
 export default function LanguagePicker({ isModel = false }) {
   const { user, setUser } = useAuth();
+  const { setLang, t } = useT();
   const current = user?.language || localStorage.getItem("preferred_lang") || "en";
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
@@ -29,7 +31,7 @@ export default function LanguagePicker({ isModel = false }) {
     try {
       const endpoint = isModel ? "/model/me/language" : "/auth/me/language";
       await api.patch(endpoint, { language: code });
-      localStorage.setItem("preferred_lang", code);
+      setLang(code); // updates localStorage + broadcasts to i18n context
       setUser?.((u) => u ? { ...u, language: code } : u);
       toast.success("Language updated");
       setOpen(false);
@@ -47,7 +49,7 @@ export default function LanguagePicker({ isModel = false }) {
         className="flex items-center gap-3 p-4 w-full text-left hover:bg-white/5"
       >
         <Translate size={22} weight="duotone" className="text-[#00E5FF]" />
-        <span className="text-white font-semibold flex-1">Language</span>
+        <span className="text-white font-semibold flex-1">{t("profile.language", "Language")}</span>
         <span className="text-white/60 text-sm">{label}</span>
         <span className="text-white/40">{open ? "▴" : "▾"}</span>
       </button>

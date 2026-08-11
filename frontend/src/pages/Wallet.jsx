@@ -5,12 +5,14 @@ import { toast } from "sonner";
 import { motion } from "framer-motion";
 import { Coin, Sparkle } from "@phosphor-icons/react";
 import { useSearchParams } from "react-router-dom";
+import { useT } from "@/lib/i18n";
 
 export default function Wallet() {
   const [packages, setPackages] = useState([]);
   const { user, refreshWallet } = useAuth();
   const [busy, setBusy] = useState(null);
   const [params] = useSearchParams();
+  const { t } = useT();
 
   useEffect(() => {
     api.get("/wallet/packages").then((r) => setPackages(r.data));
@@ -49,7 +51,7 @@ export default function Wallet() {
     <div className="pb-24 px-4 pt-4">
       <div className="rounded-3xl overflow-hidden relative p-6 mb-6" style={{ background: "linear-gradient(135deg, #1a1a22 0%, #2d1a3a 100%)" }}>
         <div className="absolute -top-10 -right-10 w-40 h-40 rounded-full bg-[#F59E0B]/30 blur-3xl" />
-        <p className="text-white/60 text-xs uppercase tracking-widest font-bold">Your Balance</p>
+        <p className="text-white/60 text-xs uppercase tracking-widest font-bold">{t("wallet.balance", "Your Balance")}</p>
         <div className="flex items-center gap-3 mt-2">
           <div className="w-14 h-14 rounded-full coin-gradient grid place-items-center">
             <Coin size={30} weight="fill" className="text-white" />
@@ -61,7 +63,7 @@ export default function Wallet() {
 
       <h2 className="font-display text-xl font-bold text-white mb-3 flex items-center gap-2">
         <Sparkle size={20} weight="duotone" className="text-[#FF2A9D]" />
-        Top up coins
+        {t("wallet.buy_coins", "Top up coins")}
       </h2>
 
       <div className="grid grid-cols-2 gap-3">

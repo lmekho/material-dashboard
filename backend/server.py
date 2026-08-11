@@ -5297,13 +5297,24 @@ async def react_post(post_id: str, body: ReactionIn, user=Depends(current_user))
 
 
 @api.get("/model/posts/{post_id}/reactions")
-async def list_reactions(post_id: str, user=Depends(current_user)):
+async def list_reactions(post_id: str, authorization: Optional[str] = Header(None)):
+    """Public counts + `my_reaction` for the caller. Accepts user OR model
+    tokens so a model can see her own post's reaction counts from her
+    dashboard timeline preview."""
     rows = await db.model_post_reactions.aggregate([
         {"$match": {"post_id": post_id}},
         {"$group": {"_id": "$emoji", "count": {"$sum": 1}}},
     ]).to_list(20)
-    mine = await db.model_post_reactions.find_one({"post_id": post_id, "user_id": user["id"]}, {"_id": 0, "emoji": 1})
-    return {"reactions": {r["_id"]: r["count"] for r in rows}, "my_reaction": mine.get("emoji") if mine else None}
+    my_reaction = None
+    if authorization and authorization.lower().startswith("bearer "):
+        try:
+            data = decode_token(authorization.split(" ", 1)[1])
+            if data.get("role") != "model":
+                mine = await db.model_post_reactions.find_one({"post_id": post_id, "user_id": data["sub"]}, {"_id": 0, "emoji": 1})
+                my_reaction = mine.get("emoji") if mine else None
+        except Exception:
+            pass
+    return {"reactions": {r["_id"]: r["count"] for r in rows}, "my_reaction": my_reaction}
 
 
 
@@ -5345,20 +5356,41 @@ async def create_locked_media(body: LockedMediaIn, m=Depends(current_model)):
     }
     await db.locked_media.insert_one(dict(doc))
     doc.pop("_id", None)
-    # For DM: emit a chat message that references this locked media
+    # For DM: emit a chat message that references this locked media, using the
+    # SAME schema as regular DM messages so both /model/messages/{user_id} and
+    # /messages/{model_id} thread endpoints pick it up.
     if body.target == "dm" and body.target_user_id:
+        preview_text = f"🔒 Paid {body.media_type} · {body.price_coins} 🪙"
         msg = {
             "id": str(uuid.uuid4()),
-            "sender_id": m["id"],
-            "sender_role": "model",
-            "receiver_id": body.target_user_id,
-            "content": f"🔒 Paid {body.media_type} · {body.price_coins} 🪙",
+            "user_id": body.target_user_id,
+            "model_id": m["id"],
+            "sender": "model",
+            "text": preview_text,
             "locked_media_id": doc["id"],
+            "locked_price_coins": int(body.price_coins),
+            "locked_media_type": body.media_type,
+            "is_call": False,
             "created_at": now_iso(),
         }
         await db.messages.insert_one(dict(msg))
         msg.pop("_id", None)
-        await manager.send_to_user(body.target_user_id, {"type": "new_message", **msg})
+        await manager.send_to_user(body.target_user_id, {
+            "type": "new_message",
+            "from_model_id": m["id"],
+            "from_model_name": m.get("name"),
+            "text": preview_text,
+            "locked_media_id": doc["id"],
+            "is_call": False,
+        })
+        try:
+            await send_push_to_user(body.target_user_id,
+                title=f"🔒 {m.get('name')} sent you paid {body.media_type}",
+                body=f"Unlock for {body.price_coins} 🪙",
+                data={"type": "new_message", "from_model_id": m["id"]},
+            )
+        except Exception:
+            pass
     return doc
 
 
@@ -5381,13 +5413,33 @@ async def _locked_media_view(media: dict, viewer_id: Optional[str]) -> dict:
 
 
 @api.get("/locked_media/{media_id}")
-async def get_locked_media(media_id: str, user=Depends(current_user)):
+async def get_locked_media(media_id: str, authorization: Optional[str] = Header(None)):
+    """Accepts BOTH user AND model bearer tokens. The owning model sees her
+    own media as already-unlocked; a fan sees `media_url=null` until she
+    has paid to unlock it (short-circuits inside `_locked_media_view`)."""
     doc = await db.locked_media.find_one({"id": media_id})
     if not doc:
         raise HTTPException(404, "Locked media not found")
-    if doc.get("target") == "dm" and doc.get("target_user_id") != user["id"] and doc.get("model_id") != user["id"]:
-        raise HTTPException(403, "This locked media is private")
-    return await _locked_media_view(doc, user["id"])
+    caller_id: Optional[str] = None
+    caller_role: Optional[str] = None
+    if authorization and authorization.lower().startswith("bearer "):
+        try:
+            data = decode_token(authorization.split(" ", 1)[1])
+            caller_id = data.get("sub")
+            caller_role = data.get("role")
+        except Exception:
+            caller_id = None
+    if not caller_id:
+        raise HTTPException(401, "Missing token")
+    # DM privacy: only the target user or the owning model may fetch it.
+    if doc.get("target") == "dm":
+        if caller_role == "model":
+            if doc.get("model_id") != caller_id:
+                raise HTTPException(403, "This locked media is private")
+        else:
+            if doc.get("target_user_id") != caller_id:
+                raise HTTPException(403, "This locked media is private")
+    return await _locked_media_view(doc, caller_id)
 
 
 @api.post("/locked_media/{media_id}/unlock")

@@ -6,12 +6,14 @@ import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
+import { useT } from "@/lib/i18n";
 
 export default function Live() {
   const [models, setModels] = useState([]);
   const [mbRooms, setMbRooms] = useState([]);
   const nav = useNavigate();
   const { refreshWallet } = useAuth();
+  const { t } = useT();
 
   const load = useCallback(() => {
     api.get("/live/sessions").then((r) => setModels(r.data)).catch(() => {});
@@ -55,7 +57,7 @@ export default function Live() {
   return (
     <div className="pb-24">
       <div className="px-4 pt-4 pb-3">
-        <h1 className="font-display text-3xl font-black text-white">Live Now</h1>
+        <h1 className="font-display text-3xl font-black text-white">{t("live.title", "Live Now")}</h1>
         <p className="text-white/60 text-sm">Join a broadcast or take a model private</p>
       </div>
 

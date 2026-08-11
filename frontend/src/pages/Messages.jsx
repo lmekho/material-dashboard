@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import { VideoCamera, ChatCircleDots, UserMinus, Sparkle } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
+import { useT } from "@/lib/i18n";
 
 export default function Messages() {
   const [convs, setConvs] = useState([]);
@@ -12,6 +13,7 @@ export default function Messages() {
   const [stars, setStars] = useState([]);
   const [tab, setTab] = useState("messages");
   const nav = useNavigate();
+  const { t } = useT();
 
   const loadData = () => {
     api.get("/messages/conversations").then((r) => setConvs(r.data)).catch(() => {});
@@ -57,7 +59,7 @@ export default function Messages() {
           onClick={() => setTab("messages")}
           className={`text-xl font-display font-bold pb-1 flex items-center gap-2 ${tab === "messages" ? "text-white border-b-2 border-[#FF2A9D]" : "text-white/40"}`}
         >
-          Messages
+          {t("messages.title", "Messages")}
           {totalUnread > 0 && (
             <span data-testid="msg-unread-badge" className="min-w-[20px] h-5 px-1.5 grid place-items-center rounded-full bg-[#FF2A9D] text-white text-[10px] font-black">
               {totalUnread > 99 ? "99+" : totalUnread}

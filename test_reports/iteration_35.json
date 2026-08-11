@@ -1,0 +1,43 @@
+{
+  "summary": "Verified the 'Upload failed' bug fix for ModelStudio Timeline + Paid Posts and the LockedMediaComposer. Root cause (previous fetch call sent `Bearer undefined` because useAuth doesn't expose `session`) is fixed — both ModelStudio.jsx and LockedMediaComposer.jsx now use axios `api` which attaches the correct model token from localStorage.gm_token via the request interceptor.",
+  "backend_checks": {
+    "POST /api/model/auth/login (isil@gomeet.com)": "200 — returns model bearer token (role=model)",
+    "POST /api/upload/image (multipart, model bearer)": "200 — returns {path,size,content_type}; _current_uploader accepts model tokens",
+    "GET /api/files/<path>": "200 — uploaded bytes served correctly",
+    "POST /api/model/posts (model bearer)": "200 — timeline post row created and persisted",
+    "POST /api/model/locked_media target=broadcast (model bearer)": "200 — paid-post row created"
+  },
+  "frontend_checks": {
+    "Model login → /model/studio Timeline tab → pick tiny.png": "Upload succeeded (POST /upload/image 200, POST /model/posts 200); new tile visible in 3-col grid; NO 'Upload failed' toast",
+    "Model /model/studio Paid Posts tab → set price 300 → Add Paid Photo/Video": "Upload succeeded (POST /upload/image 200, POST /model/locked_media 200); NO error toast"
+  },
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/models/{model_id}/paid_feed", "issue": "Requires `current_user` (user JWT). When the logged-in caller is a MODEL, this returns 401 → the model can never see her own paid feed in ModelStudio (Paid Posts grid stays empty after successful create). Frontend swallows the error (.catch → []), so no toast, but this is user-visible: after publishing a paid post, the model refreshes and grid still shows 'Nothing here yet'. Should also accept model tokens (or expose a `/api/model/my_paid_feed`)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Model Studio → Paid Posts grid", "issue": "Grid never populates for the owning model because /paid_feed rejects model tokens (401). Publish itself works.", "affected_selectors": ["studio-tab-locked"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Update GET /api/models/{model_id}/paid_feed to also accept model tokens (via _current_uploader-style dual auth), OR add a dedicated /api/model/paid_posts endpoint using current_model, so the ModelStudio Paid Posts tab can display the model's own paid library."
+  ],
+  "critical_code_review_comments": [
+    "ModelStudio uses a single hidden <input type=file>; pendingKind is set inside the button's onClick before opening the picker. This is fine, but note: if a caller sets files programmatically without going through the button, pendingKind may be stale. Not a user-facing issue.",
+    "LockedMediaComposer correctly bubbles backend error via e.response.data.detail — good pattern; ModelStudio's catch only surfaces e.message which will show a generic axios message. Consider using the same `e?.response?.data?.detail || e?.message` fallback in ModelStudio.uploadAndCreate for better error visibility if uploads fail in the future."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (upload+publish flow)", "frontend": "100% (model-side upload flow)"},
+  "test_credentials": "isil@gomeet.com / Model@123 (model), demo@gomeet.com / Demo@123 (user)",
+  "seed_data_creation": "Created 2 test model_posts and 1 model_locked_media row via API for isil (TEST_upload / TEST_locked captions) plus 2 posts via UI.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Upload/publish bug fully fixed and verified end-to-end. Remaining minor: /api/models/{id}/paid_feed 401s for model tokens — silently hides the model's own paid library in ModelStudio Paid Posts tab.",
+  "rca_of_the_issue": "Previous implementation used `fetch('/api/upload/image', { headers: { Authorization: `Bearer ${session}` } })` where `session` came from `useAuth()` which doesn't expose a `session` field → header became literal `Bearer undefined` → backend returned 401 → generic `Upload failed` toast. Fix: switched to shared axios instance `api.post('/upload/image', fd, { headers: {'Content-Type':'multipart/form-data'} })` which relies on the request interceptor to attach `Bearer <gm_token>` from localStorage. Since backend `_current_uploader` decodes both user and model JWTs, model tokens now authenticate correctly. Verified with curl (model token → 200) and via UI (Timeline + Paid Posts create rows and files serve from /api/files/...)."
+}

@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { playRingtone } from "@/lib/ringtone";
 import IncomingCallModal from "@/components/IncomingCallModal";
 import { UnreadProvider, useUnread } from "@/context/UnreadContext";
+import { LangProvider } from "@/lib/i18n";
 
 import Login from "@/pages/Login";
 import Discover from "@/pages/Discover";
@@ -178,7 +179,8 @@ function App() {
   return (
     <AuthProvider>
       <UnreadProvider>
-        <BrowserRouter>
+        <LangProvider>
+          <BrowserRouter>
           <Toaster theme="dark" position="top-center" richColors />
           <PwaInstallPrompt />
         <Routes>
@@ -232,7 +234,8 @@ function App() {
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-        </BrowserRouter>
+          </BrowserRouter>
+        </LangProvider>
       </UnreadProvider>
     </AuthProvider>
   );

@@ -7,6 +7,7 @@ import { api, API } from "@/lib/api";
 import { toast } from "sonner";
 import AvatarWithFrame from "@/components/AvatarWithFrame";
 import LanguagePicker from "@/components/LanguagePicker";
+import { useT } from "@/lib/i18n";
 
 // Client-side avatar cropper: draws the incoming file onto a 512x512 canvas
 // (center-crop to square) and returns a PNG blob.
@@ -26,6 +27,7 @@ async function cropToSquare(file, size = 512) {
 
 export default function Profile() {
   const { user, setUser, logout } = useAuth();
+  const { t } = useT();
   const nav = useNavigate();
   const fileRef = useRef(null);
   const [uploading, setUploading] = useState(false);
@@ -155,7 +157,7 @@ export default function Profile() {
         <div className="mt-5 flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-black/30 border border-white/10 w-fit mx-auto">
           <Coin size={18} weight="fill" className="text-[#F59E0B]" />
           <span data-testid="profile-coins" className="font-mono font-bold text-white">{user.coins ?? 0}</span>
-          <span className="text-white/50 text-xs">coins</span>
+          <span className="text-white/50 text-xs">{t("profile.coins", "coins")}</span>
         </div>
       </div>
 
@@ -166,7 +168,7 @@ export default function Profile() {
           className="flex items-center gap-3 p-4 rounded-2xl bg-[#121217] border border-white/[0.06] hover:border-white/20"
         >
           <Wallet size={22} weight="duotone" className="text-[#FF2A9D]" />
-          <span className="text-white font-semibold flex-1 text-left">Top up coins</span>
+          <span className="text-white font-semibold flex-1 text-left">{t("profile.topup", "Top up coins")}</span>
           <span className="text-white/40">›</span>
         </button>
         <LanguagePicker />
@@ -176,8 +178,8 @@ export default function Profile() {
           className="flex items-center gap-3 p-4 rounded-2xl bg-gradient-to-r from-[#FF2A9D]/12 to-transparent border border-[#FF2A9D]/30 hover:border-[#FF2A9D]/60"
         >
           <Storefront size={22} weight="duotone" className="text-[#FF2A9D]" />
-          <span className="text-white font-semibold flex-1 text-left">Store · frames & effects</span>
-          <span className="text-[10px] font-black text-black bg-[#FF2A9D] px-2 py-0.5 rounded-full">NEW</span>
+          <span className="text-white font-semibold flex-1 text-left">{t("profile.store", "Store · frames & effects")}</span>
+          <span className="text-[10px] font-black text-black bg-[#FF2A9D] px-2 py-0.5 rounded-full">{t("profile.new_badge", "NEW")}</span>
         </button>
         <button
           data-testid="profile-bag"
@@ -185,7 +187,7 @@ export default function Profile() {
           className="flex items-center gap-3 p-4 rounded-2xl bg-[#121217] border border-white/[0.06] hover:border-white/20"
         >
           <Backpack size={22} weight="duotone" className="text-[#F59E0B]" />
-          <span className="text-white font-semibold flex-1 text-left">My Bag</span>
+          <span className="text-white font-semibold flex-1 text-left">{t("profile.bag", "My Bag")}</span>
           <span className="text-white/40">›</span>
         </button>
         <button
@@ -194,8 +196,8 @@ export default function Profile() {
           className="flex items-center gap-3 p-4 rounded-2xl bg-gradient-to-r from-[#F59E0B]/12 to-transparent border border-[#F59E0B]/30 hover:border-[#F59E0B]/60"
         >
           <GameController size={22} weight="duotone" className="text-[#F59E0B]" />
-          <span className="text-white font-semibold flex-1 text-left">Casino & mini games</span>
-          <span className="text-[10px] font-black text-black bg-[#F59E0B] px-2 py-0.5 rounded-full">NEW</span>
+          <span className="text-white font-semibold flex-1 text-left">{t("profile.games", "Casino & mini games")}</span>
+          <span className="text-[10px] font-black text-black bg-[#F59E0B] px-2 py-0.5 rounded-full">{t("profile.new_badge", "NEW")}</span>
         </button>
         <button
           data-testid="profile-support"
@@ -203,7 +205,7 @@ export default function Profile() {
           className="flex items-center gap-3 p-4 rounded-2xl bg-[#121217] border border-white/[0.06] hover:border-white/20"
         >
           <Ticket size={22} weight="duotone" className="text-[#FF2A9D]" />
-          <span className="text-white font-semibold flex-1 text-left">Support & tickets</span>
+          <span className="text-white font-semibold flex-1 text-left">{t("profile.support", "Support & tickets")}</span>
           <span className="text-white/40">›</span>
         </button>
         <button
@@ -212,7 +214,7 @@ export default function Profile() {
           className="flex items-center gap-3 p-4 rounded-2xl bg-[#121217] border border-white/[0.06]"
         >
           <Heart size={22} weight="duotone" className="text-[#FF2A9D]" />
-          <span className="text-white font-semibold flex-1 text-left">Friends & Favorites</span>
+          <span className="text-white font-semibold flex-1 text-left">{t("profile.favorites", "Friends & Favorites")}</span>
           <span className="text-white/40">›</span>
         </button>
         <button
@@ -221,7 +223,7 @@ export default function Profile() {
           className="flex items-center gap-3 p-4 rounded-2xl bg-[#121217] border border-white/[0.06] hover:border-white/20"
         >
           <Gear size={22} weight="duotone" className="text-white/70" />
-          <span className="text-white font-semibold flex-1 text-left">Settings</span>
+          <span className="text-white font-semibold flex-1 text-left">{t("profile.settings", "Settings")}</span>
           <span className="text-white/40">›</span>
         </button>
       </div>
@@ -231,7 +233,7 @@ export default function Profile() {
         onClick={() => { logout(); nav("/login"); }}
         className="w-full h-12 mt-6 rounded-full bg-red-600/20 border border-red-500/30 text-red-400 hover:bg-red-600/30 flex items-center gap-2 justify-center"
       >
-        <SignOut size={20} weight="bold" /> Sign out
+        <SignOut size={20} weight="bold" /> {t("profile.signout", "Sign out")}
       </Button>
     </div>
   );

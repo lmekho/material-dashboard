@@ -5,6 +5,7 @@ import ModelCard from "@/components/ModelCard";
 import StreakCard from "@/components/StreakCard";
 import { Trophy, MagnifyingGlass, X } from "@phosphor-icons/react";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
+import { useT } from "@/lib/i18n";
 
 const FILTERS = [
   { id: "for_you", label: "For You" },
@@ -18,6 +19,7 @@ const FILTERS = [
 
 export default function Discover() {
   const nav = useNavigate();
+  const { t } = useT();
   const [filter, setFilter] = useState("for_you");
   const [models, setModels] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -66,7 +68,7 @@ export default function Discover() {
               data-testid="discover-search-input"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search models by name…"
+              placeholder={t("discover.search", "Search models by name…")}
               className="w-full h-10 pl-9 pr-9 rounded-full bg-white/5 border border-white/10 text-white placeholder:text-white/40 text-sm outline-none focus:border-[#FF2A9D]/60 focus:bg-white/10 transition-colors"
             />
             {q && (

@@ -11,6 +11,7 @@ import {
   Power, Ticket,
 } from "@phosphor-icons/react";
 import LanguagePicker from "@/components/LanguagePicker";
+import ModelTimeline from "@/components/ModelTimeline";
 import { API } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -457,6 +458,7 @@ export default function ModelDashboard() {
         {tab === "profile" && (
           <div className="mt-4 space-y-4">
             <PhotoGallery me={me} onChange={(m) => setMe(m)} />
+            <ProfileTimelineSection me={me} />
             <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-5 space-y-4">
             <div>
               <label className="text-white/50 text-xs uppercase tracking-widest font-bold">Display name</label>
@@ -1312,3 +1314,90 @@ function ApplyForm({ note, setNote, applying, onSubmit }) {
     </div>
   );
 }
+
+// ─────────────────────────────────────────────────────────────────────
+// Moments Timeline inside the model's own Profile tab. Shows her posts
+// exactly the way fans see them (Instagram-style Moments feed) so she
+// can review the likes, reactions and comments on every post, and post
+// a new Moment in one tap.
+// ─────────────────────────────────────────────────────────────────────
+function ProfileTimelineSection({ me }) {
+  const fileRef = React.useRef(null);
+  const [busy, setBusy] = React.useState(false);
+  const [caption, setCaption] = React.useState("");
+  const [refreshKey, setRefreshKey] = React.useState(0);
+
+  if (!me) return null;
+
+  const upload = async (file) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const isVideo = (file.type || "").startsWith("video/");
+      const { data: uploaded } = await api.post("/upload/image", fd, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      const media_url = `${API}/files/${uploaded.path}`;
+      const media_type = isVideo ? "video" : "image";
+      await api.post("/model/posts", { media_url, media_type, caption });
+      setCaption("");
+      setRefreshKey((k) => k + 1);
+      toast.success("Moment posted!");
+    } catch (e) {
+      toast.error(e?.response?.data?.detail || "Upload failed");
+    } finally { setBusy(false); }
+  };
+
+  const photoSrc = me.photo_url || me.avatar_url;
+
+  return (
+    <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4" data-testid="dashboard-timeline">
+      <div className="flex items-center gap-2 mb-3">
+        <ImageSquare size={18} weight="duotone" className="text-[#FF2A9D]" />
+        <h3 className="font-black text-white text-base">Your Moments</h3>
+        <span className="ml-auto text-white/40 text-[11px]">See likes, reactions & comments</span>
+      </div>
+
+      {/* Quick-post composer */}
+      <div className="rounded-xl bg-black/30 border border-white/10 p-3 space-y-2">
+        <input
+          data-testid="dashboard-timeline-caption"
+          value={caption}
+          onChange={(e) => setCaption(e.target.value)}
+          placeholder="Say something about your next Moment…"
+          maxLength={400}
+          className="w-full h-10 bg-black/40 border border-white/10 rounded-lg px-3 text-white text-sm outline-none focus:border-[#FF2A9D]/60"
+        />
+        <div className="flex gap-2">
+          <button
+            data-testid="dashboard-timeline-add"
+            disabled={busy}
+            onClick={() => fileRef.current?.click()}
+            className="flex-1 h-10 rounded-full brand-gradient text-white font-black text-xs inline-flex items-center justify-center gap-1 disabled:opacity-50"
+          >
+            <Camera size={14} weight="fill" /> {busy ? "Posting…" : "Add Photo / Video"}
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*,video/*"
+            className="hidden"
+            onChange={(e) => upload(e.target.files?.[0])}
+          />
+        </div>
+      </div>
+
+      {/* The Instagram-style Moments feed — same UI as the user side.
+          `key` forces a remount after a new post so the feed refetches. */}
+      <ModelTimeline
+        key={refreshKey}
+        modelId={me.id}
+        modelName={me.name || "You"}
+        modelPhoto={photoSrc}
+      />
+    </div>
+  );
+}
+
