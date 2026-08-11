@@ -8,7 +8,8 @@ import {
   Broadcast, Coins, VideoCamera, Gift, ChatCircleDots,
   SignOut, Star, Lock, Phone, Sparkle, Bank, CurrencyBtc, ArrowRight,
   ShieldCheck, Warning, Camera, Trash, ImageSquare, CreditCard, UploadSimple,
-  Power, Ticket, Info, Users, CaretDown, CaretRight,
+  Power, Ticket, Info, Users, CaretDown, CaretRight, Bell, Prohibit,
+  ClockCounterClockwise,
 } from "@phosphor-icons/react";
 import LanguagePicker from "@/components/LanguagePicker";
 import ModelTimeline from "@/components/ModelTimeline";
@@ -29,6 +30,7 @@ export default function ModelDashboard() {
   const [me, setMe] = useState(null);
   const [earnings, setEarnings] = useState(null);
   const [tab, setTab] = useState("overview");
+  const [profileSubTab, setProfileSubTab] = useState("info");
   const [savedBio, setSavedBio] = useState("");
   const [privatePrice, setPrivatePrice] = useState(240);
   const [payoutMethod, setPayoutMethod] = useState(null);
@@ -161,7 +163,8 @@ export default function ModelDashboard() {
       toast.success(`Payout of $${event.usd_amount} marked paid ✅`);
       load();
     } else if (event.type === "new_message") {
-      toast.info(`💬 ${event.from_user_name || "A viewer"} sent you a message`);
+      // Suppress the on-screen "sent you a message" toast — the Chat tab
+      // badge updates in-place. Keep the OS-level notification for off-tab.
       if (document.hidden && "Notification" in window && Notification.permission === "granted") {
         try {
           const n = new Notification(`💬 ${event.from_user_name || "A fan"} sent you a message`, {
@@ -409,9 +412,38 @@ export default function ModelDashboard() {
         )}
 
         {tab === "profile" && (
+          <div className="mt-4">
+            {/* Sub-tabs so the "Info" form stays at the top of the profile
+                and doesn't get pushed off-screen once the model piles up
+                Moments. Selecting "Moments" swaps the whole scroll area. */}
+            <div className="flex items-center gap-1 p-1 rounded-full bg-black/40 border border-white/[0.06] w-fit mx-auto">
+              <button
+                data-testid="profile-subtab-info"
+                onClick={() => setProfileSubTab("info")}
+                className={`h-9 px-4 rounded-full text-xs font-black transition-colors ${
+                  profileSubTab === "info" ? "bg-white text-black" : "text-white/60 hover:text-white"
+                }`}
+              >Info</button>
+              <button
+                data-testid="profile-subtab-moments"
+                onClick={() => setProfileSubTab("moments")}
+                className={`h-9 px-4 rounded-full text-xs font-black transition-colors ${
+                  profileSubTab === "moments" ? "bg-white text-black" : "text-white/60 hover:text-white"
+                }`}
+              >Moments</button>
+            </div>
+
+            {profileSubTab === "moments" && (
+              <div className="mt-4">
+                <ProfileTimelineSection me={me} />
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === "profile" && profileSubTab === "info" && (
           <div className="mt-4 space-y-4">
             <PhotoGallery me={me} onChange={(m) => setMe(m)} />
-            <ProfileTimelineSection me={me} />
             <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-5 space-y-4">
             <div>
               <label className="text-white/50 text-xs uppercase tracking-widest font-bold">Display name</label>
@@ -673,6 +705,21 @@ export default function ModelDashboard() {
             </div>
           </div>
         )}
+
+        {tab === "more" && (
+          <MoreTabList
+            unreadNotices={unreadNotices}
+            blockedCount={blocks.length}
+            onPick={setTab}
+            onStudio={() => nav("/model/studio")}
+            onSupport={() => nav("/model/support")}
+            onLogout={async () => {
+              try { await api.post("/model/auth/logout"); } catch {}
+              logout();
+              nav("/model/login");
+            }}
+          />
+        )}
       </div>
 
       <IncomingCallModal call={incoming} onAccept={acceptCall} onDecline={declineCall} />
@@ -682,13 +729,6 @@ export default function ModelDashboard() {
         unreadMsgs={unreadMsgs}
         unreadNotices={unreadNotices}
         blockedCount={blocks.length}
-        onStudio={() => nav("/model/studio")}
-        onSupport={() => nav("/model/support")}
-        onLogout={async () => {
-          try { await api.post("/model/auth/logout"); } catch {}
-          logout();
-          nav("/model/login");
-        }}
       />
     </div>
   );
@@ -1461,6 +1501,52 @@ function HowItWorksPanel() {
           </section>
         </div>
       )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// "More" tab — list-style page matching the user-side Me tab layout.
+// Each row is a full-width tile with an icon, label, optional badge and
+// a chevron. Replaces the earlier bottom-sheet drawer that was clipped
+// on mobile Safari.
+// ─────────────────────────────────────────────────────────────────────
+function MoreTabList({ unreadNotices, blockedCount, onPick, onStudio, onSupport, onLogout }) {
+  const Row = ({ tid, icon: Icon, label, badge, tone = "default", onClick }) => (
+    <button
+      data-testid={tid}
+      onClick={onClick}
+      className={`w-full flex items-center gap-3 p-4 rounded-2xl border transition-colors ${
+        tone === "danger"
+          ? "bg-red-600/15 border-red-500/30 text-red-400 hover:bg-red-600/25"
+          : "bg-[#121217] border-white/[0.06] hover:border-white/20 text-white"
+      }`}
+    >
+      <Icon size={22} weight="duotone" className={tone === "danger" ? "text-red-400" : "text-[#FF2A9D]"} />
+      <span className="flex-1 text-left font-semibold text-sm">{label}</span>
+      {typeof badge === "number" && badge > 0 && (
+        <span className="min-w-[22px] h-[22px] px-1.5 grid place-items-center rounded-full bg-[#FF2A9D] text-white text-[10px] font-black">
+          {badge > 99 ? "99+" : badge}
+        </span>
+      )}
+      {tone !== "danger" && <span className="text-white/40">›</span>}
+    </button>
+  );
+
+  return (
+    <div className="mt-4 space-y-2" data-testid="model-more-tab">
+      <p className="text-white/40 text-[10px] uppercase tracking-widest font-black px-1 pb-1">Activity</p>
+      <Row tid="more-notices" icon={Bell} label="Notices" badge={unreadNotices} onClick={() => onPick("notices")} />
+      <Row tid="more-gifts" icon={Gift} label="Gifts received" onClick={() => onPick("gifts")} />
+      <Row tid="more-history" icon={ClockCounterClockwise} label="Call & gift history" onClick={() => onPick("history")} />
+      <Row tid="more-blocked" icon={Prohibit} label="Blocked users" badge={blockedCount} onClick={() => onPick("blocked")} />
+
+      <p className="text-white/40 text-[10px] uppercase tracking-widest font-black px-1 pt-3 pb-1">Studio</p>
+      <Row tid="more-studio" icon={Camera} label="Timeline studio" onClick={onStudio} />
+      <Row tid="more-support" icon={Ticket} label="Support & tickets" onClick={onSupport} />
+
+      <p className="text-white/40 text-[10px] uppercase tracking-widest font-black px-1 pt-3 pb-1">Account</p>
+      <Row tid="more-logout" icon={SignOut} label="Sign out" tone="danger" onClick={onLogout} />
     </div>
   );
 }

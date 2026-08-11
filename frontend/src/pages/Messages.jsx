@@ -6,11 +6,13 @@ import { VideoCamera, ChatCircleDots, UserMinus, Sparkle } from "@phosphor-icons
 import { toast } from "sonner";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import { useT } from "@/lib/i18n";
+import StoryViewer from "@/components/StoryViewer";
 
 export default function Messages() {
   const [convs, setConvs] = useState([]);
   const [friends, setFriends] = useState([]);
-  const [stars, setStars] = useState([]);
+  const [stories, setStories] = useState([]);
+  const [storyModel, setStoryModel] = useState(null); // model whose story is open
   const [tab, setTab] = useState("messages");
   const nav = useNavigate();
   const { t } = useT();
@@ -18,7 +20,7 @@ export default function Messages() {
   const loadData = () => {
     api.get("/messages/conversations").then((r) => setConvs(r.data)).catch(() => {});
     api.get("/friends").then((r) => setFriends(r.data)).catch(() => {});
-    api.get("/models/super_new_stars?limit=12").then((r) => setStars(r.data)).catch(() => {});
+    api.get("/models/with_stories?limit=20").then((r) => setStories(r.data)).catch(() => {});
   };
 
   useEffect(() => { loadData(); }, []);
@@ -75,34 +77,36 @@ export default function Messages() {
         </button>
       </div>
 
-      {/* Super New Stars — horizontal-scroll rail */}
-      {stars.length > 0 && (
+      {/* 24-hour Stories rail — replaces the old Super-New-Stars row.
+          Each avatar is wrapped in a story-ring; tapping opens the
+          StoryViewer overlay for that model's last-24 h Moments. */}
+      {stories.length > 0 && (
         <div className="mt-4">
           <div className="flex items-center justify-between px-4 mb-2">
             <p className="font-display text-white font-black text-lg flex items-center gap-1.5">
               <Sparkle size={18} weight="fill" className="text-[#FF2A9D]" />
-              Super New Stars
+              Stories
             </p>
-            <p className="text-white/40 text-xs">Fresh joins</p>
+            <p className="text-white/40 text-xs">Last 24h</p>
           </div>
           <div className="flex gap-3 overflow-x-auto no-scrollbar px-4 py-1">
-            {stars.map((m) => (
+            {stories.map((m) => (
               <button
                 key={m.id}
-                data-testid={`super-new-star-${m.id}`}
-                onClick={() => nav(`/app/model/${m.id}`)}
+                data-testid={`story-avatar-${m.id}`}
+                onClick={() => setStoryModel(m)}
                 className="shrink-0 w-20 flex flex-col items-center gap-1.5 active:scale-95 transition-transform"
               >
-                <div className="relative">
+                <div className="relative p-[2px] rounded-full bg-gradient-to-tr from-[#FF2A9D] via-[#F59E0B] to-[#7C3AED]">
                   <img
                     src={m.photo_url}
                     alt={m.name}
-                    className={`w-16 h-16 rounded-full object-cover ring-2 ${statusRing(m)}`}
+                    className="w-16 h-16 rounded-full object-cover ring-2 ring-[#050507]"
                   />
                   {m.is_busy ? (
-                    <span className="absolute bottom-0 right-0 px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[8px] font-black uppercase ring-2 ring-[#050507]">Busy</span>
+                    <span className="absolute -bottom-0.5 right-0 px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[8px] font-black uppercase ring-2 ring-[#050507]">Busy</span>
                   ) : m.is_live ? (
-                    <span className="absolute bottom-0 right-0 px-1.5 py-0.5 rounded-full bg-[#FF2A9D] text-white text-[8px] font-black uppercase ring-2 ring-[#050507]">Live</span>
+                    <span className="absolute -bottom-0.5 right-0 px-1.5 py-0.5 rounded-full bg-[#FF2A9D] text-white text-[8px] font-black uppercase ring-2 ring-[#050507]">Live</span>
                   ) : null}
                 </div>
                 <p className="text-white text-xs font-semibold truncate w-full text-center">{m.name}</p>
@@ -110,6 +114,15 @@ export default function Messages() {
             ))}
           </div>
         </div>
+      )}
+
+      {storyModel && (
+        <StoryViewer
+          modelId={storyModel.id}
+          modelName={storyModel.name}
+          modelPhoto={storyModel.photo_url}
+          onClose={() => setStoryModel(null)}
+        />
       )}
 
       {tab === "messages" && (

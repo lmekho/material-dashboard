@@ -1,0 +1,22 @@
+{
+  "summary": "Iter-39 polish batch verified. Backend /api/models/with_stories works (returns has_recent_post=true, sorted by newest post; isil surfaces to top after posting a moment; existing /api/models still includes has_recent_post). Frontend: (1) Model chat detail renders as fixed inset-x-0 top-0 bottom-16 max-w-[480px] mx-auto full-height panel — no more 70vh floating card. (2) 'More' tab is a list-style page (data-testid='model-more-tab') with all 7 rows present (more-notices/gifts/history/blocked/studio/support/logout); NO dialog/sheet overlays; clicking more-notices switches tab state correctly. (3) new_message WS handlers on both App.js (fan) and ModelDashboard.jsx (model) no longer call toast.info — only unread bump + off-tab OS notification kept. (4) Profile tab shows profile-subtab-info + profile-subtab-moments pills; Info default shows profile-name; Moments swaps in dashboard-timeline; switching preserves both. (5) /app/messages shows story rail with data-testid='story-avatar-{id}', tapping opens data-testid='story-viewer'; old super-new-star-* rail is gone; /app/discover cards show no gradient story ring (0 of 24 cards ringed).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_with_stories.py",
+    "/app/test_reports/pytest/iter39_with_stories.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "/app/frontend/src/pages/ModelDashboard.jsx is now 1553 lines — starting to exceed the 700-line guideline; consider extracting MoreTabList, profile Info/Moments panels, payouts/gifts/live/admin subviews into separate components.",
+    "In App.js new_message handler, coins_adjusted and ticket_reply still call toast.info — intentional (unrelated to this iter), no action needed."
+  ],
+  "updated_files": ["/app/backend/tests/test_with_stories.py"],
+  "success_rate": {"backend": "100% (3/3)", "frontend": "100% (5/5 deltas)"},
+  "test_credentials": "isil@gomeet.com/Model@123, demo@gomeet.com/Demo@123",
+  "seed_data_creation": "Test created + cleaned up a moment post as isil@gomeet.com to verify with_stories ordering.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "All 5 iter-39 polish items verified passing. Model login route is /model/login and uses data-testids model-login-email/password/submit. Model bottom-nav testid pattern: model-nav-{overview|profile|messages|payouts|more}. Chat conversations rows use model-conv-* testid. Fan-side stories rail lives on /app/messages page.",
+  "rca of the issue": "N/A — no issues found."
+}

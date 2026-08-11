@@ -289,6 +289,13 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - BroadcastRoom + LiveRoom goal moved to compact pills
 - `live_kicked` immediate teardown
 
+## Recent updates (Feb 11, 2026 — iter 39 batch)
+- **Full-screen model chat**: Dashboard → Chat detail view no longer looks like a 70vh floating popup; now a `fixed inset-x-0 top-0 bottom-16 max-w-[480px]` full-height panel.
+- **More tab redesigned**: previous bottom-sheet drawer (clipped on some phones) is gone. The `more` tab is now a list-style page (`data-testid='model-more-tab'`) with three sections — Activity (Notices, Gifts, History, Blocked), Studio (Timeline studio, Support) and Account (Sign out, red-tone).
+- **Message toasts removed**: `new_message` WS on both `App.js` (user) and `ModelDashboard.jsx` (model) no longer show the toast banner. Chat badge + off-tab OS notification are the only signals.
+- **Profile sub-tabs (Info / Moments)**: Model Dashboard → Profile splits into two sub-tabs so the Display Name / Bio / pricing form stays at the top; Moments (Instagram-style ProfileTimelineSection) is a swap-in view.
+- **Stories rail on Messages** (replaces Super-New-Stars): new backend `/api/models/with_stories` returns models with a post in last 24h; Messages page shows a horizontal circular-avatar rail with a gradient story-ring; tap opens the StoryViewer. Story ring removed from Discover ModelCard.
+
 ## Recent updates (Feb 11, 2026 — iter 38 batch)
 - **/model/login demo credentials removed** — creator sign-in page no longer exposes seed emails/passwords.
 - **Timeline post ownership** — `ModelTimeline` accepts `ownerMode`; the Profile-tab feed and /model/studio both show a trash icon on every post and call DELETE `/api/model/posts/{id}`.

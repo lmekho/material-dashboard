@@ -1,31 +1,21 @@
-import React, { useState } from "react";
+import React from "react";
 import { motion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import { VideoCamera, Broadcast } from "@phosphor-icons/react";
-import StoryViewer from "@/components/StoryViewer";
 
 const flag = (code) => `https://flagcdn.com/w40/${code}.png`;
 
 export default function ModelCard({ model, idx = 0 }) {
   const nav = useNavigate();
-  const [storyOpen, setStoryOpen] = useState(false);
-  const hasStory = !!model.has_recent_post;
-
-  const onOpen = () => {
-    if (hasStory) setStoryOpen(true);       // Tap ringed avatar → story viewer
-    else nav(`/app/model/${model.id}`);      // otherwise straight to profile
-  };
-
   return (
-    <>
     <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: Math.min(idx * 0.03, 0.3), duration: 0.35 }}
       whileHover={{ y: -4 }}
       data-testid={`model-card-${model.id}`}
-      onClick={onOpen}
-      className={`relative rounded-2xl overflow-hidden bg-[#121217] border ${hasStory ? "border-transparent story-ring" : "border-white/[0.05]"} shadow-lg cursor-pointer aspect-[3/4] group`}
+      onClick={() => nav(`/app/model/${model.id}`)}
+      className="relative rounded-2xl overflow-hidden bg-[#121217] border border-white/[0.05] shadow-lg cursor-pointer aspect-[3/4] group"
     >
       <img
         src={model.photo_url}
@@ -88,14 +78,5 @@ export default function ModelCard({ model, idx = 0 }) {
         <VideoCamera size={22} weight="fill" />
       </button>
     </motion.div>
-    {storyOpen && (
-      <StoryViewer
-        modelId={model.id}
-        modelName={model.name}
-        modelPhoto={model.photo_url}
-        onClose={() => setStoryOpen(false)}
-      />
-    )}
-    </>
   );
 }

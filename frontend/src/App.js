@@ -69,16 +69,11 @@ function ProtectedShell({ hideChrome = false }) {
       ringStopRef.current = playRingtone();
       showOsNotification(`📹 ${event.model?.name} is calling you`, "Free video call · Tap to answer");
     } else if (event.type === "new_message") {
+      // Bump the unread counter; suppress on-screen toast — the bottom-nav
+      // Chat badge is enough signal. Off-tab OS-level notification kept.
       bump();
-      // Suppress the blue banner when the user is already inside a call room
-      // (they'll see the message in the in-call chat instead).
-      const inCall = location.pathname.startsWith("/app/call/");
-      if (!inCall) {
-        toast.info(`💬 ${event.from_model_name || "A model"} sent you a message`, { duration: 4000 });
-        // Off-tab OS-level notification
-        if (document.hidden) {
-          showOsNotification(`💬 New message from ${event.from_model_name}`, event.text || "Tap to open chat");
-        }
+      if (document.hidden) {
+        showOsNotification(`💬 New message from ${event.from_model_name}`, event.text || "Tap to open chat");
       }
     } else if (event.type === "coins_adjusted") {
       const delta = event.delta;

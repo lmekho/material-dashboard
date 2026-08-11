@@ -1409,6 +1409,32 @@ async def super_new_stars(limit: int = 12):
     ).sort("created_at", -1).to_list(max(limit, 1))
     return docs
 
+
+@api.get("/models/with_stories")
+async def models_with_stories(limit: int = 20):
+    """Models that posted a Moment in the last 24 h — powers the Stories
+    rail on the Messages tab (replaces the old Super-New-Stars rail).
+    Returns models with `has_recent_post=true` sorted by their most recent
+    post's `created_at` DESC so the freshest stories appear leftmost."""
+    day_ago = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    # Group by model_id keeping the newest post timestamp
+    pipeline = [
+        {"$match": {"created_at": {"$gte": day_ago}}},
+        {"$group": {"_id": "$model_id", "last_post_at": {"$max": "$created_at"}}},
+        {"$sort": {"last_post_at": -1}},
+        {"$limit": max(limit, 1)},
+    ]
+    rows = await db.model_posts.aggregate(pipeline).to_list(max(limit, 1))
+    if not rows:
+        return []
+    ids = [r["_id"] for r in rows]
+    order = {mid: i for i, mid in enumerate(ids)}
+    docs = await db.models.find({"id": {"$in": ids}}, {"_id": 0, "password_hash": 0}).to_list(len(ids))
+    for d in docs:
+        d["has_recent_post"] = True
+    docs.sort(key=lambda d: order.get(d["id"], 999))
+    return docs
+
 @api.get("/models")
 async def list_models(filter: Optional[str] = None, q: Optional[str] = None, include_offline: bool = False):
     query = {}

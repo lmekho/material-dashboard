@@ -125,11 +125,11 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
     }
   };
 
-  // Detail view
+  // Detail view — full-height chat panel (no floating popup look)
   if (active) {
     return (
-      <div className="mt-4 rounded-2xl bg-[#121217] border border-white/[0.06] overflow-hidden flex flex-col" style={{ height: "70vh" }}>
-        <header className="flex items-center gap-2 px-3 py-3 border-b border-white/10">
+      <div className="fixed inset-x-0 top-0 bottom-16 z-30 bg-[#0b0b12] flex flex-col max-w-[480px] mx-auto">
+        <header className="flex items-center gap-2 px-3 py-3 border-b border-white/10 bg-[#121217] shrink-0">
           <button data-testid="model-thread-back" onClick={() => setActive(null)} className="w-9 h-9 grid place-items-center rounded-full hover:bg-white/10 shrink-0">
             <ArrowLeft size={18} className="text-white" />
           </button>
