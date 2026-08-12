@@ -4649,6 +4649,50 @@ async def mb_leave_viewer(room_id: str, body: MBHeartbeatIn):
     return {"ok": True}
 
 
+@api.get("/multi_beam/rooms/{room_id}/top_viewers")
+async def mb_top_viewers(room_id: str):
+    """TikTok-style ranked viewers for a multi-beam room. Ranks by lifetime
+    gift spend to any of the model occupants currently seated in the room."""
+    room = await db.multi_beam_rooms.find_one({"id": room_id}, {"_id": 0})
+    if not room:
+        raise HTTPException(404, "Room not found")
+    cutoff = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
+    rows = await db.mb_presence.find(
+        {"room_id": room_id, "last_seen": {"$gte": cutoff}},
+        {"_id": 0, "subject_id": 1},
+    ).to_list(500)
+    viewer_ids = list({r.get("subject_id") for r in rows if r.get("subject_id")})
+    if not viewer_ids:
+        return {"viewers": []}
+    # Collect currently seated model IDs to weight gifts by
+    slot_docs = await db.multi_beam_slots.find({"room_id": room_id}, {"_id": 0, "occupant_id": 1, "kind": 1}).to_list(20)
+    model_ids = [s.get("occupant_id") for s in slot_docs if s.get("occupant_id") and s.get("kind") != "admin"]
+    agg_match = {"user_id": {"$in": viewer_ids}}
+    if model_ids:
+        agg_match["model_id"] = {"$in": model_ids}
+    agg = await db.gifts.aggregate([
+        {"$match": agg_match},
+        {"$group": {"_id": "$user_id", "total": {"$sum": "$cost"}}},
+        {"$sort": {"total": -1}},
+    ]).to_list(200)
+    totals = {r["_id"]: int(r["total"]) for r in agg}
+    docs = await db.users.find(
+        {"id": {"$in": viewer_ids}},
+        {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1}
+    ).to_list(500)
+    rows_out = [
+        {
+            "id": d["id"],
+            "display_name": d.get("display_name") or "Anon",
+            "avatar_url": d.get("avatar_url"),
+            "gift_coins": totals.get(d["id"], 0),
+        }
+        for d in docs
+    ]
+    rows_out.sort(key=lambda r: r["gift_coins"], reverse=True)
+    return {"viewers": rows_out[:50]}
+
+
 @api.get("/multi_beam/rooms/{room_id}/viewers")
 async def mb_list_viewers(room_id: str):
     """Return all currently-present users + models in this multi-beam room, split by role."""

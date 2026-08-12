@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import {
-  ArrowLeft, PaperPlaneRight, Gift, Coins, Heart, Broadcast, Eye, Lock,
+  ArrowLeft, PaperPlaneRight, Gift, Coins, Heart, Broadcast, Lock,
 } from "@phosphor-icons/react";
 import { useAuth } from "@/context/AuthContext";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
@@ -262,15 +262,16 @@ export default function LiveRoom() {
               <div className="flex -space-x-2">
                 {(viewerAvatars.length ? viewerAvatars : [null, null]).slice(0, 2).map((v, i) => (
                   <div
-                    key={v?.id || `ph-${i}`}
-                    className="relative w-6 h-6 rounded-full ring-2 ring-black overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] grid place-items-center"
+                    key={v?.id || `pre-ph-${i}`}
+                    className="relative w-6 h-6 rounded-full ring-2 ring-black overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]"
                     style={{ zIndex: 10 - i }}
                   >
-                    {v?.avatar_url ? (
-                      <img src={v.avatar_url} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <Eye size={11} weight="fill" className="text-white" />
-                    )}
+                    <img
+                      src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${v?.id || `preph${i}`}`}
+                      alt=""
+                      className="w-full h-full object-cover"
+                      onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${v?.id || `preph${i}`}`; }}
+                    />
                     <span className="absolute -bottom-0.5 -right-0.5 text-[7px] font-black text-white leading-none px-1 rounded-full bg-gradient-to-r from-[#FF2A9D] to-[#7C3AED]">
                       {i + 1}
                     </span>
@@ -362,14 +363,15 @@ export default function LiveRoom() {
                   initial={{ scale: 0.5, opacity: 0 }}
                   animate={{ scale: 1, opacity: 1 }}
                   transition={{ delay: i * 0.05, type: "spring", stiffness: 400, damping: 20 }}
-                  className="relative w-6 h-6 rounded-full ring-2 ring-black overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] grid place-items-center"
+                  className="relative w-6 h-6 rounded-full ring-2 ring-black overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]"
                   style={{ zIndex: 10 - i }}
                 >
-                  {v?.avatar_url ? (
-                    <img src={v.avatar_url} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    <Eye size={11} weight="fill" className="text-white" />
-                  )}
+                  <img
+                    src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${v?.id || `ph${i}`}`}
+                    alt=""
+                    className="w-full h-full object-cover"
+                    onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${v?.id || `ph${i}`}`; }}
+                  />
                   <span className="absolute -bottom-0.5 -right-0.5 text-[7px] font-black text-white leading-none px-1 rounded-full bg-gradient-to-r from-[#FF2A9D] to-[#7C3AED]">
                     {i + 1}
                   </span>

@@ -8,19 +8,21 @@ import { X, Gift, Trophy, Question } from "@phosphor-icons/react";
  * Pulls `/live/{modelId}/top_viewers` -> returns `{ viewers: [{id, display_name, avatar_url, gift_coins}] }`.
  * Rows are ranked by lifetime gift spend to this model (top spenders first).
  */
-export default function TopViewersDrawer({ open, onClose, modelId, onSendGift }) {
+export default function TopViewersDrawer({ open, onClose, modelId, endpoint, onSendGift }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!open || !modelId) return;
+    if (!open) return;
+    const url = endpoint || (modelId ? `/live/${modelId}/top_viewers` : null);
+    if (!url) return;
     setLoading(true);
     api
-      .get(`/live/${modelId}/top_viewers`)
+      .get(url)
       .then((r) => setRows(r.data?.viewers || []))
       .catch(() => setRows([]))
       .finally(() => setLoading(false));
-  }, [open, modelId]);
+  }, [open, modelId, endpoint]);
 
   const rankBadge = (idx) => {
     if (idx === 0) return "bg-gradient-to-br from-[#FFD54F] to-[#F59E0B] text-black";
@@ -116,6 +118,7 @@ export default function TopViewersDrawer({ open, onClose, modelId, onSendGift })
                       }
                       alt=""
                       className="w-12 h-12 rounded-full object-cover ring-2 ring-neutral-100"
+                      onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.id}`; }}
                     />
                     <div className="flex-1 min-w-0">
                       <p className="font-black text-neutral-900 truncate">

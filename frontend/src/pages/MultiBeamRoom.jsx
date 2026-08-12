@@ -7,14 +7,14 @@ import { useAuth } from "@/context/AuthContext";
 import { joinAgoraAsAudience, joinAgoraChannel } from "@/lib/agora";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import {
-  ArrowLeft, Gift, VideoCamera, Crown, Star, Users, Microphone, MicrophoneSlash,
+  ArrowLeft, Gift, VideoCamera, Crown, Star, Microphone, MicrophoneSlash,
   Camera, CameraSlash, PaperPlaneRight, SignOut,
 } from "@phosphor-icons/react";
 import GiftDrawer from "@/components/GiftDrawer";
 import QuickTopUp from "@/components/QuickTopUp";
 import GiftEffect from "@/components/GiftEffect";
 import EntryBeamBanner from "@/components/EntryBeamBanner";
-import ViewerListDrawer from "@/components/ViewerListDrawer";
+import TopViewersDrawer from "@/components/TopViewersDrawer";
 
 /**
  * Multi-beam room — chromeless full-screen page.
@@ -400,14 +400,15 @@ export default function MultiBeamRoom() {
               .map((v, i) => (
                 <div
                   key={v?.id || `mb-ph-${i}`}
-                  className="relative w-6 h-6 rounded-full ring-2 ring-black overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] grid place-items-center"
+                  className="relative w-6 h-6 rounded-full ring-2 ring-black overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]"
                   style={{ zIndex: 10 - i }}
                 >
-                  {v?.avatar_url ? (
-                    <img src={v.avatar_url} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    <Users size={11} weight="fill" className="text-white" />
-                  )}
+                  <img
+                    src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${v?.id || `mbph${i}`}`}
+                    alt=""
+                    className="w-full h-full object-cover"
+                    onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${v?.id || `mbph${i}`}`; }}
+                  />
                   <span className="absolute -bottom-0.5 -right-0.5 text-[7px] font-black text-white leading-none px-1 rounded-full bg-gradient-to-r from-[#FF2A9D] to-[#7C3AED]">
                     {i + 1}
                   </span>
@@ -672,7 +673,12 @@ export default function MultiBeamRoom() {
       />
       <QuickTopUp open={showTopUp} onClose={() => setShowTopUp(false)} />
 
-      <ViewerListDrawer open={showViewers} onClose={() => setShowViewers(false)} roomId={roomId} />
+      <TopViewersDrawer
+        open={showViewers}
+        onClose={() => setShowViewers(false)}
+        endpoint={`/multi_beam/rooms/${roomId}/top_viewers`}
+        onSendGift={() => setShowGift(true)}
+      />
       {/* Fly-in avatar when a slot becomes newly occupied */}
       <AnimatePresence>
         {flyIn && (

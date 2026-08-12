@@ -8,6 +8,12 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 45 (Real avatars in bubbles + MultiBeam gets the TikTok drawer) — DONE (Feb 12 2026)
+- **Bubble avatar fallback**: seeded users had a stale `/api/files/test-avatar.jpg` avatar_url that 404s. Bubble `<img>` now uses `onError` to swap to a per-user Dicebear avatar so every seat always shows a real face. Placeholder seats also render Dicebear rather than a gradient Eye/Users glyph.
+- **MultiBeam room** now uses the same **`TopViewersDrawer`**. New backend `GET /multi_beam/rooms/{room_id}/top_viewers` ranks currently-present users by their lifetime gift spend to any seated model in the room. Replaces the old `ViewerListDrawer` for parity with the LiveRoom experience.
+- **`TopViewersDrawer`** now accepts an `endpoint` prop so it can be re-used for any room type (LiveRoom + MultiBeam) without duplicating the UI.
+- Removed unused `Eye` / `Users` imports.
+
 ## Feb-2026 iteration 44 (TikTok Viewer Rankings drawer + real avatars on bubble) — DONE (Feb 12 2026)
 - **`GET /live/{model_id}/top_viewers`** — new backend endpoint. Returns viewers currently in the live session ranked by lifetime gift spend to this model (id, display_name, avatar_url, gift_coins).
 - **`_top_viewer_bubbles`** — replaces the recency-based `_viewer_avatars` in `session`, `live_viewer_joined`, and `live_viewer_left` payloads. Top 2 tippers get the bubble slots.
