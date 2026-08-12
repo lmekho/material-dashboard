@@ -15,6 +15,7 @@ import LanguagePicker from "@/components/LanguagePicker";
 import ModelTimeline from "@/components/ModelTimeline";
 import ModelBottomNav from "@/components/ModelBottomNav";
 import { API } from "@/lib/api";
+import { useT } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -31,6 +32,7 @@ export default function ModelDashboard() {
   const [earnings, setEarnings] = useState(null);
   const [tab, setTab] = useState("overview");
   const [profileSubTab, setProfileSubTab] = useState("info");
+  const { t } = useT();
   const [savedBio, setSavedBio] = useState("");
   const [privatePrice, setPrivatePrice] = useState(240);
   const [payoutMethod, setPayoutMethod] = useState(null);
@@ -430,14 +432,14 @@ export default function ModelDashboard() {
                 className={`h-9 px-4 rounded-full text-xs font-black transition-colors ${
                   profileSubTab === "info" ? "bg-white text-black" : "text-white/60 hover:text-white"
                 }`}
-              >Info</button>
+              >{t("model.tab.info", "Info")}</button>
               <button
                 data-testid="profile-subtab-moments"
                 onClick={() => setProfileSubTab("moments")}
                 className={`h-9 px-4 rounded-full text-xs font-black transition-colors ${
                   profileSubTab === "moments" ? "bg-white text-black" : "text-white/60 hover:text-white"
                 }`}
-              >Moments</button>
+              >{t("model.tab.moments", "Moments")}</button>
             </div>
 
             {profileSubTab === "moments" && (
@@ -453,7 +455,7 @@ export default function ModelDashboard() {
             <PhotoGallery me={me} onChange={(m) => setMe(m)} />
             <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-5 space-y-4">
             <div>
-              <label className="text-white/50 text-xs uppercase tracking-widest font-bold">Display name</label>
+              <label className="text-white/50 text-xs uppercase tracking-widest font-bold">{t("model.field.display_name", "Display name")}</label>
               <Input
                 data-testid="profile-name"
                 value={me.name || ""}
@@ -469,7 +471,7 @@ export default function ModelDashboard() {
               />
             </div>
             <div>
-              <label className="text-white/50 text-xs uppercase tracking-widest font-bold">Bio</label>
+              <label className="text-white/50 text-xs uppercase tracking-widest font-bold">{t("model.field.bio", "Bio")}</label>
               <Textarea
                 data-testid="profile-bio"
                 value={savedBio} onChange={(e) => setSavedBio(e.target.value)}
@@ -479,7 +481,7 @@ export default function ModelDashboard() {
             <LanguagePicker isModel />
             <div>
               <label className="text-white/50 text-xs uppercase tracking-widest font-bold">
-                Private show price (coins/min)
+                {t("model.field.private_price", "Private show price (coins/min)")}
               </label>
               <Input
                 data-testid="profile-private-price" type="number" min="120" step="10" max="240"
@@ -487,7 +489,7 @@ export default function ModelDashboard() {
                 className="mt-2 bg-black/40 border-white/10 text-white h-11"
               />
               <p className="text-white/40 text-[11px] mt-1">
-                You earn 50% of every coin billed. Standard rate: 120 coins/min. <span className="text-[#F59E0B]">Max private price: 240 coins/min.</span>
+                {t("model.field.earn_hint", "You earn 50% of every coin billed. Standard rate: 120 coins/min.")} <span className="text-[#F59E0B]">{t("model.field.max_private", "Max private price: 240 coins/min.")}</span>
               </p>
             </div>
             <div>
@@ -752,6 +754,7 @@ function StatCard({ icon: Icon, label, value, tid }) {
 }
 
 function PhotoGallery({ me, onChange }) {
+  const { t } = useT();
   const [uploading, setUploading] = useState(false);
   const gallery = me.gallery || [];
 
@@ -809,7 +812,7 @@ function PhotoGallery({ me, onChange }) {
         </label>
       </div>
       <p className="text-white/50 text-xs mb-3">
-        Upload from device · Tap a photo to set it as your profile pic
+        {t("model.field.upload_hint", "Upload from device · Tap a photo to set it as your profile pic")}
       </p>
       {gallery.length === 0 ? (
         <div className="border-2 border-dashed border-white/10 rounded-2xl p-8 text-center">

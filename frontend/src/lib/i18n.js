@@ -72,6 +72,8 @@ const DICTIONARY = {
     "messages.title": "Mensagens", "messages.no_conversations": "Ainda sem conversas.",
     "chat.say_hi": "Diga oi 💬", "chat.type_message": "Digite uma mensagem…",
     "wallet.title": "Carteira", "wallet.balance": "Saldo", "wallet.buy_coins": "Comprar moedas",
+    "nav.home": "Início", "nav.latest": "Recentes", "model.nav.payouts": "Pagamentos", "model.nav.more": "Mais", "model.tab.info": "Info", "model.tab.moments": "Momentos", "model.field.display_name": "NOME DE EXIBIÇÃO", "model.field.bio": "BIO", "model.field.private_price": "PREÇO DO SHOW PRIVADO (MOEDAS/MIN)", "model.field.add_photo": "Adicionar foto", "model.field.photo_gallery": "Galeria", "model.field.upload_hint": "Envie do dispositivo · Toque numa foto para defini-la como principal", "model.field.max_private": "Preço máximo: 240 moedas/min", "model.field.earn_hint": "Você ganha 50% de cada moeda. Padrão: 120 moedas/min.",
+  
   },
   fr: {
     "nav.live": "En direct", "nav.discover": "Découvrir", "nav.match": "Match", "nav.chat": "Chat", "nav.me": "Moi",
@@ -85,6 +87,8 @@ const DICTIONARY = {
     "messages.title": "Messages", "messages.no_conversations": "Aucune conversation.",
     "chat.say_hi": "Dis salut 💬", "chat.type_message": "Écris un message…",
     "wallet.title": "Portefeuille", "wallet.balance": "Solde", "wallet.buy_coins": "Acheter des pièces",
+    "nav.home": "Accueil", "nav.latest": "Récents", "model.nav.payouts": "Paiements", "model.nav.more": "Plus", "model.tab.info": "Infos", "model.tab.moments": "Moments", "model.field.display_name": "NOM AFFICHÉ", "model.field.bio": "BIO", "model.field.private_price": "TARIF DU SHOW PRIVÉ (PIÈCES/MIN)", "model.field.add_photo": "Ajouter une photo", "model.field.photo_gallery": "Galerie", "model.field.upload_hint": "Depuis l'appareil · Appuie sur une photo pour la définir en principale", "model.field.max_private": "Tarif max : 240 pièces/min", "model.field.earn_hint": "Tu gagnes 50 % de chaque pièce. Tarif standard : 120 pièces/min.",
+  
   },
   de: {
     "nav.live": "Live", "nav.discover": "Entdecken", "nav.match": "Match", "nav.chat": "Chat", "nav.me": "Ich",
@@ -98,6 +102,8 @@ const DICTIONARY = {
     "messages.title": "Nachrichten", "messages.no_conversations": "Noch keine Chats.",
     "chat.say_hi": "Sag Hallo 💬", "chat.type_message": "Nachricht schreiben…",
     "wallet.title": "Geldbörse", "wallet.balance": "Guthaben", "wallet.buy_coins": "Coins kaufen",
+    "nav.home": "Start", "nav.latest": "Neueste", "model.nav.payouts": "Auszahlungen", "model.nav.more": "Mehr", "model.tab.info": "Info", "model.tab.moments": "Momente", "model.field.display_name": "ANZEIGENAME", "model.field.bio": "BIO", "model.field.private_price": "PRIVATSHOW-PREIS (COINS/MIN)", "model.field.add_photo": "Foto hinzufügen", "model.field.photo_gallery": "Galerie", "model.field.upload_hint": "Vom Gerät hochladen · Auf ein Foto tippen, um es als Profilbild zu setzen", "model.field.max_private": "Max. Preis: 240 Coins/Min", "model.field.earn_hint": "Du erhältst 50 % jeder Coin. Standard: 120 Coins/Min.",
+  
   },
   it: {
     "nav.live": "Live", "nav.discover": "Scopri", "nav.match": "Match", "nav.chat": "Chat", "nav.me": "Io",
@@ -111,6 +117,8 @@ const DICTIONARY = {
     "messages.title": "Messaggi", "messages.no_conversations": "Ancora nessuna conversazione.",
     "chat.say_hi": "Saluta 💬", "chat.type_message": "Scrivi un messaggio…",
     "wallet.title": "Portafoglio", "wallet.balance": "Saldo", "wallet.buy_coins": "Acquista monete",
+    "nav.home": "Home", "nav.latest": "Ultimi", "model.nav.payouts": "Pagamenti", "model.nav.more": "Altro", "model.tab.info": "Info", "model.tab.moments": "Momenti", "model.field.display_name": "NOME VISUALIZZATO", "model.field.bio": "BIO", "model.field.private_price": "PREZZO SHOW PRIVATO (MONETE/MIN)", "model.field.add_photo": "Aggiungi foto", "model.field.photo_gallery": "Galleria", "model.field.upload_hint": "Carica dal dispositivo · Tocca una foto per usarla come profilo", "model.field.max_private": "Prezzo max: 240 monete/min", "model.field.earn_hint": "Guadagni il 50 % di ogni moneta. Standard: 120 monete/min.",
+  
   },
   ru: {
     "nav.live": "Эфир", "nav.discover": "Обзор", "nav.match": "Мэтч", "nav.chat": "Чат", "nav.me": "Я",
@@ -124,6 +132,8 @@ const DICTIONARY = {
     "messages.title": "Сообщения", "messages.no_conversations": "Пока нет бесед.",
     "chat.say_hi": "Поздоровайтесь 💬", "chat.type_message": "Написать сообщение…",
     "wallet.title": "Кошелёк", "wallet.balance": "Баланс", "wallet.buy_coins": "Купить монеты",
+    "nav.home": "Главная", "nav.latest": "Новое", "model.nav.payouts": "Выплаты", "model.nav.more": "Ещё", "model.tab.info": "Инфо", "model.tab.moments": "Моменты", "model.field.display_name": "ИМЯ НА ЭКРАНЕ", "model.field.bio": "БИО", "model.field.private_price": "ЦЕНА ПРИВАТНОГО ШОУ (МОНЕТ/МИН)", "model.field.add_photo": "Добавить фото", "model.field.photo_gallery": "Галерея", "model.field.upload_hint": "Загрузите с устройства · Нажмите на фото, чтобы установить как основное", "model.field.max_private": "Макс. цена: 240 монет/мин", "model.field.earn_hint": "Вы получаете 50 % с каждой монеты. Стандарт: 120 монет/мин.",
+  
   },
   tr: {
     "nav.live": "Canlı", "nav.discover": "Keşfet", "nav.match": "Eşleş", "nav.chat": "Sohbet", "nav.me": "Ben",
@@ -137,6 +147,8 @@ const DICTIONARY = {
     "messages.title": "Mesajlar", "messages.no_conversations": "Henüz konuşma yok.",
     "chat.say_hi": "Merhaba de 💬", "chat.type_message": "Mesaj yaz…",
     "wallet.title": "Cüzdan", "wallet.balance": "Bakiye", "wallet.buy_coins": "Coin satın al",
+    "nav.home": "Anasayfa", "nav.latest": "Son eklenenler", "model.nav.payouts": "Ödemeler", "model.nav.more": "Daha fazla", "model.tab.info": "Bilgi", "model.tab.moments": "Anlar", "model.field.display_name": "GÖRÜNEN AD", "model.field.bio": "BİYO", "model.field.private_price": "ÖZEL ŞOV FİYATI (COIN/DK)", "model.field.add_photo": "Fotoğraf ekle", "model.field.photo_gallery": "Galeri", "model.field.upload_hint": "Cihazdan yükle · Profil fotoğrafı olarak ayarlamak için bir fotoğrafa dokun", "model.field.max_private": "Maksimum fiyat: 240 coin/dk", "model.field.earn_hint": "Her coinden %50 kazanırsın. Standart: 120 coin/dk.",
+  
   },
   ar: {
     "nav.live": "مباشر", "nav.discover": "اكتشاف", "nav.match": "تطابق", "nav.chat": "دردشة", "nav.me": "أنا",
@@ -150,6 +162,8 @@ const DICTIONARY = {
     "messages.title": "الرسائل", "messages.no_conversations": "لا محادثات بعد.",
     "chat.say_hi": "قل مرحباً 💬", "chat.type_message": "اكتب رسالة…",
     "wallet.title": "المحفظة", "wallet.balance": "الرصيد", "wallet.buy_coins": "شراء العملات",
+    "nav.home": "الرئيسية", "nav.latest": "الأحدث", "model.nav.payouts": "المدفوعات", "model.nav.more": "المزيد", "model.tab.info": "معلومات", "model.tab.moments": "لحظات", "model.field.display_name": "اسم العرض", "model.field.bio": "نبذة", "model.field.private_price": "سعر العرض الخاص (عملات/دقيقة)", "model.field.add_photo": "إضافة صورة", "model.field.photo_gallery": "معرض الصور", "model.field.upload_hint": "ارفع من الجهاز · اضغط على صورة لجعلها الصورة الرئيسية", "model.field.max_private": "الحد الأقصى: 240 عملة/دقيقة", "model.field.earn_hint": "تكسب 50 % من كل عملة. السعر القياسي: 120 عملة/دقيقة.",
+  
   },
   hi: {
     "nav.live": "लाइव", "nav.discover": "खोजें", "nav.match": "मैच", "nav.chat": "चैट", "nav.me": "मैं",
@@ -163,6 +177,8 @@ const DICTIONARY = {
     "messages.title": "संदेश", "messages.no_conversations": "अभी कोई बातचीत नहीं।",
     "chat.say_hi": "हैलो कहें 💬", "chat.type_message": "संदेश लिखें…",
     "wallet.title": "वॉलेट", "wallet.balance": "बैलेंस", "wallet.buy_coins": "सिक्के खरीदें",
+    "nav.home": "होम", "nav.latest": "नए पोस्ट", "model.nav.payouts": "भुगतान", "model.nav.more": "और", "model.tab.info": "जानकारी", "model.tab.moments": "पल", "model.field.display_name": "डिस्प्ले नाम", "model.field.bio": "बायो", "model.field.private_price": "प्राइवेट शो कीमत (सिक्के/मिन)", "model.field.add_photo": "फ़ोटो जोड़ें", "model.field.photo_gallery": "फ़ोटो गैलरी", "model.field.upload_hint": "डिवाइस से अपलोड करें · मुख्य फ़ोटो बनाने के लिए किसी पर टैप करें", "model.field.max_private": "अधिकतम कीमत: 240 सिक्के/मिन", "model.field.earn_hint": "आप हर सिक्के का 50 % कमाते हैं। मानक: 120 सिक्के/मिन.",
+  
   },
   id: {
     "nav.live": "Langsung", "nav.discover": "Jelajah", "nav.match": "Match", "nav.chat": "Chat", "nav.me": "Saya",
@@ -176,6 +192,8 @@ const DICTIONARY = {
     "messages.title": "Pesan", "messages.no_conversations": "Belum ada percakapan.",
     "chat.say_hi": "Sapa 💬", "chat.type_message": "Ketik pesan…",
     "wallet.title": "Dompet", "wallet.balance": "Saldo", "wallet.buy_coins": "Beli koin",
+    "nav.home": "Beranda", "nav.latest": "Terbaru", "model.nav.payouts": "Pembayaran", "model.nav.more": "Lainnya", "model.tab.info": "Info", "model.tab.moments": "Momen", "model.field.display_name": "NAMA TAMPILAN", "model.field.bio": "BIO", "model.field.private_price": "HARGA SHOW PRIVAT (KOIN/MENIT)", "model.field.add_photo": "Tambah foto", "model.field.photo_gallery": "Galeri", "model.field.upload_hint": "Unggah dari perangkat · Ketuk foto untuk jadikan foto profil", "model.field.max_private": "Harga maksimum: 240 koin/menit", "model.field.earn_hint": "Anda mendapatkan 50% dari setiap koin. Standar: 120 koin/menit.",
+  
   },
   zh: {
     "nav.live": "直播", "nav.discover": "发现", "nav.match": "配对", "nav.chat": "聊天", "nav.me": "我",
@@ -189,6 +207,8 @@ const DICTIONARY = {
     "messages.title": "消息", "messages.no_conversations": "还没有会话。",
     "chat.say_hi": "打个招呼 💬", "chat.type_message": "输入消息…",
     "wallet.title": "钱包", "wallet.balance": "余额", "wallet.buy_coins": "购买金币",
+    "nav.home": "首页", "nav.latest": "最新", "model.nav.payouts": "提现", "model.nav.more": "更多", "model.tab.info": "信息", "model.tab.moments": "时刻", "model.field.display_name": "显示名称", "model.field.bio": "个人简介", "model.field.private_price": "私密秀价格（金币/分钟）", "model.field.add_photo": "添加照片", "model.field.photo_gallery": "照片墙", "model.field.upload_hint": "从设备上传 · 点按照片设为主头像", "model.field.max_private": "最高价格：240 金币/分钟", "model.field.earn_hint": "每枚金币你收入 50%。标准：120 金币/分钟。",
+  
   },
   ja: {
     "nav.live": "ライブ", "nav.discover": "発見", "nav.match": "マッチ", "nav.chat": "チャット", "nav.me": "自分",
@@ -202,6 +222,8 @@ const DICTIONARY = {
     "messages.title": "メッセージ", "messages.no_conversations": "まだ会話はありません。",
     "chat.say_hi": "こんにちは 💬", "chat.type_message": "メッセージを入力…",
     "wallet.title": "ウォレット", "wallet.balance": "残高", "wallet.buy_coins": "コインを購入",
+    "nav.home": "ホーム", "nav.latest": "最新", "model.nav.payouts": "支払い", "model.nav.more": "その他", "model.tab.info": "情報", "model.tab.moments": "モーメント", "model.field.display_name": "表示名", "model.field.bio": "バイオ", "model.field.private_price": "プライベート料金（コイン/分）", "model.field.add_photo": "写真を追加", "model.field.photo_gallery": "ギャラリー", "model.field.upload_hint": "端末からアップロード · 写真をタップしてメインに設定", "model.field.max_private": "上限価格: 240 コイン/分", "model.field.earn_hint": "各コインの 50 % があなたに。標準: 120 コイン/分。",
+  
   },
   ko: {
     "nav.live": "라이브", "nav.discover": "탐색", "nav.match": "매치", "nav.chat": "채팅", "nav.me": "나",
@@ -215,6 +237,8 @@ const DICTIONARY = {
     "messages.title": "메시지", "messages.no_conversations": "아직 대화가 없습니다.",
     "chat.say_hi": "인사하기 💬", "chat.type_message": "메시지 입력…",
     "wallet.title": "지갑", "wallet.balance": "잔액", "wallet.buy_coins": "코인 구매",
+    "nav.home": "홈", "nav.latest": "최신", "model.nav.payouts": "정산", "model.nav.more": "더보기", "model.tab.info": "정보", "model.tab.moments": "모먼트", "model.field.display_name": "표시 이름", "model.field.bio": "자기소개", "model.field.private_price": "프라이빗 쇼 요금 (코인/분)", "model.field.add_photo": "사진 추가", "model.field.photo_gallery": "사진 갤러리", "model.field.upload_hint": "기기에서 업로드 · 사진을 눌러 대표 사진으로 설정", "model.field.max_private": "최대 가격: 240 코인/분", "model.field.earn_hint": "코인마다 50 %를 받아요. 기본: 120 코인/분.",
+  
   },
   nl: {
     "nav.live": "Live", "nav.discover": "Ontdek", "nav.match": "Match", "nav.chat": "Chat", "nav.me": "Ik",
@@ -228,6 +252,8 @@ const DICTIONARY = {
     "messages.title": "Berichten", "messages.no_conversations": "Nog geen gesprekken.",
     "chat.say_hi": "Zeg hallo 💬", "chat.type_message": "Typ een bericht…",
     "wallet.title": "Portemonnee", "wallet.balance": "Saldo", "wallet.buy_coins": "Munten kopen",
+    "nav.home": "Home", "nav.latest": "Nieuw", "model.nav.payouts": "Uitbetalingen", "model.nav.more": "Meer", "model.tab.info": "Info", "model.tab.moments": "Momenten", "model.field.display_name": "WEERGAVENAAM", "model.field.bio": "BIO", "model.field.private_price": "PRIVÉ SHOW-PRIJS (MUNTEN/MIN)", "model.field.add_photo": "Foto toevoegen", "model.field.photo_gallery": "Fotogalerij", "model.field.upload_hint": "Upload vanaf apparaat · Tik op een foto om deze als hoofdfoto in te stellen", "model.field.max_private": "Max prijs: 240 munten/min", "model.field.earn_hint": "Je verdient 50 % van elke munt. Standaard: 120 munten/min.",
+  
   },
   pl: {
     "nav.live": "Na żywo", "nav.discover": "Odkryj", "nav.match": "Match", "nav.chat": "Czat", "nav.me": "Ja",
@@ -241,6 +267,8 @@ const DICTIONARY = {
     "messages.title": "Wiadomości", "messages.no_conversations": "Brak rozmów.",
     "chat.say_hi": "Przywitaj się 💬", "chat.type_message": "Napisz wiadomość…",
     "wallet.title": "Portfel", "wallet.balance": "Saldo", "wallet.buy_coins": "Kup monety",
+    "nav.home": "Start", "nav.latest": "Najnowsze", "model.nav.payouts": "Wypłaty", "model.nav.more": "Więcej", "model.tab.info": "Info", "model.tab.moments": "Momenty", "model.field.display_name": "NAZWA WYŚWIETLANA", "model.field.bio": "BIO", "model.field.private_price": "CENA POKAZU PRYWATNEGO (MONETY/MIN)", "model.field.add_photo": "Dodaj zdjęcie", "model.field.photo_gallery": "Galeria", "model.field.upload_hint": "Prześlij z urządzenia · Kliknij zdjęcie, aby ustawić jako główne", "model.field.max_private": "Maks. cena: 240 monet/min", "model.field.earn_hint": "Zarabiasz 50 % z każdej monety. Standard: 120 monet/min.",
+  
   },
 };
 

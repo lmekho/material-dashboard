@@ -289,6 +289,11 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - BroadcastRoom + LiveRoom goal moved to compact pills
 - `live_kicked` immediate teardown
 
+## Recent updates (Feb 12, 2026 — iter 42 i18n patch)
+- **Missing model UI translations added** to all 15 non-English locales: `nav.home`, `nav.latest`, `model.nav.payouts`, `model.nav.more`, `model.tab.info`, `model.tab.moments`, `model.field.display_name`, `model.field.bio`, `model.field.private_price`, `model.field.add_photo`, `model.field.photo_gallery`, `model.field.upload_hint`, `model.field.max_private`, `model.field.earn_hint`.
+- **ModelDashboard now uses `useT()`** on the profile sub-tabs (Info / Moments), the Info form labels (Display Name / Bio / Private Show Price) and the PhotoGallery subcomponent (Photo Gallery header, Add photo button, upload hint). Bottom-nav tab labels (Home / Profile / Chat / Payouts / More) already flow through `useT()` — they now find translations in every language dictionary instead of falling back to English.
+- Result: switching the model to Arabic / Russian / German / etc. now flips the whole visible dashboard chrome, not just two labels.
+
 ## Recent updates (Feb 11, 2026 — iter 41 batch, 15 items)
 - **Chat preview localized**: new `_preview_for(msg, lang)` in `list_conversations` + `model_messages` returns the translated copy when the viewer's language matches the stored `target_lang`. Model & user both see previews in their picked language.
 - **Model UI language sync**: `ModelBottomNav` uses `useT()`; `ModelLogin` and `Login` sync `data.model.language` / `data.user.language` into i18n on sign-in so the app UI matches the saved preference.
