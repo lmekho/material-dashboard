@@ -13,6 +13,7 @@ import GiftDrawer from "@/components/GiftDrawer";
 import QuickTopUp from "@/components/QuickTopUp";
 import GiftEffect from "@/components/GiftEffect";
 import EntryBeamBanner from "@/components/EntryBeamBanner";
+import TopViewersDrawer from "@/components/TopViewersDrawer";
 
 /**
  * LiveRoom (viewer). Two states:
@@ -32,6 +33,7 @@ export default function LiveRoom() {
   const [showTopUp, setShowTopUp] = useState(false);
   const [viewerCount, setViewerCount] = useState(0);
   const [viewerAvatars, setViewerAvatars] = useState([]);
+  const [showTopViewers, setShowTopViewers] = useState(false);
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [flying, setFlying] = useState(null);
   const [entryBeam, setEntryBeam] = useState(null); // {userName, emoji, assetKey}
@@ -252,15 +254,16 @@ export default function LiveRoom() {
               <Broadcast size={14} weight="fill" className="text-white" />
               <span className="text-xs font-black text-white uppercase">Live</span>
             </div>
-            <div
-              className="relative pl-1 pr-2.5 py-1 rounded-full flex items-center gap-1.5 bg-black/55 backdrop-blur-md border border-white/15 shadow-[0_0_18px_rgba(255,42,157,0.25)]"
+            <button
+              onClick={() => setShowTopViewers(true)}
+              className="relative pl-1 pr-2.5 py-1 rounded-full flex items-center gap-1.5 bg-black/55 backdrop-blur-md border border-white/15 shadow-[0_0_18px_rgba(255,42,157,0.25)] active:scale-95 transition-transform"
               data-testid="live-viewers-preview"
             >
               <div className="flex -space-x-2">
                 {(viewerAvatars.length ? viewerAvatars : [null, null]).slice(0, 2).map((v, i) => (
                   <div
                     key={v?.id || `ph-${i}`}
-                    className="w-6 h-6 rounded-full ring-2 ring-black overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] grid place-items-center"
+                    className="relative w-6 h-6 rounded-full ring-2 ring-black overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] grid place-items-center"
                     style={{ zIndex: 10 - i }}
                   >
                     {v?.avatar_url ? (
@@ -268,13 +271,16 @@ export default function LiveRoom() {
                     ) : (
                       <Eye size={11} weight="fill" className="text-white" />
                     )}
+                    <span className="absolute -bottom-0.5 -right-0.5 text-[7px] font-black text-white leading-none px-1 rounded-full bg-gradient-to-r from-[#FF2A9D] to-[#7C3AED]">
+                      {i + 1}
+                    </span>
                   </div>
                 ))}
               </div>
               <span className="text-xs font-black text-white tabular-nums pl-0.5">
                 {viewerCount.toLocaleString()}
               </span>
-            </div>
+            </button>
           </div>
           <div className="absolute inset-0 flex flex-col items-center justify-center px-8">
             <img
@@ -344,8 +350,9 @@ export default function LiveRoom() {
             <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
             <span className="text-xs font-black text-white uppercase">Live</span>
           </div>
-          <div
-            className="relative pl-1 pr-2.5 py-1 rounded-full flex items-center gap-1.5 bg-black/55 backdrop-blur-md border border-white/15 shadow-[0_0_18px_rgba(255,42,157,0.35)]"
+          <button
+            onClick={() => setShowTopViewers(true)}
+            className="relative pl-1 pr-2.5 py-1 rounded-full flex items-center gap-1.5 bg-black/55 backdrop-blur-md border border-white/15 shadow-[0_0_18px_rgba(255,42,157,0.35)] active:scale-95 transition-transform"
             data-testid="live-viewers"
           >
             <div className="flex -space-x-2">
@@ -355,7 +362,7 @@ export default function LiveRoom() {
                   initial={{ scale: 0.5, opacity: 0 }}
                   animate={{ scale: 1, opacity: 1 }}
                   transition={{ delay: i * 0.05, type: "spring", stiffness: 400, damping: 20 }}
-                  className="w-6 h-6 rounded-full ring-2 ring-black overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] grid place-items-center"
+                  className="relative w-6 h-6 rounded-full ring-2 ring-black overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] grid place-items-center"
                   style={{ zIndex: 10 - i }}
                 >
                   {v?.avatar_url ? (
@@ -363,6 +370,9 @@ export default function LiveRoom() {
                   ) : (
                     <Eye size={11} weight="fill" className="text-white" />
                   )}
+                  <span className="absolute -bottom-0.5 -right-0.5 text-[7px] font-black text-white leading-none px-1 rounded-full bg-gradient-to-r from-[#FF2A9D] to-[#7C3AED]">
+                    {i + 1}
+                  </span>
                 </motion.div>
               ))}
             </div>
@@ -375,7 +385,7 @@ export default function LiveRoom() {
             >
               {viewerCount.toLocaleString()}
             </motion.span>
-          </div>
+          </button>
         </div>
       </div>
 
@@ -582,6 +592,12 @@ export default function LiveRoom() {
         }}
       />
       <QuickTopUp open={showTopUp} onClose={() => setShowTopUp(false)} />
+      <TopViewersDrawer
+        open={showTopViewers}
+        onClose={() => setShowTopViewers(false)}
+        modelId={modelId}
+        onSendGift={() => setShowGift(true)}
+      />
     </div>
   );
 }

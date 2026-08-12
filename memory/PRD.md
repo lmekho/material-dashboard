@@ -8,6 +8,16 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 44 (TikTok Viewer Rankings drawer + real avatars on bubble) — DONE (Feb 12 2026)
+- **`GET /live/{model_id}/top_viewers`** — new backend endpoint. Returns viewers currently in the live session ranked by lifetime gift spend to this model (id, display_name, avatar_url, gift_coins).
+- **`_top_viewer_bubbles`** — replaces the recency-based `_viewer_avatars` in `session`, `live_viewer_joined`, and `live_viewer_left` payloads. Top 2 tippers get the bubble slots.
+- **LiveRoom viewer bubble** now:
+  - Renders each avatar as a real circular image (fallback to gradient + Eye icon)
+  - Overlays a tiny `1`/`2` rank badge on each avatar
+  - Is a `<button>` — tapping opens `TopViewersDrawer`
+- **`TopViewersDrawer`** — TikTok clone: white sheet, "Viewer rankings" title with trophy, "Top viewers / Guardian" tabs, ranked rows (No. badge + gift count), and a pinned "Send a Gift to be a top viewer" CTA that opens `GiftDrawer`.
+- **MultiBeam room** — same stacked avatar bubble treatment (2 most recent presence users + rank badges). Reuses the existing `ViewerListDrawer` for the details panel.
+
 ## Feb-2026 iteration 43 (Live Room polish · TikTok pill + stacked avatars) — DONE (Feb 12 2026)
 - **Stacked viewer avatars** replace the plain viewer count. Backend `_viewer_avatars()` helper returns the last 3 viewer profiles (id + display_name + avatar_url). Injected into `GET /live/{id}/session`, `live_viewer_joined`, and `live_viewer_left` payloads.
 - **LiveRoom** renders 2 overlapping avatar circles + total count (TikTok-style pill). Placeholder gradient bubbles show when the room is empty.

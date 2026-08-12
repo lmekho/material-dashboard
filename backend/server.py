@@ -2099,6 +2099,68 @@ async def _viewer_avatars(viewer_ids: list, limit: int = 3) -> list:
     return [by_id[uid] for uid in subset if uid in by_id]
 
 
+async def _top_viewer_bubbles(model_id: str, viewer_ids: list, limit: int = 2) -> list:
+    """TikTok-style top viewers by lifetime gift spend to THIS model, restricted
+    to users currently in the session. Falls back to most-recent joiners if
+    nobody has tipped yet."""
+    if not viewer_ids:
+        return []
+    agg = await db.gifts.aggregate([
+        {"$match": {"model_id": model_id, "user_id": {"$in": list(viewer_ids)}}},
+        {"$group": {"_id": "$user_id", "total": {"$sum": "$cost"}}},
+        {"$sort": {"total": -1}},
+        {"$limit": limit},
+    ]).to_list(limit)
+    ranked_ids = [r["_id"] for r in agg]
+    remaining = [uid for uid in reversed(viewer_ids) if uid not in ranked_ids]
+    while len(ranked_ids) < limit and remaining:
+        ranked_ids.append(remaining.pop(0))
+    ranked_ids = ranked_ids[:limit]
+    if not ranked_ids:
+        return []
+    docs = await db.users.find(
+        {"id": {"$in": ranked_ids}}, {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1}
+    ).to_list(limit)
+    by_id = {d["id"]: d for d in docs}
+    totals = {r["_id"]: r["total"] for r in agg}
+    return [
+        {**by_id[uid], "gift_coins": int(totals.get(uid, 0))}
+        for uid in ranked_ids if uid in by_id
+    ]
+
+
+@api.get("/live/{model_id}/top_viewers")
+async def live_top_viewers(model_id: str, user=Depends(current_user)):
+    """Ranked viewers currently in the model's live session — for the TikTok
+    'Viewer rankings' drawer."""
+    session = await db.live_sessions.find_one({"model_id": model_id, "ended_at": None}, {"_id": 0})
+    if not session:
+        return {"viewers": []}
+    viewer_ids = session.get("viewers", [])
+    if not viewer_ids:
+        return {"viewers": []}
+    agg = await db.gifts.aggregate([
+        {"$match": {"model_id": model_id, "user_id": {"$in": viewer_ids}}},
+        {"$group": {"_id": "$user_id", "total": {"$sum": "$cost"}}},
+        {"$sort": {"total": -1}},
+    ]).to_list(200)
+    totals = {r["_id"]: int(r["total"]) for r in agg}
+    docs = await db.users.find(
+        {"id": {"$in": viewer_ids}},
+        {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1}
+    ).to_list(200)
+    rows = []
+    for d in docs:
+        rows.append({
+            "id": d["id"],
+            "display_name": d.get("display_name") or "Anon",
+            "avatar_url": d.get("avatar_url"),
+            "gift_coins": totals.get(d["id"], 0),
+        })
+    rows.sort(key=lambda r: r["gift_coins"], reverse=True)
+    return {"viewers": rows[:50]}
+
+
 @api.get("/live/{model_id}/session")
 async def get_live_session(model_id: str, user=Depends(current_user)):
     """Get details of a model's current live session for the join preview screen."""
@@ -2116,7 +2178,7 @@ async def get_live_session(model_id: str, user=Depends(current_user)):
         "session_id": session["id"],
         "entry_price": session.get("entry_price", LIVE_ENTRY_PRICE_DEFAULT),
         "viewer_count": len(viewer_ids),
-        "viewer_avatars": await _viewer_avatars(viewer_ids, 3),
+        "viewer_avatars": await _top_viewer_bubbles(model_id, viewer_ids, 2),
         "goal_coins": session.get("goal_coins", 0),
         "goal_progress": session.get("goal_progress", 0),
         "already_in": already_in,
@@ -2155,7 +2217,7 @@ async def join_live(model_id: str, user=Depends(current_user)):
             "user_name": user.get("display_name") or user.get("email", "").split("@")[0],
             "coins": price,
             "viewer_count": len(current_viewers),
-            "viewer_avatars": await _viewer_avatars(current_viewers, 3),
+            "viewer_avatars": await _top_viewer_bubbles(model_id, current_viewers, 2),
         }
         # Attach an entry effect (7-day rental) if the user has one equipped
         try:
@@ -2203,7 +2265,7 @@ async def leave_live(model_id: str, user=Depends(current_user)):
             "model_id": model_id,
             "user_id": user["id"],
             "viewer_count": len(current_viewers),
-            "viewer_avatars": await _viewer_avatars(current_viewers, 3),
+            "viewer_avatars": await _top_viewer_bubbles(model_id, current_viewers, 2),
         }
         await manager.send_to_model(model_id, left_evt)
         for vid in current_viewers:
@@ -4468,6 +4530,26 @@ async def mb_get_room(room_id: str, request: Request, authorization: Optional[st
     # Live viewer count = presence rows updated in the last 30 s
     cutoff = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
     state["viewer_count"] = await db.mb_presence.count_documents({"room_id": room_id, "last_seen": {"$gte": cutoff}})
+    # TikTok-style top viewer avatars for the bubble (2 most recent user-role viewers)
+    recent_rows = await db.mb_presence.find(
+        {"room_id": room_id, "last_seen": {"$gte": cutoff}},
+        {"_id": 0, "subject_id": 1},
+    ).sort("last_seen", -1).to_list(20)
+    ids = []
+    for r in recent_rows:
+        sid = r.get("subject_id")
+        if sid and sid not in ids:
+            ids.append(sid)
+        if len(ids) >= 6:
+            break
+    avatars = []
+    for uid in ids:
+        u = await db.users.find_one({"id": uid}, {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1})
+        if u:
+            avatars.append(u)
+        if len(avatars) >= 2:
+            break
+    state["viewer_avatars"] = avatars
     # Provide Agora creds so the caller can join as audience
     uid = int(str(uuid.uuid4().int)[:9])
     state["agora"] = _mb_agora_creds(room["channel"], uid)

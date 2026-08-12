@@ -392,9 +392,31 @@ export default function MultiBeamRoom() {
         <button
           data-testid="mb-viewer-count"
           onClick={() => setShowViewers(true)}
-          className="text-white/80 text-xs flex items-center gap-1 hover:text-white bg-white/5 rounded-full px-2 py-1"
+          className="relative pl-1 pr-2.5 py-1 rounded-full flex items-center gap-1.5 bg-white/8 border border-white/15 active:scale-95 transition-transform"
         >
-          <Users size={14} weight="duotone" /> {room.viewer_count}
+          <div className="flex -space-x-2">
+            {((room.viewer_avatars || []).length ? room.viewer_avatars : [null, null])
+              .slice(0, 2)
+              .map((v, i) => (
+                <div
+                  key={v?.id || `mb-ph-${i}`}
+                  className="relative w-6 h-6 rounded-full ring-2 ring-black overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] grid place-items-center"
+                  style={{ zIndex: 10 - i }}
+                >
+                  {v?.avatar_url ? (
+                    <img src={v.avatar_url} alt="" className="w-full h-full object-cover" />
+                  ) : (
+                    <Users size={11} weight="fill" className="text-white" />
+                  )}
+                  <span className="absolute -bottom-0.5 -right-0.5 text-[7px] font-black text-white leading-none px-1 rounded-full bg-gradient-to-r from-[#FF2A9D] to-[#7C3AED]">
+                    {i + 1}
+                  </span>
+                </div>
+              ))}
+          </div>
+          <span className="text-xs font-black text-white tabular-nums pl-0.5">
+            {room.viewer_count}
+          </span>
         </button>
       </header>
 
