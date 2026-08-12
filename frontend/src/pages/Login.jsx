@@ -31,8 +31,15 @@ export default function Login() {
       if (data.user?.language) setLang(data.user.language);
       nav("/app/discover");
     } catch (err) {
-      toast.error(err.response?.data?.detail || "Authentication failed");
+      toast.error(explainAuthError(err), { duration: 6000 });
     } finally { setLoading(false); }
+  };
+
+  const explainAuthError = (err) => {
+    if (err?.response?.data?.detail) return String(err.response.data.detail);
+    if (err?.response) return `Login failed (HTTP ${err.response.status}). Try again in a minute.`;
+    if (err?.message?.match(/network|timeout|cors/i)) return `Network error — check your connection. If Google or our servers are blocked in your country, try email login instead.`;
+    return "Network error — the server didn't respond. Please retry or use email login.";
   };
 
   const handleGoogle = async () => {
@@ -63,7 +70,7 @@ export default function Login() {
       setSession(data.token, data.user);
       nav("/app/discover");
     } catch (err) {
-      toast.error("Google sign-in failed");
+      toast.error(explainAuthError(err), { duration: 6000 });
     } finally { setLoading(false); }
   };
 
@@ -75,7 +82,7 @@ export default function Login() {
       setSession(data.token, data.user);
       nav("/admin");
     } catch (err) {
-      toast.error(err.response?.data?.detail || "Admin login failed");
+      toast.error(explainAuthError(err), { duration: 6000 });
     } finally { setLoading(false); }
   };
 

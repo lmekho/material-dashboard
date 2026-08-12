@@ -33,7 +33,13 @@ export default function ModelLogin() {
         nav("/model/dashboard");
       }
     } catch (err) {
-      toast.error(err.response?.data?.detail || "Login failed");
+      const msg =
+        err?.response?.data?.detail
+          ? String(err.response.data.detail)
+          : err?.response
+          ? `Login failed (HTTP ${err.response.status}). Please retry.`
+          : "Network error — the server didn't respond. If our site is blocked in your region, try a VPN.";
+      toast.error(msg, { duration: 6000 });
     } finally { setLoading(false); }
   };
 
