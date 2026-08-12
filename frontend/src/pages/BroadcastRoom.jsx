@@ -14,6 +14,7 @@ import IncomingCallModal from "@/components/IncomingCallModal";
 import { playRingtone } from "@/lib/ringtone";
 import GiftEffect from "@/components/GiftEffect";
 import EntryBeamBanner from "@/components/EntryBeamBanner";
+import ConfirmDialog from "@/components/ConfirmDialog";
 
 /**
  * Model's live broadcasting page.
@@ -44,6 +45,7 @@ export default function BroadcastRoom() {
   const [showViewerMenu, setShowViewerMenu] = useState(null);
   const [showGoalEditor, setShowGoalEditor] = useState(false);
   const [goalDraft, setGoalDraft] = useState("");
+  const [confirmState, setConfirmState] = useState({ open: false });
   const [incoming, setIncoming] = useState(null);        // pending private-show request
   const ringStopRef = useRef(null);
 
@@ -271,12 +273,22 @@ export default function BroadcastRoom() {
     } catch (e) { toast.error("Failed"); }
   };
 
-  const banViewer = async (uid, name) => {
-    if (!window.confirm(`Ban ${name} from this live show?`)) return;
-    await api.post(`/model/live/ban_user/${uid}`);
-    toast.success(`Banned ${name}`);
-    loadViewers();
-    setShowViewerMenu(null);
+  const banViewer = (uid, name) => {
+    setConfirmState({
+      open: true,
+      title: `Ban ${name} from this live?`,
+      message: "They won't be able to rejoin this session until you unban them.",
+      confirmLabel: "Ban",
+      tone: "danger",
+      onConfirm: async () => {
+        try {
+          await api.post(`/model/live/ban_user/${uid}`);
+          toast.success(`Banned ${name}`);
+          loadViewers();
+          setShowViewerMenu(null);
+        } catch { toast.error("Ban failed"); }
+      },
+    });
   };
 
   const muteViewer = async (uid, name) => {
@@ -506,29 +518,64 @@ export default function BroadcastRoom() {
       </button>
 
       {showViewerMenu === "list" && (
-        <div data-testid="viewer-moderation-list" className="absolute top-52 left-4 right-4 z-30 rounded-2xl bg-[#121217] border border-white/10 max-h-[45vh] overflow-y-auto shadow-2xl">
-          <div className="p-3 border-b border-white/10 flex items-center justify-between">
-            <p className="font-bold text-white text-sm">Viewers ({viewerCount})</p>
-            <button onClick={() => setShowViewerMenu(null)} className="w-7 h-7 rounded-full bg-white/10 grid place-items-center"><X size={14} className="text-white" /></button>
-          </div>
-          {viewers.length === 0 && <p className="text-white/50 text-center py-4 text-xs">No viewers yet</p>}
-          {viewers.map((v) => (
-            <div key={v.id} className="flex items-center gap-2 p-2 border-b border-white/5 last:border-0">
-              <img src={v.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.email}`} className="w-8 h-8 rounded-full" alt="" />
-              <p className="text-white text-sm flex-1 truncate">{v.display_name || v.email}</p>
+        <>
+          <div
+            className="fixed inset-0 z-30 bg-black/70 backdrop-blur-sm"
+            onClick={() => setShowViewerMenu(null)}
+            data-testid="viewer-mod-scrim"
+          />
+          <motion.div
+            initial={{ y: "100%" }}
+            animate={{ y: 0 }}
+            exit={{ y: "100%" }}
+            transition={{ type: "spring", stiffness: 320, damping: 32 }}
+            data-testid="viewer-moderation-list"
+            className="fixed inset-x-0 bottom-0 z-40 max-w-lg mx-auto bg-white rounded-t-3xl overflow-hidden shadow-[0_-20px_60px_rgba(0,0,0,0.4)]"
+          >
+            <div className="flex items-center justify-center pt-3 pb-2 relative">
+              <span className="absolute top-2 left-1/2 -translate-x-1/2 w-10 h-1.5 rounded-full bg-black/10" />
+              <h3 className="font-black text-neutral-900 text-lg mt-2 flex items-center gap-1.5">
+                <Prohibit size={18} weight="fill" className="text-red-500" />
+                Manage viewers · {viewerCount}
+              </h3>
               <button
-                data-testid={`mute-viewer-${v.id}`}
-                onClick={() => muteViewer(v.id, v.display_name || v.email)}
-                className="h-7 px-2 rounded-full bg-white/10 text-white/80 text-[10px] font-bold inline-flex items-center gap-1"
-              ><SpeakerSimpleSlash size={11} weight="fill" /> Mute</button>
-              <button
-                data-testid={`ban-viewer-${v.id}`}
-                onClick={() => banViewer(v.id, v.display_name || v.email)}
-                className="h-7 px-2 rounded-full bg-red-500/20 border border-red-500/30 text-red-300 text-[10px] font-bold inline-flex items-center gap-1"
-              ><Prohibit size={11} weight="bold" /> Ban</button>
+                onClick={() => setShowViewerMenu(null)}
+                className="absolute right-3 top-3 w-8 h-8 rounded-full grid place-items-center text-neutral-400"
+                aria-label="Close"
+              >
+                <X size={16} weight="bold" />
+              </button>
             </div>
-          ))}
-        </div>
+            <div className="max-h-[55vh] overflow-y-auto px-4 pb-6">
+              {viewers.length === 0 && (
+                <p className="text-neutral-400 text-sm text-center py-10">No viewers yet</p>
+              )}
+              {viewers.map((v) => (
+                <div key={v.id} className="flex items-center gap-3 py-3 border-b border-neutral-100 last:border-0">
+                  <img
+                    src={v.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.id}`}
+                    alt=""
+                    className="w-12 h-12 rounded-full object-cover ring-2 ring-neutral-100"
+                    onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.id}`; }}
+                  />
+                  <p className="text-neutral-900 font-black flex-1 min-w-0 truncate">
+                    {v.display_name || v.email}
+                  </p>
+                  <button
+                    data-testid={`mute-viewer-${v.id}`}
+                    onClick={() => muteViewer(v.id, v.display_name || v.email)}
+                    className="h-9 px-3 rounded-full bg-neutral-100 text-neutral-700 text-xs font-black inline-flex items-center gap-1"
+                  ><SpeakerSimpleSlash size={12} weight="fill" /> Mute</button>
+                  <button
+                    data-testid={`ban-viewer-${v.id}`}
+                    onClick={() => banViewer(v.id, v.display_name || v.email)}
+                    className="h-9 px-3 rounded-full bg-red-500 text-white text-xs font-black inline-flex items-center gap-1 active:scale-95 transition-transform"
+                  ><Prohibit size={12} weight="bold" /> Ban</button>
+                </div>
+              ))}
+            </div>
+          </motion.div>
+        </>
       )}
 
       {/* Goal editor dialog */}
@@ -560,6 +607,15 @@ export default function BroadcastRoom() {
 
       {/* Incoming private-show request modal (from viewers while we're broadcasting) */}
       <IncomingCallModal call={incoming} onAccept={acceptIncoming} onDecline={declineIncoming} />
+      <ConfirmDialog
+        open={confirmState.open}
+        onClose={() => setConfirmState({ open: false })}
+        onConfirm={confirmState.onConfirm}
+        title={confirmState.title}
+        message={confirmState.message}
+        confirmLabel={confirmState.confirmLabel}
+        tone={confirmState.tone}
+      />
     </div>
   );
 }

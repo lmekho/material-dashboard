@@ -8,6 +8,21 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 48 (10-item regression sweep · translations · private-call chat · Guardian · themed dialogs) — DONE (Feb 12 2026)
+**Data / functional fixes**
+- **MB card viewer counter now updates** — `_mb_room_state` computes `viewer_count` from `mb_presence` rows (30-second cutoff) instead of a stale cached field. Both the room list and detail endpoints return the same real-time number.
+- **Chat translation for models** — `model_messages` (conversations) and `model_get_thread` now use `model.primary_language` (with `_model_primary_lang` fallback) as the target, and `_hydrate_translations` re-translates any doc whose stored `target_lang` doesn't match the model's current language, then persists to `translations.<lang>`.
+- **Private-call chat visibility** — both `GET /messages/{model_id}` and `GET /model/messages/{user_id}` now accept an optional `call_id` query param. When set, they return ONLY the in-call messages for that session; without it, they return the everyday DM thread (in-call rows filtered out via `is_call:{$ne:true}`). CallRoom + ModelCallRoom now pass `?call_id={call.id}` so messages sent during a private call stay visible for both parties.
+- **First-viewer avatar** — `POST /live/{id}/join` returns a fresh `viewer_avatars` snapshot AFTER the DB insert. LiveRoom hydrates `viewerAvatars` from this response so the joining user sees themselves immediately without waiting for a second viewer's WS event.
+- **Frame pull-through** — `_top_viewer_bubbles` includes each viewer's active `frame_key` (via `_get_active_cosmetics`). LiveRoom bubble applies `avatar-frame frame-<key>` classes so premium ring cosmetics render on the top-bar.
+- **Guardian leaderboard** — `/live/{id}/top_viewers?period=weekly` and `/multi_beam/rooms/{id}/top_viewers?period=weekly` filter gifts to the current week (Monday 00:00 UTC reset). `TopViewersDrawer` now switches between "Top viewers" / "Guardian" tabs that refetch on state change.
+
+**UI parity + polish**
+- **`LatestFeed` reuses `PostCard`** — exported the component from `ModelTimeline`. Users get the same like heart, comment icon, and reaction emojis (🌹 ❤️ 🔥 💋 👑 😍) in the Latest tab that they see on model profiles.
+- **`ConfirmDialog`** — new themed modal (`/components/ConfirmDialog.jsx`) with danger/warning/primary tones. Replaces every `window.confirm` in Model MB (kick/ban/end room/leave-as-admin) and Broadcast Room (ban viewer).
+- **BroadcastRoom "Manage viewers"** redesigned as a white bottom-sheet matching `TopViewersDrawer` — pill title with Prohibit icon, per-row avatars, Mute + Ban buttons.
+- **Model-side MB header** now mirrors the user TikTok pill (MB-Admin avatar + name + crown, stacked-avatar viewer bubble with rank rings, count pill, X close). `ViewerListDrawer` replaced with the shared `TopViewersDrawer`.
+
 ## Feb-2026 iteration 47 (MultiBeam admin identity + avatar semantics) — DONE (Feb 12 2026)
 - **MultiBeam top-left pill** now shows the currently-seated **MB-Admin's profile picture + name** with a golden crown badge underneath ("MB-Admin"). When no admin has taken the throne, it falls back to a seeded avatar + the room name + a subtle "Multi-beam" label. Room ID seeds the placeholder so each room's fallback face is stable and distinct.
 - **Investigation notes for Live-bubble avatars**: LiveRoom + MultiBeam use IDENTICAL rendering code. If a viewer's profile picture is missing or their upload URL 404s, both surfaces fall back to a Dicebear cartoon. In practice, models' photos usually resolve while some legacy demo users still carry a broken `/api/files/test-avatar.jpg` URL. Recommend users hit **Profile → Upload avatar** so their real face propagates to every ranking bubble everywhere.

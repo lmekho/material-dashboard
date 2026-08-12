@@ -246,13 +246,8 @@ export default function CallRoom() {
   const loadCallChat = async () => {
     if (!call) return;
     try {
-      const startedAt = new Date(call.started_at || Date.now()).getTime();
-      const { data } = await api.get(`/messages/${call.model_id}`);
-      const fresh = (data.messages || []).filter((m) => {
-        const t = new Date(m.created_at).getTime();
-        return t >= startedAt - 2000; // 2s tolerance for clock skew
-      });
-      setChatMessages(fresh);
+      const { data } = await api.get(`/messages/${call.model_id}?call_id=${call.id}`);
+      setChatMessages(data.messages || []);
     } catch {}
   };
 

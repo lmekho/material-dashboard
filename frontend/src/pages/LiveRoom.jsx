@@ -75,6 +75,7 @@ export default function LiveRoom() {
       if (!skipCharge) await refreshWallet();
       setEntered(true);
       setViewerCount(data.viewer_count);
+      if (Array.isArray(data.viewer_avatars)) setViewerAvatars(data.viewer_avatars);
       setGoalCoins(session?.goal_coins || 0);
       setGoalProgress(session?.goal_progress || 0);
       if (data.charged > 0) toast.success(`Joined · −${data.charged} coins`);
@@ -401,13 +402,14 @@ export default function LiveRoom() {
                       ? "ring-[#FF2A9D] shadow-[0_0_16px_rgba(255,42,157,0.6)]"
                       : "ring-white/25";
                   const seed = v?.id || `ph${i}`;
+                  const frameCls = v?.frame_key ? `avatar-frame frame-${v.frame_key}` : "";
                   return (
                     <motion.div
                       key={seed}
                       initial={{ scale: 0.6, opacity: 0 }}
                       animate={{ scale: 1, opacity: 1 }}
                       transition={{ delay: i * 0.06, type: "spring", stiffness: 400, damping: 20 }}
-                      className={`relative w-8 h-8 rounded-full ring-2 ${ring} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
+                      className={`relative w-8 h-8 rounded-full ring-2 ${ring} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] ${frameCls}`}
                     >
                       <img
                         src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`}

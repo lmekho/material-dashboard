@@ -10,8 +10,10 @@ import { playRingtone } from "@/lib/ringtone";
 import ViewerListDrawer from "@/components/ViewerListDrawer";
 import GiftEffect from "@/components/GiftEffect";
 import EntryBeamBanner from "@/components/EntryBeamBanner";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import TopViewersDrawer from "@/components/TopViewersDrawer";
 import {
-  ArrowLeft, Crown, Star, Users, Microphone, MicrophoneSlash,
+  Crown, Star, Microphone, MicrophoneSlash,
   Camera, CameraSlash, Check, X, HandWaving, SignOut, PaperPlaneRight,
 } from "@phosphor-icons/react";
 
@@ -56,6 +58,7 @@ export default function ModelMultiBeam() {
   const ringStopRef = useRef(null);
   const [incoming, setIncoming] = useState(null);
   const [showViewers, setShowViewers] = useState(false);
+  const [confirmState, setConfirmState] = useState({ open: false });
   const sessionIdRef = useRef(`mbmod-${Math.random().toString(36).slice(2)}`);
 
   const hostSlot = useMemo(() => (room?.slots || []).find((s) => s.kind === "host"), [room]);
@@ -436,12 +439,20 @@ export default function ModelMultiBeam() {
   };
 
   const kickModel = async (targetId, targetName) => {
-    if (!window.confirm(`Kick ${targetName || "this model"} off stage?`)) return;
-    try {
-      await api.post(`/multi_beam/rooms/${roomId}/mod/kick_model/${targetId}`);
-      toast.success("Kicked");
-      loadRoom();
-    } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+    setConfirmState({
+      open: true,
+      title: `Kick ${targetName || "this model"} off stage?`,
+      message: "They'll be removed from the multi-beam grid immediately.",
+      confirmLabel: "Kick",
+      tone: "warning",
+      onConfirm: async () => {
+        try {
+          await api.post(`/multi_beam/rooms/${roomId}/mod/kick_model/${targetId}`);
+          toast.success("Kicked");
+          loadRoom();
+        } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+      },
+    });
   };
   const forceMuteModel = async (targetId) => {
     try {
@@ -450,12 +461,19 @@ export default function ModelMultiBeam() {
     } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
   };
   const banUser = async (targetId, name) => {
-    const reason = window.prompt(`Ban ${name || "this user"} from the room?\nOptional reason:`, "");
-    if (reason === null) return;
-    try {
-      await api.post(`/multi_beam/rooms/${roomId}/mod/ban_user/${targetId}`, { reason });
-      toast.success("User banned");
-    } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+    setConfirmState({
+      open: true,
+      title: `Ban ${name || "this user"} from the room?`,
+      message: "They won't be able to rejoin until you unban them.",
+      confirmLabel: "Ban",
+      tone: "danger",
+      onConfirm: async () => {
+        try {
+          await api.post(`/multi_beam/rooms/${roomId}/mod/ban_user/${targetId}`, { reason: "" });
+          toast.success("User banned");
+        } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+      },
+    });
   };
   const muteUser = async (targetId, name) => {
     try {
@@ -464,13 +482,21 @@ export default function ModelMultiBeam() {
     } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
   };
   const endStream = async () => {
-    if (!window.confirm("End this Multi-beam room for everyone?")) return;
-    try {
-      await api.post(`/multi_beam/rooms/${roomId}/mod/end_stream`);
-      toast.success("Room ended");
-      try { await agoraRef.current?.cleanup?.(); } catch {}
-      setTimeout(() => nav("/model/dashboard"), 500);
-    } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+    setConfirmState({
+      open: true,
+      title: "End this Multi-beam room?",
+      message: "This will kick every model off the stage and close the room for everyone.",
+      confirmLabel: "End room",
+      tone: "danger",
+      onConfirm: async () => {
+        try {
+          await api.post(`/multi_beam/rooms/${roomId}/mod/end_stream`);
+          toast.success("Room ended");
+          try { await agoraRef.current?.cleanup?.(); } catch {}
+          setTimeout(() => nav("/model/dashboard"), 500);
+        } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+      },
+    });
   };
   const acceptIncoming = async () => {
     if (!incoming) return;
@@ -497,32 +523,100 @@ export default function ModelMultiBeam() {
   return (
     <div className="min-h-screen bg-black text-white">
       <div className="min-h-screen mx-auto max-w-md sm:max-w-lg bg-[#0b0b12] pb-40 sm:border-x sm:border-white/5 sm:shadow-[0_0_120px_rgba(255,42,157,0.15)]">
-      <header className="sticky top-0 z-30 backdrop-blur-md bg-black/40 px-3 py-2 flex items-center gap-2 border-b border-white/10">
-        <button
-          data-testid="mb-model-back"
-          onClick={async () => {
-            if (isSeatedAdmin) {
-              if (!window.confirm("Leave the Multi-beam room? This will end the room for everyone.")) return;
-              try { await api.post(`/multi_beam/rooms/${roomId}/leave?kind=admin`); } catch {}
-            }
-            nav("/model/dashboard");
-          }}
-          className="w-9 h-9 grid place-items-center rounded-full hover:bg-white/10"
-        >
-          <ArrowLeft size={18} />
-        </button>
-        <h1 className="font-display font-black text-lg flex-1">{room.name}</h1>
-        <button
-          data-testid="mb-model-viewer-count"
-          onClick={() => setShowViewers(true)}
-          className="text-white/80 text-xs flex items-center gap-1 bg-white/5 rounded-full px-2 py-1 hover:text-white"
-        >
-          <Users size={14} weight="duotone" /> {room.viewer_count}
-        </button>
+      <header className="absolute top-3 inset-x-3 z-30 flex items-center justify-between gap-2">
+        {(() => {
+          const adminOccupant = adminSlot?.occupant;
+          const avatarUrl = adminOccupant?.avatar_url;
+          const displayName = adminOccupant?.display_name || room.name;
+          const seed = adminOccupant?.id || room.id;
+          return (
+            <div className="flex items-center gap-2 min-w-0 bg-black/55 backdrop-blur-md rounded-full pr-3 py-1 pl-1 border border-white/10 shadow-lg">
+              <img
+                src={avatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`}
+                alt=""
+                className="w-9 h-9 rounded-full object-cover ring-2 ring-white/25 bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]"
+                onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`; }}
+              />
+              <div className="min-w-0 leading-tight">
+                <p className="text-white font-black text-sm truncate max-w-[140px]">{displayName}</p>
+                <div className="flex items-center gap-1 text-white/80 text-[10px] font-bold">
+                  {adminOccupant ? (
+                    <><Crown size={10} weight="fill" className="text-[#F59E0B]" /><span>MB-Admin</span></>
+                  ) : (
+                    <span>Multi-beam</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        <div className="flex items-center gap-2">
+          <button
+            data-testid="mb-model-viewer-count"
+            onClick={() => setShowViewers(true)}
+            className="flex items-center gap-1.5 active:scale-95 transition-transform"
+            aria-label="Open viewer rankings"
+          >
+            <div className="flex items-center gap-1">
+              {((room.viewer_avatars || []).length ? room.viewer_avatars : [null, null, null])
+                .slice(0, 3)
+                .map((v, i) => {
+                  const ring =
+                    i === 0
+                      ? "ring-[#FFD54F] shadow-[0_0_18px_rgba(255,213,79,0.65)]"
+                      : i === 1
+                      ? "ring-[#FF2A9D] shadow-[0_0_16px_rgba(255,42,157,0.6)]"
+                      : "ring-white/25";
+                  const seed = v?.id || `mbmph${i}`;
+                  return (
+                    <div
+                      key={seed}
+                      className={`relative w-8 h-8 rounded-full ring-2 ${ring} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
+                    >
+                      <img
+                        src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`}
+                        alt=""
+                        className="w-full h-full object-cover"
+                        onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`; }}
+                      />
+                    </div>
+                  );
+                })}
+            </div>
+            <span className="text-white text-sm font-black tabular-nums bg-black/40 backdrop-blur-md rounded-full px-2 py-0.5 border border-white/10">
+              {room.viewer_count}
+            </span>
+          </button>
+          <button
+            data-testid="mb-model-back"
+            onClick={async () => {
+              if (isSeatedAdmin) {
+                setConfirmState({
+                  open: true,
+                  title: "Leave the Multi-beam room?",
+                  message: "You're currently seated as MB-Admin — leaving will end the room for everyone.",
+                  confirmLabel: "Leave",
+                  tone: "danger",
+                  onConfirm: async () => {
+                    try { await api.post(`/multi_beam/rooms/${roomId}/leave?kind=admin`); } catch {}
+                    nav("/model/dashboard");
+                  },
+                });
+                return;
+              }
+              nav("/model/dashboard");
+            }}
+            className="w-9 h-9 rounded-full bg-black/50 backdrop-blur-md grid place-items-center border border-white/10"
+            aria-label="Close"
+          >
+            <X size={16} weight="bold" className="text-white" />
+          </button>
+        </div>
       </header>
 
       {/* Host + Admin row (compact) */}
-      <div className="grid grid-cols-2 gap-2 p-2">
+      <div className="grid grid-cols-2 gap-2 p-2 pt-16">
         {[
           { s: hostSlot, kind: "host", label: "Boss", icon: Crown, color: "from-[#F59E0B] to-[#B45309]" },
           { s: adminSlot, kind: "admin", label: "Admin", icon: Star, color: "from-[#FF2A9D] to-[#7A1FA2]" },
@@ -814,13 +908,19 @@ export default function ModelMultiBeam() {
       </div>
 
       <IncomingCallModal call={incoming} onAccept={acceptIncoming} onDecline={declineIncoming} />
-      <ViewerListDrawer
+      <TopViewersDrawer
         open={showViewers}
         onClose={() => setShowViewers(false)}
-        roomId={roomId}
-        canModerate={isSeatedAdmin}
-        onMuteUser={(id, name) => muteUser(id, name)}
-        onBanUser={(id, name) => banUser(id, name)}
+        endpoint={`/multi_beam/rooms/${roomId}/top_viewers`}
+      />
+      <ConfirmDialog
+        open={confirmState.open}
+        onClose={() => setConfirmState({ open: false })}
+        onConfirm={confirmState.onConfirm}
+        title={confirmState.title}
+        message={confirmState.message}
+        confirmLabel={confirmState.confirmLabel}
+        tone={confirmState.tone}
       />
       {/* Fly-in avatar when a slot becomes newly occupied (stage approval, join) */}
       <AnimatePresence>

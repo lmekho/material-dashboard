@@ -74,7 +74,7 @@ export default function ModelTimeline({ modelId, modelName = "Model", modelPhoto
   );
 }
 
-function PostCard({ post, modelName, modelPhoto, badge, onLike, onOpen, ownerMode = false, onDelete }) {
+export function PostCard({ post, modelName, modelPhoto, badge, onLike, onOpen, ownerMode = false, onDelete }) {
   const [menuOpen, setMenuOpen] = React.useState(false);
   const reportPost = async () => {
     setMenuOpen(false);

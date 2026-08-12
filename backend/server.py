@@ -2102,7 +2102,7 @@ async def _viewer_avatars(viewer_ids: list, limit: int = 3) -> list:
 async def _top_viewer_bubbles(model_id: str, viewer_ids: list, limit: int = 2) -> list:
     """TikTok-style top viewers by lifetime gift spend to THIS model, restricted
     to users currently in the session. Falls back to most-recent joiners if
-    nobody has tipped yet."""
+    nobody has tipped yet. Includes each viewer's equipped avatar `frame_key`."""
     if not viewer_ids:
         return []
     agg = await db.gifts.aggregate([
@@ -2123,24 +2123,39 @@ async def _top_viewer_bubbles(model_id: str, viewer_ids: list, limit: int = 2) -
     ).to_list(limit)
     by_id = {d["id"]: d for d in docs}
     totals = {r["_id"]: r["total"] for r in agg}
-    return [
-        {**by_id[uid], "gift_coins": int(totals.get(uid, 0))}
-        for uid in ranked_ids if uid in by_id
-    ]
+    out = []
+    for uid in ranked_ids:
+        if uid not in by_id:
+            continue
+        entry = {**by_id[uid], "gift_coins": int(totals.get(uid, 0))}
+        try:
+            cos = await _get_active_cosmetics(uid)
+            if cos.get("frame"):
+                entry["frame_key"] = cos["frame"].get("asset_key")
+        except Exception:
+            pass
+        out.append(entry)
+    return out
 
 
 @api.get("/live/{model_id}/top_viewers")
-async def live_top_viewers(model_id: str, user=Depends(current_user)):
+async def live_top_viewers(model_id: str, period: str = "all", user=Depends(current_user)):
     """Ranked viewers currently in the model's live session — for the TikTok
-    'Viewer rankings' drawer."""
+    'Viewer rankings' drawer. `period=weekly` scopes to the current week's
+    gifts (Monday reset) so this doubles as the Guardian leaderboard."""
     session = await db.live_sessions.find_one({"model_id": model_id, "ended_at": None}, {"_id": 0})
     if not session:
-        return {"viewers": []}
+        return {"viewers": [], "period": period}
     viewer_ids = session.get("viewers", [])
     if not viewer_ids:
-        return {"viewers": []}
+        return {"viewers": [], "period": period}
+    match = {"model_id": model_id, "user_id": {"$in": viewer_ids}}
+    if period == "weekly":
+        now = datetime.now(timezone.utc)
+        start_of_week = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+        match["created_at"] = {"$gte": start_of_week.isoformat()}
     agg = await db.gifts.aggregate([
-        {"$match": {"model_id": model_id, "user_id": {"$in": viewer_ids}}},
+        {"$match": match},
         {"$group": {"_id": "$user_id", "total": {"$sum": "$cost"}}},
         {"$sort": {"total": -1}},
     ]).to_list(200)
@@ -2158,7 +2173,7 @@ async def live_top_viewers(model_id: str, user=Depends(current_user)):
             "gift_coins": totals.get(d["id"], 0),
         })
     rows.sort(key=lambda r: r["gift_coins"], reverse=True)
-    return {"viewers": rows[:50]}
+    return {"viewers": rows[:50], "period": period}
 
 
 @api.get("/live/{model_id}/session")
@@ -2239,12 +2254,18 @@ async def join_live(model_id: str, user=Depends(current_user)):
             if vid != user["id"]:
                 await manager.send_to_user(vid, joined_evt)
     uid = int(str(uuid.uuid4().int)[:9])
+    # Fresh snapshot AFTER the join so the joining client updates its
+    # top-viewer bubble immediately (previously the user only saw themselves
+    # after a second viewer arrived and re-triggered the WS event).
+    latest = await db.live_sessions.find_one({"id": sid}, {"_id": 0, "viewers": 1})
+    latest_viewers = latest.get("viewers", []) if latest else []
     return {
         "session_id": session["id"],
         "channel": session["channel"],
         "entry_price": price,
         "charged": (not already_in) and price or 0,
-        "viewer_count": len(session.get("viewers", [])) + (0 if already_in else 1),
+        "viewer_count": len(latest_viewers),
+        "viewer_avatars": await _top_viewer_bubbles(model_id, latest_viewers, 3),
         "agora": {
             "app_id": os.environ.get("AGORA_APP_ID", ""),
             "token": build_agora_token(session["channel"], uid),
@@ -2669,7 +2690,7 @@ async def _hydrate_translations(docs: list, viewer_lang: str) -> list:
 async def model_messages(m=Depends(current_model)):
     # group messages by user; compute unread count of user→model msgs the model
     # hasn't read yet (`read_by_model` flag written by /model/messages/{user_id}/read).
-    lang = m.get("language") or "en"
+    lang = m.get("primary_language") or _model_primary_lang(m) or "en"
     conv = {}
     async for msg in db.messages.find({"model_id": m["id"], "is_call": {"$ne": True}}).sort("created_at", -1):
         uid = msg["user_id"]
@@ -2714,13 +2735,14 @@ async def model_mark_thread_read(user_id: str, m=Depends(current_model)):
     return {"ok": True}
 
 @api.get("/model/messages/{user_id}")
-async def model_get_thread(user_id: str, m=Depends(current_model)):
-    # Exclude in-call messages (they live inside the call chat panel only)
-    docs = await db.messages.find(
-        {"user_id": user_id, "model_id": m["id"], "is_call": {"$ne": True}},
-        {"_id": 0}
-    ).sort("created_at", 1).to_list(500)
-    docs = await _hydrate_translations(docs, m.get("language") or "en")
+async def model_get_thread(user_id: str, call_id: Optional[str] = None, m=Depends(current_model)):
+    # If `call_id` is passed, return ONLY that call's chat messages.
+    if call_id:
+        query = {"user_id": user_id, "model_id": m["id"], "call_id": call_id}
+    else:
+        query = {"user_id": user_id, "model_id": m["id"], "is_call": {"$ne": True}}
+    docs = await db.messages.find(query, {"_id": 0}).sort("created_at", 1).to_list(500)
+    docs = await _hydrate_translations(docs, m.get("primary_language") or _model_primary_lang(m) or "en")
     user = await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
     if user:
         user["is_online"] = await is_user_online(user_id)
@@ -3308,13 +3330,14 @@ async def mark_thread_read(model_id: str, user=Depends(current_user)):
     return {"marked": r.modified_count}
 
 @api.get("/messages/{model_id}")
-async def get_thread(model_id: str, user=Depends(current_user)):
-    # Only show regular chat — messages sent during a private call live in the
-    # in-call chat and should NOT leak into the everyday message thread.
-    docs = await db.messages.find(
-        {"user_id": user["id"], "model_id": model_id, "is_call": {"$ne": True}},
-        {"_id": 0}
-    ).sort("created_at", 1).to_list(500)
+async def get_thread(model_id: str, call_id: Optional[str] = None, user=Depends(current_user)):
+    # If `call_id` is passed, return ONLY that private-call's chat messages.
+    # Otherwise, return everyday DMs (excluding messages tagged to any call).
+    if call_id:
+        query = {"user_id": user["id"], "model_id": model_id, "call_id": call_id}
+    else:
+        query = {"user_id": user["id"], "model_id": model_id, "is_call": {"$ne": True}}
+    docs = await db.messages.find(query, {"_id": 0}).sort("created_at", 1).to_list(500)
     docs = await _hydrate_translations(docs, user.get("language") or "en")
     # Auto-mark read on fetch (user opened the thread)
     await db.messages.update_many(
@@ -4385,6 +4408,9 @@ async def _mb_room_state(room: dict):
                     s["occupant"]["frame_key"] = cos["frame"].get("asset_key")
         except Exception:
             pass
+    # Live viewer count from the presence table so the /rooms list card matches reality
+    cutoff = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
+    live_viewer_count = await db.mb_presence.count_documents({"room_id": room["id"], "last_seen": {"$gte": cutoff}})
     return {
         "id": room["id"],
         "name": room["name"],
@@ -4393,7 +4419,7 @@ async def _mb_room_state(room: dict):
         "occupied_model_slots": len([s for s in slots if s["kind"] == "model"]),
         "has_host": any(s["kind"] == "host" for s in slots),
         "has_admin": any(s["kind"] == "admin" for s in slots),
-        "viewer_count": room.get("viewer_count", 0),
+        "viewer_count": live_viewer_count,
     }
 
 
@@ -4653,9 +4679,10 @@ async def mb_leave_viewer(room_id: str, body: MBHeartbeatIn):
 
 
 @api.get("/multi_beam/rooms/{room_id}/top_viewers")
-async def mb_top_viewers(room_id: str):
-    """TikTok-style ranked viewers for a multi-beam room. Ranks by lifetime
-    gift spend to any of the model occupants currently seated in the room."""
+async def mb_top_viewers(room_id: str, period: str = "all"):
+    """TikTok-style ranked viewers for a multi-beam room. Ranks by gift spend to
+    any of the model occupants currently seated in the room. `period=weekly`
+    scopes to the current week (Guardian leaderboard)."""
     room = await db.multi_beam_rooms.find_one({"id": room_id}, {"_id": 0})
     if not room:
         raise HTTPException(404, "Room not found")
@@ -4666,13 +4693,16 @@ async def mb_top_viewers(room_id: str):
     ).to_list(500)
     viewer_ids = list({r.get("subject_id") for r in rows if r.get("subject_id")})
     if not viewer_ids:
-        return {"viewers": []}
-    # Collect currently seated model IDs to weight gifts by
+        return {"viewers": [], "period": period}
     slot_docs = await db.multi_beam_slots.find({"room_id": room_id}, {"_id": 0, "occupant_id": 1, "kind": 1}).to_list(20)
     model_ids = [s.get("occupant_id") for s in slot_docs if s.get("occupant_id") and s.get("kind") != "admin"]
     agg_match = {"user_id": {"$in": viewer_ids}}
     if model_ids:
         agg_match["model_id"] = {"$in": model_ids}
+    if period == "weekly":
+        now = datetime.now(timezone.utc)
+        start_of_week = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+        agg_match["created_at"] = {"$gte": start_of_week.isoformat()}
     agg = await db.gifts.aggregate([
         {"$match": agg_match},
         {"$group": {"_id": "$user_id", "total": {"$sum": "$cost"}}},
@@ -4693,7 +4723,7 @@ async def mb_top_viewers(room_id: str):
         for d in docs
     ]
     rows_out.sort(key=lambda r: r["gift_coins"], reverse=True)
-    return {"viewers": rows_out[:50]}
+    return {"viewers": rows_out[:50], "period": period}
 
 
 @api.get("/multi_beam/rooms/{room_id}/viewers")

@@ -109,14 +109,8 @@ export default function ModelCallRoom() {
   const loadCallChat = async () => {
     if (!call) return;
     try {
-      const startedAt = new Date(call.started_at || Date.now()).getTime();
-      const { data } = await api.get(`/model/messages/${call.user_id}`);
-      // Only show messages from THIS call session — no history leak
-      const fresh = (data.messages || []).filter((m) => {
-        const t = new Date(m.created_at).getTime();
-        return t >= startedAt - 2000;
-      });
-      setChatMessages(fresh);
+      const { data } = await api.get(`/model/messages/${call.user_id}?call_id=${call.id}`);
+      setChatMessages(data.messages || []);
     } catch {}
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -1,14 +1,14 @@
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { Heart, ChatCircle, Play } from "@phosphor-icons/react";
 import { motion } from "framer-motion";
+import { toast } from "sonner";
 import { api } from "@/lib/api";
+import { PostCard } from "@/components/ModelTimeline";
 
 /**
- * Latest — an infinite-scroll global feed of Moments from every model.
- * Fan-side "explore" page that replaced the First Impressions match
- * feature on the bottom nav. Kept intentionally lightweight: one card
- * per post, tapping the model header jumps into her profile.
+ * Latest — infinite-scroll global feed of Moments from every model.
+ * Uses the same `PostCard` rendered on model profiles so users can like,
+ * comment, and react identically here.
  */
 export default function LatestFeed() {
   const nav = useNavigate();
@@ -38,10 +38,31 @@ export default function LatestFeed() {
 
   useEffect(() => {
     if (!sentinelRef.current) return;
-    const io = new IntersectionObserver((ents) => { if (ents[0].isIntersecting) loadMore(); }, { rootMargin: "300px" });
+    const io = new IntersectionObserver(
+      (ents) => { if (ents[0].isIntersecting) loadMore(); },
+      { rootMargin: "300px" }
+    );
     io.observe(sentinelRef.current);
     return () => io.disconnect();
   }, [loadMore]);
+
+  const onLike = async (post) => {
+    setPosts((ps) =>
+      ps.map((p) =>
+        p.id === post.id
+          ? { ...p, _liked: !p._liked, likes_count: (p.likes_count || 0) + (p._liked ? -1 : 1) }
+          : p
+      )
+    );
+    try {
+      const { data } = await api.post(`/model/posts/${post.id}/like`);
+      setPosts((ps) =>
+        ps.map((p) =>
+          p.id === post.id ? { ...p, _liked: data.liked, likes_count: data.likes_count } : p
+        )
+      );
+    } catch { toast.error("Couldn't like"); }
+  };
 
   return (
     <div className="pb-24 max-w-lg mx-auto" data-testid="latest-feed">
@@ -50,7 +71,7 @@ export default function LatestFeed() {
         <p className="text-white/50 text-xs">Fresh posts from every model on the platform</p>
       </header>
 
-      <div className="pt-3 space-y-6 px-3">
+      <div className="pt-3 space-y-4 px-3">
         {posts.map((p, i) => (
           <motion.div
             key={p.id}
@@ -58,39 +79,14 @@ export default function LatestFeed() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: Math.min(i * 0.03, 0.3) }}
             data-testid={`latest-post-${p.id}`}
-            className="rounded-2xl bg-[#121217] border border-white/[0.06] overflow-hidden shadow-lg"
           >
-            <button
-              onClick={() => nav(`/app/model/${p.model_id}`)}
-              className="w-full flex items-center gap-3 p-3 text-left hover:bg-white/[0.03]"
-            >
-              <img
-                src={p.model?.photo_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${p.model_id}`}
-                alt=""
-                className="w-10 h-10 rounded-full ring-2 ring-[#FF2A9D]/50 object-cover"
-              />
-              <div className="flex-1 min-w-0">
-                <div className="text-white font-black text-sm truncate">{p.model?.name || "Model"}</div>
-                <div className="text-white/40 text-[10px] uppercase tracking-widest font-bold">
-                  {new Date(p.created_at).toLocaleString()}
-                </div>
-              </div>
-            </button>
-
-            {p.media_type === "video" ? (
-              <div className="relative bg-black">
-                <video src={p.media_url} className="w-full max-h-[560px] object-cover" controls preload="metadata" />
-                <Play size={22} weight="fill" className="absolute top-2 right-2 text-white/80 pointer-events-none" />
-              </div>
-            ) : (
-              <img src={p.media_url} alt="" className="w-full max-h-[560px] object-cover bg-black" loading="lazy" />
-            )}
-
-            {p.caption && <p className="text-white/90 text-sm px-3 py-2">{p.caption}</p>}
-            <div className="px-3 pb-3 flex items-center gap-4 text-white/70 text-xs">
-              <span className="inline-flex items-center gap-1"><Heart size={14} weight="fill" className="text-[#FF2A9D]" /> {p.likes_count || 0}</span>
-              <span className="inline-flex items-center gap-1"><ChatCircle size={14} weight="fill" /> {p.comment_count || 0}</span>
-            </div>
+            <PostCard
+              post={p}
+              modelName={p.model?.name || "Model"}
+              modelPhoto={p.model?.photo_url}
+              onLike={() => onLike(p)}
+              onOpen={() => nav(`/app/model/${p.model_id}`)}
+            />
           </motion.div>
         ))}
 

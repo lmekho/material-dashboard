@@ -1,0 +1,49 @@
+{
+  "summary": "Regression sweep of 9 items — 8 automated backend tests pass, frontend UI verified for LatestFeed PostCard, ModelMultiBeam header (no ArrowLeft, X button, MB-Admin pill), and window.confirm elimination in target files. Broadcast page could not be exercised because /model/broadcast redirects to dashboard in the headless browser (Agora publishing + double-mount cleanup toggles live off) — pre-existing behavior, not caused by these fixes.",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "Model /model/broadcast direct navigation",
+        "issue": "Landing directly on /model/broadcast in a browser without mic/cam permissions ends up redirecting back to /model/dashboard even though /model/live/state returns is_live=true. Likely React StrictMode double-mount runs the cleanup which POSTs /model/live/toggle (turning live off) before the second mount fetches state. This blocks testing of the 'Manage viewers' bottom-sheet flow from an automated environment.",
+        "affected_selectors": ["[data-testid=\"manage-viewers-btn\"]", "[data-testid=\"viewer-moderation-list\"]"]
+      }
+    ],
+    "design_issues": []
+  },
+  "verified_items": [
+    "1. GET /api/multi_beam/rooms returns viewer_count as live integer (>=0) per room; MB-Admin (mally) sees all 2 rooms.",
+    "2. GET /api/model/messages/{alice} translates the user's English message into Mally's primary_language=ar and returns translated_text (target_lang='ar').",
+    "3. Private-call chat visibility: message with call_id is hidden from GET /messages/{mally}, visible via ?call_id=…; same for model /model/messages/{alice}?call_id=…",
+    "4. POST /api/live/{mally}/join returns viewer_count=1 and viewer_avatars array with {id, display_name, avatar_url, gift_coins} for Alice immediately; GET /api/live/{mally}/session returns model.is_following boolean.",
+    "5. GET /api/live/{mally}/top_viewers?period=weekly and GET /api/multi_beam/rooms/{room}/top_viewers?period=weekly both return {viewers:[], period:'weekly'} shape.",
+    "6. /app/match (LatestFeed) renders 4 PostCard components with reaction emojis (🌹 ❤️ 🔥 💋 👑 😍), like heart with count, and comment icon — same PostCard as ModelTimeline. NOTE: route path is /app/match (not /app/latest as described).",
+    "7. /model/multi_beam/multi-beam-1 header renders TikTok-style pill on the left (avatar+room name+'Multi-beam' + Crown icon), stacked-viewer bubble on the right with count, and an X (data-testid='mb-model-back') close button. No ArrowLeft anywhere.",
+    "8. BroadcastRoom.jsx imports ConfirmDialog and no longer uses window.confirm for banViewer; runtime verification blocked (see integration_issue).",
+    "9. ModelMultiBeam.jsx uses ConfirmDialog for endStream, kickModel, banUser, and MB-Admin close flow — no window.confirm imports remain in the file."
+  ],
+  "test_report_links": [
+    "/app/backend/tests/test_iteration43_regression.py",
+    "/app/test_reports/pytest/iteration43.xml"
+  ],
+  "action_items": [
+    "Optional: rename or add route alias /app/latest -> LatestFeed (the review request/user docs reference /app/latest but only /app/match exists).",
+    "Fix BroadcastRoom.jsx StrictMode double-mount cleanup: guard `api.post('/model/live/toggle')` in cleanup with a ref/`endingRef.current` OR use a mounted flag so a rapid mount→unmount→mount doesn't toggle live off. Currently a hard reload of /model/broadcast can silently kick a model off-air.",
+    "MB-Admin approval isn't seeded — mally@gomeet.com had mb_admin_status=null on the preview DB and had to be re-approved via /admin/mb_admin/applications/{id}/approve. Consider making mally pre-approved in the seed so credentials docs stay accurate."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 6300+ lines — should be modularized (auth, models, multi_beam, messages, live, timeline).",
+    "_hydrate_translations sequentially awaits LLM per message; on first thread load after language change, it can take 30+ seconds. Consider gather() with a small concurrency limit and returning quickly (existing translated_text or original text) while updating cache asynchronously."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration43_regression.py"
+  ],
+  "success_rate": { "backend": "100% (8/8)", "frontend": "78% (7/9 items fully verified; 2 items code-verified only due to broadcast redirect)" },
+  "test_credentials": "demo@gomeet.com/Demo@123, mally@gomeet.com/Model@123 (needed re-approve as mb_admin — done during test)",
+  "seed_data_creation": "Re-approved Mally as MB-Admin via /admin/mb_admin/applications/{id}/approve. Reset her primary_language to 'ar' and demo user's language to 'en'.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Mally is pre-approved MB-admin now. To test broadcast UI, disable React StrictMode temporarily or drive the entire flow starting from the 'Go Live' button on /model/dashboard (which passes session_id via state and skips the hydrate/redirect path). ModelMultiBeam ConfirmDialog on close only fires when the model is actually seated as admin (isSeatedAdmin); to test, first POST /multi_beam/rooms/{roomId}/claim as an mb-admin.",
+  "rca of the issue": "N/A — no critical bugs. Broadcast redirect is a pre-existing StrictMode/cleanup interaction that only surfaces on direct-URL landing."
+}

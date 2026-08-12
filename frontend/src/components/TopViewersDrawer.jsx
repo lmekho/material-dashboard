@@ -11,18 +11,20 @@ import { X, Gift, Trophy, Question } from "@phosphor-icons/react";
 export default function TopViewersDrawer({ open, onClose, modelId, endpoint, onSendGift }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [tab, setTab] = useState("all"); // 'all' | 'weekly' (Guardian)
 
   useEffect(() => {
     if (!open) return;
-    const url = endpoint || (modelId ? `/live/${modelId}/top_viewers` : null);
-    if (!url) return;
+    const base = endpoint || (modelId ? `/live/${modelId}/top_viewers` : null);
+    if (!base) return;
+    const url = `${base}${base.includes("?") ? "&" : "?"}period=${tab}`;
     setLoading(true);
     api
       .get(url)
       .then((r) => setRows(r.data?.viewers || []))
       .catch(() => setRows([]))
       .finally(() => setLoading(false));
-  }, [open, modelId, endpoint]);
+  }, [open, modelId, endpoint, tab]);
 
   const rankBadge = (idx) => {
     if (idx === 0) return "bg-gradient-to-br from-[#FFD54F] to-[#F59E0B] text-black";
@@ -56,7 +58,7 @@ export default function TopViewersDrawer({ open, onClose, modelId, endpoint, onS
               <span className="absolute top-2 left-1/2 -translate-x-1/2 w-10 h-1.5 rounded-full bg-black/10" />
               <h3 className="font-black text-neutral-900 text-lg mt-2 flex items-center gap-1.5">
                 <Trophy size={18} weight="fill" className="text-[#F59E0B]" />
-                Viewer rankings
+                {tab === "weekly" ? "Guardian" : "Viewer rankings"}
               </h3>
               <button
                 data-testid="top-viewers-close"
@@ -71,20 +73,27 @@ export default function TopViewersDrawer({ open, onClose, modelId, endpoint, onS
             {/* Tabs (Top viewers / Guardian) */}
             <div className="px-4 pt-2 pb-3 flex items-center gap-2">
               <button
-                className="h-9 px-4 rounded-full bg-neutral-900 text-white text-sm font-black"
+                onClick={() => setTab("all")}
+                className={`h-9 px-4 rounded-full text-sm font-black transition-colors ${
+                  tab === "all" ? "bg-neutral-900 text-white" : "bg-neutral-100 text-neutral-500"
+                }`}
                 data-testid="top-viewers-tab-top"
               >
                 Top viewers
               </button>
               <button
-                className="h-9 px-4 rounded-full bg-neutral-100 text-neutral-500 text-sm font-black relative"
-                title="Coming soon"
-                disabled
+                onClick={() => setTab("weekly")}
+                className={`h-9 px-4 rounded-full text-sm font-black transition-colors relative ${
+                  tab === "weekly" ? "bg-neutral-900 text-white" : "bg-neutral-100 text-neutral-500"
+                }`}
+                data-testid="top-viewers-tab-guardian"
               >
                 Guardian
-                <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#FF2A9D]" />
+                {tab !== "weekly" && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#FF2A9D]" />
+                )}
               </button>
-              <span className="ml-auto text-neutral-400">
+              <span className="ml-auto text-neutral-400" title="Guardians are the week's top spenders. Weekly reset every Monday.">
                 <Question size={20} weight="regular" />
               </span>
             </div>
@@ -95,7 +104,9 @@ export default function TopViewersDrawer({ open, onClose, modelId, endpoint, onS
                 <p className="text-neutral-400 text-sm text-center py-10">Loading…</p>
               ) : rows.length === 0 ? (
                 <p className="text-neutral-400 text-sm text-center py-10">
-                  No viewers yet. Be the first to tip!
+                  {tab === "weekly"
+                    ? "No Guardian activity this week yet — be the first to tip and claim the crown!"
+                    : "No viewers yet. Be the first to tip!"}
                 </p>
               ) : (
                 rows.map((v, i) => (
