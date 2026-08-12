@@ -8,6 +8,10 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 47 (MultiBeam admin identity + avatar semantics) — DONE (Feb 12 2026)
+- **MultiBeam top-left pill** now shows the currently-seated **MB-Admin's profile picture + name** with a golden crown badge underneath ("MB-Admin"). When no admin has taken the throne, it falls back to a seeded avatar + the room name + a subtle "Multi-beam" label. Room ID seeds the placeholder so each room's fallback face is stable and distinct.
+- **Investigation notes for Live-bubble avatars**: LiveRoom + MultiBeam use IDENTICAL rendering code. If a viewer's profile picture is missing or their upload URL 404s, both surfaces fall back to a Dicebear cartoon. In practice, models' photos usually resolve while some legacy demo users still carry a broken `/api/files/test-avatar.jpg` URL. Recommend users hit **Profile → Upload avatar** so their real face propagates to every ranking bubble everywhere.
+
 ## Feb-2026 iteration 46 (TikTok top-bar redesign · LiveRoom + MultiBeam) — DONE (Feb 12 2026)
 - **LiveRoom top bar** now mirrors the user's reference screenshot:
   - Left: dark pill containing the model avatar + name + eye+viewer count, immediately followed by a white circular **+ follow button** (turns into a filled ✓ pill once following). `POST /models/{id}/follow` toggles state. Session response now surfaces `is_following`.

@@ -385,18 +385,41 @@ export default function MultiBeamRoom() {
       <div className="relative h-full mx-auto max-w-md sm:max-w-lg bg-[#0b0b12] sm:border-x sm:border-white/5 sm:shadow-[0_0_120px_rgba(255,42,157,0.15)]">
       {/* Own compact header — TikTok-style */}
       <header className="absolute top-3 inset-x-3 z-30 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0 bg-black/55 backdrop-blur-md rounded-full pr-3 py-1 pl-1 border border-white/10 shadow-lg">
-          <div className="w-9 h-9 rounded-full ring-2 ring-white/25 grid place-items-center bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]">
-            <VideoCamera size={16} weight="fill" className="text-white" />
-          </div>
-          <div className="min-w-0 leading-tight">
-            <p className="text-white font-black text-sm truncate max-w-[130px]">{room.name}</p>
-            <div className="flex items-center gap-1 text-white/80 text-[10px] font-bold">
-              <VideoCamera size={10} weight="fill" />
-              <span className="tabular-nums">Multi-beam</span>
+        {(() => {
+          const adminSlot = (room.slots || []).find((s) => s.kind === "admin");
+          const admin = adminSlot?.occupant;
+          const avatarUrl = admin?.avatar_url;
+          const displayName = admin?.display_name || room.name;
+          const seed = admin?.id || room.id;
+          return (
+            <div className="flex items-center gap-2 min-w-0 bg-black/55 backdrop-blur-md rounded-full pr-3 py-1 pl-1 border border-white/10 shadow-lg">
+              <img
+                src={avatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`}
+                alt=""
+                className="w-9 h-9 rounded-full object-cover ring-2 ring-white/25 bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]"
+                onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`; }}
+              />
+              <div className="min-w-0 leading-tight">
+                <p className="text-white font-black text-sm truncate max-w-[140px]" data-testid="mb-admin-name">
+                  {displayName}
+                </p>
+                <div className="flex items-center gap-1 text-white/80 text-[10px] font-bold">
+                  {admin ? (
+                    <>
+                      <Crown size={10} weight="fill" className="text-[#F59E0B]" />
+                      <span>MB-Admin</span>
+                    </>
+                  ) : (
+                    <>
+                      <VideoCamera size={10} weight="fill" />
+                      <span>Multi-beam</span>
+                    </>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          );
+        })()}
 
         <div className="flex items-center gap-2">
           <button
