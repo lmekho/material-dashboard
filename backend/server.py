@@ -2173,12 +2173,15 @@ async def get_live_session(model_id: str, user=Depends(current_user)):
         raise HTTPException(404, "Live session not found")
     already_in = user["id"] in session.get("viewers", [])
     viewer_ids = session.get("viewers", [])
+    # Follow state so the top-bar can render the +/✓ pill
+    is_following = bool(await db.follows.find_one({"user_id": user["id"], "model_id": model_id}))
+    m["is_following"] = is_following
     return {
         "model": m,
         "session_id": session["id"],
         "entry_price": session.get("entry_price", LIVE_ENTRY_PRICE_DEFAULT),
         "viewer_count": len(viewer_ids),
-        "viewer_avatars": await _top_viewer_bubbles(model_id, viewer_ids, 2),
+        "viewer_avatars": await _top_viewer_bubbles(model_id, viewer_ids, 3),
         "goal_coins": session.get("goal_coins", 0),
         "goal_progress": session.get("goal_progress", 0),
         "already_in": already_in,
@@ -2217,7 +2220,7 @@ async def join_live(model_id: str, user=Depends(current_user)):
             "user_name": user.get("display_name") or user.get("email", "").split("@")[0],
             "coins": price,
             "viewer_count": len(current_viewers),
-            "viewer_avatars": await _top_viewer_bubbles(model_id, current_viewers, 2),
+            "viewer_avatars": await _top_viewer_bubbles(model_id, current_viewers, 3),
         }
         # Attach an entry effect (7-day rental) if the user has one equipped
         try:
@@ -2265,7 +2268,7 @@ async def leave_live(model_id: str, user=Depends(current_user)):
             "model_id": model_id,
             "user_id": user["id"],
             "viewer_count": len(current_viewers),
-            "viewer_avatars": await _top_viewer_bubbles(model_id, current_viewers, 2),
+            "viewer_avatars": await _top_viewer_bubbles(model_id, current_viewers, 3),
         }
         await manager.send_to_model(model_id, left_evt)
         for vid in current_viewers:

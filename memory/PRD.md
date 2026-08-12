@@ -8,6 +8,15 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 46 (TikTok top-bar redesign · LiveRoom + MultiBeam) — DONE (Feb 12 2026)
+- **LiveRoom top bar** now mirrors the user's reference screenshot:
+  - Left: dark pill containing the model avatar + name + eye+viewer count, immediately followed by a white circular **+ follow button** (turns into a filled ✓ pill once following). `POST /models/{id}/follow` toggles state. Session response now surfaces `is_following`.
+  - Right: 3 stacked-but-non-overlapping top-viewer avatars with rank-tinted rings (gold #1 · pink #2 · muted #3) + count pill + **X close** button.
+  - Removed the old giant "LIVE" badge, back-arrow, and huge model-name label (both info now live in the left pill).
+- **MultiBeam top bar** got the same treatment: left pill shows the room name + "Multi-beam" label; right cluster mirrors the LiveRoom rank-ring avatars + count + X. Broken duplicate `</header>` cleaned up.
+- Backend now returns 3 top-viewer avatars (was 2) in both `/live/*` and `/multi_beam/*` session payloads.
+- Video grid `pt-12` → `pt-16` on MultiBeam so it clears the new floating header.
+
 ## Feb-2026 iteration 45 (Real avatars in bubbles + MultiBeam gets the TikTok drawer) — DONE (Feb 12 2026)
 - **Bubble avatar fallback**: seeded users had a stale `/api/files/test-avatar.jpg` avatar_url that 404s. Bubble `<img>` now uses `onError` to swap to a per-user Dicebear avatar so every seat always shows a real face. Placeholder seats also render Dicebear rather than a gradient Eye/Users glyph.
 - **MultiBeam room** now uses the same **`TopViewersDrawer`**. New backend `GET /multi_beam/rooms/{room_id}/top_viewers` ranks currently-present users by their lifetime gift spend to any seated model in the room. Replaces the old `ViewerListDrawer` for parity with the LiveRoom experience.

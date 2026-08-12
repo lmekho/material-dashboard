@@ -7,8 +7,8 @@ import { useAuth } from "@/context/AuthContext";
 import { joinAgoraAsAudience, joinAgoraChannel } from "@/lib/agora";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import {
-  ArrowLeft, Gift, VideoCamera, Crown, Star, Microphone, MicrophoneSlash,
-  Camera, CameraSlash, PaperPlaneRight, SignOut,
+  Gift, VideoCamera, Crown, Star, Microphone, MicrophoneSlash,
+  Camera, CameraSlash, PaperPlaneRight, SignOut, X,
 } from "@phosphor-icons/react";
 import GiftDrawer from "@/components/GiftDrawer";
 import QuickTopUp from "@/components/QuickTopUp";
@@ -383,46 +383,71 @@ export default function MultiBeamRoom() {
       {/* Phone-shaped stage — keeps the mobile-first UI intact but stops
           tiles from stretching across a 1080p desktop viewport. */}
       <div className="relative h-full mx-auto max-w-md sm:max-w-lg bg-[#0b0b12] sm:border-x sm:border-white/5 sm:shadow-[0_0_120px_rgba(255,42,157,0.15)]">
-      {/* Own compact header */}
-      <header className="absolute top-0 inset-x-0 z-30 backdrop-blur-md bg-black/40 px-3 py-2 flex items-center gap-2 border-b border-white/10">
-        <button data-testid="mb-back" onClick={() => nav("/app/live")} className="w-9 h-9 grid place-items-center rounded-full hover:bg-white/10">
-          <ArrowLeft size={18} />
-        </button>
-        <h1 className="font-display font-black text-base flex-1 truncate">{room.name}</h1>
-        <button
-          data-testid="mb-viewer-count"
-          onClick={() => setShowViewers(true)}
-          className="relative pl-1 pr-2.5 py-1 rounded-full flex items-center gap-1.5 bg-white/8 border border-white/15 active:scale-95 transition-transform"
-        >
-          <div className="flex -space-x-2">
-            {((room.viewer_avatars || []).length ? room.viewer_avatars : [null, null])
-              .slice(0, 2)
-              .map((v, i) => (
-                <div
-                  key={v?.id || `mb-ph-${i}`}
-                  className="relative w-6 h-6 rounded-full ring-2 ring-black overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]"
-                  style={{ zIndex: 10 - i }}
-                >
-                  <img
-                    src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${v?.id || `mbph${i}`}`}
-                    alt=""
-                    className="w-full h-full object-cover"
-                    onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${v?.id || `mbph${i}`}`; }}
-                  />
-                  <span className="absolute -bottom-0.5 -right-0.5 text-[7px] font-black text-white leading-none px-1 rounded-full bg-gradient-to-r from-[#FF2A9D] to-[#7C3AED]">
-                    {i + 1}
-                  </span>
-                </div>
-              ))}
+      {/* Own compact header — TikTok-style */}
+      <header className="absolute top-3 inset-x-3 z-30 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0 bg-black/55 backdrop-blur-md rounded-full pr-3 py-1 pl-1 border border-white/10 shadow-lg">
+          <div className="w-9 h-9 rounded-full ring-2 ring-white/25 grid place-items-center bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]">
+            <VideoCamera size={16} weight="fill" className="text-white" />
           </div>
-          <span className="text-xs font-black text-white tabular-nums pl-0.5">
-            {room.viewer_count}
-          </span>
-        </button>
+          <div className="min-w-0 leading-tight">
+            <p className="text-white font-black text-sm truncate max-w-[130px]">{room.name}</p>
+            <div className="flex items-center gap-1 text-white/80 text-[10px] font-bold">
+              <VideoCamera size={10} weight="fill" />
+              <span className="tabular-nums">Multi-beam</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            data-testid="mb-viewer-count"
+            onClick={() => setShowViewers(true)}
+            className="flex items-center gap-1.5 active:scale-95 transition-transform"
+            aria-label="Open viewer rankings"
+          >
+            <div className="flex items-center gap-1">
+              {((room.viewer_avatars || []).length ? room.viewer_avatars : [null, null, null])
+                .slice(0, 3)
+                .map((v, i) => {
+                  const ring =
+                    i === 0
+                      ? "ring-[#FFD54F] shadow-[0_0_18px_rgba(255,213,79,0.65)]"
+                      : i === 1
+                      ? "ring-[#FF2A9D] shadow-[0_0_16px_rgba(255,42,157,0.6)]"
+                      : "ring-white/25";
+                  const seed = v?.id || `mbph${i}`;
+                  return (
+                    <div
+                      key={seed}
+                      className={`relative w-8 h-8 rounded-full ring-2 ${ring} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
+                    >
+                      <img
+                        src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`}
+                        alt=""
+                        className="w-full h-full object-cover"
+                        onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`; }}
+                      />
+                    </div>
+                  );
+                })}
+            </div>
+            <span className="text-white text-sm font-black tabular-nums bg-black/40 backdrop-blur-md rounded-full px-2 py-0.5 border border-white/10">
+              {room.viewer_count}
+            </span>
+          </button>
+          <button
+            data-testid="mb-back"
+            onClick={() => nav("/app/live")}
+            className="w-9 h-9 rounded-full bg-black/50 backdrop-blur-md grid place-items-center border border-white/10"
+            aria-label="Close"
+          >
+            <X size={16} weight="bold" className="text-white" />
+          </button>
+        </div>
       </header>
 
       {/* Video grid — scrollable region */}
-      <div className="absolute inset-0 pt-12 pb-40 overflow-y-auto">
+      <div className="absolute inset-0 pt-16 pb-40 overflow-y-auto">
         {/* Compact host + admin row */}
         <div className="grid grid-cols-2 gap-2 p-2">
           {[

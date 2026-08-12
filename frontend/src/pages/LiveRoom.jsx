@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import {
-  ArrowLeft, PaperPlaneRight, Gift, Coins, Heart, Broadcast, Lock,
+  ArrowLeft, PaperPlaneRight, Gift, Coins, Heart, Broadcast, Lock, Plus, Check, X, Eye,
 } from "@phosphor-icons/react";
 import { useAuth } from "@/context/AuthContext";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
@@ -337,65 +337,115 @@ export default function LiveRoom() {
       )}
       <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/70 pointer-events-none" />
 
-      {/* Top bar */}
-      <div className="absolute top-4 left-4 right-4 flex items-center justify-between z-20">
-        <button
-          data-testid="live-close"
-          onClick={() => nav(-1)}
-          className="w-10 h-10 rounded-full glass grid place-items-center"
-        >
-          <ArrowLeft size={18} className="text-white" />
-        </button>
-        <div className="flex items-center gap-2">
-          <div className="px-3 py-1.5 rounded-full bg-[#FF2A9D] flex items-center gap-1.5 shadow-lg">
-            <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-            <span className="text-xs font-black text-white uppercase">Live</span>
+      {/* Top bar — TikTok-style: model card left + top viewers right */}
+      <div className="absolute top-4 left-3 right-3 flex items-center justify-between gap-2 z-20">
+        {/* Model card + follow */}
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2 bg-black/55 backdrop-blur-md rounded-full pr-3 py-1 pl-1 border border-white/10 shadow-lg min-w-0">
+            <img
+              src={session.model.photo_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${session.model.id}`}
+              alt=""
+              className="w-9 h-9 rounded-full object-cover ring-2 ring-white/25"
+              onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${session.model.id}`; }}
+            />
+            <div className="min-w-0 leading-tight">
+              <p className="text-white font-black text-sm truncate max-w-[110px]" data-testid="live-model-name">
+                {session.model.name}
+              </p>
+              <div className="flex items-center gap-1 text-white/80 text-[10px] font-bold">
+                <Eye size={10} weight="fill" />
+                <span className="tabular-nums">{viewerCount.toLocaleString()}</span>
+              </div>
+            </div>
           </div>
           <button
-            onClick={() => setShowTopViewers(true)}
-            className="relative pl-1 pr-2.5 py-1 rounded-full flex items-center gap-1.5 bg-black/55 backdrop-blur-md border border-white/15 shadow-[0_0_18px_rgba(255,42,157,0.35)] active:scale-95 transition-transform"
-            data-testid="live-viewers"
+            data-testid="live-follow"
+            onClick={async () => {
+              try {
+                const { data } = await api.post(`/models/${modelId}/follow`);
+                setSession((s) => (s ? { ...s, model: { ...s.model, is_following: data.following } } : s));
+                toast.success(data.following ? "Following ✓" : "Unfollowed");
+              } catch {
+                toast.error("Follow failed");
+              }
+            }}
+            className={`w-9 h-9 rounded-full grid place-items-center shadow-lg active:scale-95 transition-transform ${
+              session.model.is_following ? "bg-black/60 border border-white/20" : "bg-white"
+            }`}
+            title={session.model.is_following ? "Following" : "Follow"}
           >
-            <div className="flex -space-x-2">
-              {(viewerAvatars.length ? viewerAvatars : [null, null]).slice(0, 2).map((v, i) => (
-                <motion.div
-                  key={v?.id || `ph-${i}`}
-                  initial={{ scale: 0.5, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  transition={{ delay: i * 0.05, type: "spring", stiffness: 400, damping: 20 }}
-                  className="relative w-6 h-6 rounded-full ring-2 ring-black overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]"
-                  style={{ zIndex: 10 - i }}
-                >
-                  <img
-                    src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${v?.id || `ph${i}`}`}
-                    alt=""
-                    className="w-full h-full object-cover"
-                    onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${v?.id || `ph${i}`}`; }}
-                  />
-                  <span className="absolute -bottom-0.5 -right-0.5 text-[7px] font-black text-white leading-none px-1 rounded-full bg-gradient-to-r from-[#FF2A9D] to-[#7C3AED]">
-                    {i + 1}
-                  </span>
-                </motion.div>
-              ))}
+            {session.model.is_following ? (
+              <Check size={16} weight="bold" className="text-white" />
+            ) : (
+              <Plus size={16} weight="bold" className="text-[#FF2A9D]" />
+            )}
+          </button>
+        </div>
+
+        {/* Right cluster — top viewer avatars + X close */}
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowTopViewers(true)}
+            className="flex items-center gap-1.5 active:scale-95 transition-transform"
+            data-testid="live-viewers"
+            aria-label="Open viewer rankings"
+          >
+            <div className="flex items-center gap-1">
+              {(viewerAvatars.length ? viewerAvatars : [null, null, null])
+                .slice(0, 3)
+                .map((v, i) => {
+                  const ring =
+                    i === 0
+                      ? "ring-[#FFD54F] shadow-[0_0_18px_rgba(255,213,79,0.65)]"
+                      : i === 1
+                      ? "ring-[#FF2A9D] shadow-[0_0_16px_rgba(255,42,157,0.6)]"
+                      : "ring-white/25";
+                  const seed = v?.id || `ph${i}`;
+                  return (
+                    <motion.div
+                      key={seed}
+                      initial={{ scale: 0.6, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={{ delay: i * 0.06, type: "spring", stiffness: 400, damping: 20 }}
+                      className={`relative w-8 h-8 rounded-full ring-2 ${ring} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
+                    >
+                      <img
+                        src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`}
+                        alt=""
+                        className="w-full h-full object-cover"
+                        onError={(e) => {
+                          e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`;
+                        }}
+                      />
+                    </motion.div>
+                  );
+                })}
             </div>
             <motion.span
               key={viewerCount}
               initial={{ scale: 0.85, opacity: 0.6 }}
               animate={{ scale: 1, opacity: 1 }}
               transition={{ duration: 0.2 }}
-              className="text-xs font-black text-white tabular-nums pl-0.5"
+              className="text-white text-sm font-black tabular-nums bg-black/40 backdrop-blur-md rounded-full px-2 py-0.5 border border-white/10"
             >
               {viewerCount.toLocaleString()}
             </motion.span>
           </button>
+          <button
+            data-testid="live-close"
+            onClick={() => nav(-1)}
+            className="w-9 h-9 rounded-full bg-black/50 backdrop-blur-md grid place-items-center border border-white/10"
+            aria-label="Close"
+          >
+            <X size={16} weight="bold" className="text-white" />
+          </button>
         </div>
       </div>
 
-      {/* Model name label */}
-      <div className="absolute top-20 left-4 right-4 z-10 flex items-start justify-between gap-3">
+      {/* Country tag + goal bar */}
+      <div className="absolute top-16 left-4 right-4 z-10 flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <p className="font-display font-black text-white text-2xl drop-shadow-2xl truncate">{session.model.name}</p>
-          <p className="text-white/70 text-xs">{session.model.country}</p>
+          <p className="text-white/70 text-[11px] font-bold drop-shadow-lg truncate">{session.model.country}</p>
         </div>
         {/* Compact tipping goal on the right — doesn't cover the model name */}
         {goalCoins > 0 && (
