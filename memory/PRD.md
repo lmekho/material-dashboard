@@ -8,6 +8,12 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 43 (Live Room polish · TikTok pill + stacked avatars) — DONE (Feb 12 2026)
+- **Stacked viewer avatars** replace the plain viewer count. Backend `_viewer_avatars()` helper returns the last 3 viewer profiles (id + display_name + avatar_url). Injected into `GET /live/{id}/session`, `live_viewer_joined`, and `live_viewer_left` payloads.
+- **LiveRoom** renders 2 overlapping avatar circles + total count (TikTok-style pill). Placeholder gradient bubbles show when the room is empty.
+- **"Private" pill CTA**: pink→purple gradient rounded pill with a white heart-lock icon, absolutely positioned above the composer. Continuous pulse-shadow animation. Take-fee coin badge sits on the top-left.
+- Removed unused `Lock` (old) and `Phone` (old) icon imports; kept `Lock` for the pill glyph only.
+
 ## Feb-2026 iteration 42 (Message-870 regression sweep) — DONE (Feb 12 2026)
 - **LatestFeed unstuck**: initial `loading` state was `true`, causing the first `loadMore()` to early-return and leave the tab in permanent loading. Flipped to `false` — feed now hydrates on mount. Also deduped posts by id when appending to fix React duplicate-key warnings on pagination.
 - **Chat previews translate on-the-fly**: added `_preview_for_lang` (async) + `_hydrate_translations` in `server.py`. Every conversation preview + full thread message is now translated into the viewer's `language` at read time (Gemini 3 Flash) and persisted under `translations.<lang>` on the message doc. Kicks in for both `/messages/conversations` (user) and `/model/messages` (model).

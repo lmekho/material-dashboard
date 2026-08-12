@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import {
-  ArrowLeft, PaperPlaneRight, Gift, Coins, Heart, Broadcast, Phone, Eye,
+  ArrowLeft, PaperPlaneRight, Gift, Coins, Heart, Broadcast, Eye, Lock,
 } from "@phosphor-icons/react";
 import { useAuth } from "@/context/AuthContext";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
@@ -31,6 +31,7 @@ export default function LiveRoom() {
   const [showGift, setShowGift] = useState(false);
   const [showTopUp, setShowTopUp] = useState(false);
   const [viewerCount, setViewerCount] = useState(0);
+  const [viewerAvatars, setViewerAvatars] = useState([]);
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [flying, setFlying] = useState(null);
   const [entryBeam, setEntryBeam] = useState(null); // {userName, emoji, assetKey}
@@ -49,6 +50,7 @@ export default function LiveRoom() {
         const { data } = await api.get(`/live/${modelId}/session`);
         setSession(data);
         setViewerCount(data.viewer_count);
+        setViewerAvatars(data.viewer_avatars || []);
         if (data.already_in) {
           await enterRoom(true);
         }
@@ -110,6 +112,7 @@ export default function LiveRoom() {
       // Use backend-authoritative count when present, fall back to increment
       if (typeof event.viewer_count === "number") setViewerCount(event.viewer_count);
       else setViewerCount((c) => c + 1);
+      if (Array.isArray(event.viewer_avatars)) setViewerAvatars(event.viewer_avatars);
       setFeed((f) => [...f, { system: true, text: `${event.user_name} joined 💕`, created_at: new Date().toISOString() }].slice(-100));
       // Iter-26: play an entry effect if the joining user has one equipped
       if (event.entry_effect?.emoji) {
@@ -125,6 +128,7 @@ export default function LiveRoom() {
     } else if (event.type === "live_viewer_left") {
       if (typeof event.viewer_count === "number") setViewerCount(event.viewer_count);
       else setViewerCount((c) => Math.max(0, c - 1));
+      if (Array.isArray(event.viewer_avatars)) setViewerAvatars(event.viewer_avatars);
     } else if (event.type === "live_ended") {
       toast.info("The model ended the broadcast");
       setTimeout(() => nav("/app/live"), 1500);
@@ -249,14 +253,25 @@ export default function LiveRoom() {
               <span className="text-xs font-black text-white uppercase">Live</span>
             </div>
             <div
-              className="relative pl-1 pr-3 py-1 rounded-full flex items-center gap-1.5 bg-black/50 backdrop-blur-md border border-white/15 shadow-[0_0_18px_rgba(255,42,157,0.25)] overflow-hidden"
+              className="relative pl-1 pr-2.5 py-1 rounded-full flex items-center gap-1.5 bg-black/55 backdrop-blur-md border border-white/15 shadow-[0_0_18px_rgba(255,42,157,0.25)]"
               data-testid="live-viewers-preview"
             >
-              <span className="absolute inset-0 rounded-full pointer-events-none bg-gradient-to-r from-[#FF2A9D]/20 via-transparent to-[#F59E0B]/20 animate-pulse" />
-              <div className="relative w-6 h-6 rounded-full bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] grid place-items-center ring-1 ring-white/40">
-                <Eye size={12} weight="fill" className="text-white" />
+              <div className="flex -space-x-2">
+                {(viewerAvatars.length ? viewerAvatars : [null, null]).slice(0, 2).map((v, i) => (
+                  <div
+                    key={v?.id || `ph-${i}`}
+                    className="w-6 h-6 rounded-full ring-2 ring-black overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] grid place-items-center"
+                    style={{ zIndex: 10 - i }}
+                  >
+                    {v?.avatar_url ? (
+                      <img src={v.avatar_url} alt="" className="w-full h-full object-cover" />
+                    ) : (
+                      <Eye size={11} weight="fill" className="text-white" />
+                    )}
+                  </div>
+                ))}
               </div>
-              <span className="relative text-xs font-black text-white tabular-nums">
+              <span className="text-xs font-black text-white tabular-nums pl-0.5">
                 {viewerCount.toLocaleString()}
               </span>
             </div>
@@ -330,22 +345,36 @@ export default function LiveRoom() {
             <span className="text-xs font-black text-white uppercase">Live</span>
           </div>
           <div
-            className="relative pl-1 pr-3 py-1 rounded-full flex items-center gap-1.5 bg-black/50 backdrop-blur-md border border-white/15 shadow-[0_0_18px_rgba(255,42,157,0.35)] overflow-hidden"
+            className="relative pl-1 pr-2.5 py-1 rounded-full flex items-center gap-1.5 bg-black/55 backdrop-blur-md border border-white/15 shadow-[0_0_18px_rgba(255,42,157,0.35)]"
             data-testid="live-viewers"
           >
-            <span className="absolute inset-0 rounded-full pointer-events-none bg-gradient-to-r from-[#FF2A9D]/25 via-transparent to-[#F59E0B]/25 animate-pulse" />
-            <motion.div
+            <div className="flex -space-x-2">
+              {(viewerAvatars.length ? viewerAvatars : [null, null]).slice(0, 2).map((v, i) => (
+                <motion.div
+                  key={v?.id || `ph-${i}`}
+                  initial={{ scale: 0.5, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  transition={{ delay: i * 0.05, type: "spring", stiffness: 400, damping: 20 }}
+                  className="w-6 h-6 rounded-full ring-2 ring-black overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] grid place-items-center"
+                  style={{ zIndex: 10 - i }}
+                >
+                  {v?.avatar_url ? (
+                    <img src={v.avatar_url} alt="" className="w-full h-full object-cover" />
+                  ) : (
+                    <Eye size={11} weight="fill" className="text-white" />
+                  )}
+                </motion.div>
+              ))}
+            </div>
+            <motion.span
               key={viewerCount}
-              initial={{ scale: 0.7, opacity: 0.6 }}
+              initial={{ scale: 0.85, opacity: 0.6 }}
               animate={{ scale: 1, opacity: 1 }}
-              transition={{ duration: 0.25 }}
-              className="relative w-6 h-6 rounded-full bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] grid place-items-center ring-1 ring-white/40"
+              transition={{ duration: 0.2 }}
+              className="text-xs font-black text-white tabular-nums pl-0.5"
             >
-              <Eye size={12} weight="fill" className="text-white" />
-            </motion.div>
-            <span className="relative text-xs font-black text-white tabular-nums">
               {viewerCount.toLocaleString()}
-            </span>
+            </motion.span>
           </div>
         </div>
       </div>
@@ -477,31 +506,6 @@ export default function LiveRoom() {
           <Heart size={20} weight="fill" className="text-[#FF2A9D]" />
         </button>
         <button
-          data-testid="live-take-private"
-          onClick={async () => {
-            const takeFee = session.model?.take_private_fee || 0;
-            const perMin = session.model?.private_price_per_min || 240;
-            const total = takeFee + perMin;
-            const desc = takeFee > 0
-              ? `Take ${session.model?.name} PRIVATE?\n\n• ${takeFee} 🪙 one-time take fee\n• Then ${perMin} 🪙 /min\n\nYou'll be charged ${total} 🪙 now to start.`
-              : `Take ${session.model?.name} PRIVATE?\n\n• ${perMin} 🪙 /min\n\nYou'll be charged ${perMin} 🪙 now for the first minute.`;
-            if (!window.confirm(desc)) return;
-            try {
-              const { data } = await api.post(`/live/${modelId}/private_request`);
-              toast.success("Taking her private…");
-              sessionStorage.setItem(`gm_agora_${data.id}`, JSON.stringify(data.agora));
-              nav(`/app/call/${data.id}`);
-            } catch (e) { toast.error(e.response?.data?.detail || "Failed to take private"); }
-          }}
-          className="w-12 h-12 rounded-full bg-[#00E676] grid place-items-center shadow-lg relative animate-[phoneRing_1.4s_ease-in-out_infinite]"
-          title="Take private"
-        >
-          <Phone size={22} weight="fill" className="text-black animate-[phoneShake_0.9s_ease-in-out_infinite]" />
-          {(session.model?.take_private_fee || 0) > 0 && (
-            <span className="absolute -top-1 -right-1 bg-black text-[8px] font-black text-white rounded-full px-1 py-0.5">{session.model.take_private_fee}🪙</span>
-          )}
-        </button>
-        <button
           data-testid="live-gift"
           onClick={() => setShowGift(true)}
           className="w-12 h-12 rounded-full bg-[#F59E0B] grid place-items-center shadow-lg"
@@ -517,6 +521,55 @@ export default function LiveRoom() {
           <Coins size={20} weight="fill" className="text-[#F59E0B]" />
         </button>
       </div>
+
+      {/* TikTok-style "Private" pill CTA — sits above the composer on the right */}
+      <motion.button
+        data-testid="live-take-private"
+        onClick={async () => {
+          const takeFee = session.model?.take_private_fee || 0;
+          const perMin = session.model?.private_price_per_min || 240;
+          const total = takeFee + perMin;
+          const desc = takeFee > 0
+            ? `Take ${session.model?.name} PRIVATE?\n\n• ${takeFee} 🪙 one-time take fee\n• Then ${perMin} 🪙 /min\n\nYou'll be charged ${total} 🪙 now to start.`
+            : `Take ${session.model?.name} PRIVATE?\n\n• ${perMin} 🪙 /min\n\nYou'll be charged ${perMin} 🪙 now for the first minute.`;
+          if (!window.confirm(desc)) return;
+          try {
+            const { data } = await api.post(`/live/${modelId}/private_request`);
+            toast.success("Taking her private…");
+            sessionStorage.setItem(`gm_agora_${data.id}`, JSON.stringify(data.agora));
+            nav(`/app/call/${data.id}`);
+          } catch (e) { toast.error(e.response?.data?.detail || "Failed to take private"); }
+        }}
+        initial={{ scale: 0.9, opacity: 0 }}
+        animate={{
+          scale: [1, 1.04, 1],
+          opacity: 1,
+          boxShadow: [
+            "0 0 0 0 rgba(255,42,157,0.6)",
+            "0 0 0 12px rgba(255,42,157,0)",
+            "0 0 0 0 rgba(255,42,157,0)",
+          ],
+        }}
+        transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
+        whileTap={{ scale: 0.94 }}
+        className="absolute right-3 bottom-20 z-30 h-11 pl-4 pr-2 rounded-full flex items-center gap-2 text-white font-black text-sm shadow-[0_10px_28px_rgba(124,58,237,0.55)] bg-[linear-gradient(90deg,#FF2A9D_0%,#B24BF3_55%,#7C3AED_100%)]"
+        title="Take private"
+      >
+        <span className="tracking-wide">Private</span>
+        <span className="relative w-7 h-7 grid place-items-center rounded-full bg-white/95 shadow-inner">
+          <Heart size={16} weight="fill" className="text-[#FF2A9D]" />
+          <Lock
+            size={9}
+            weight="fill"
+            className="absolute -bottom-0.5 -right-0.5 text-white bg-[#FF2A9D] rounded-full p-[2px]"
+          />
+        </span>
+        {(session.model?.take_private_fee || 0) > 0 && (
+          <span className="absolute -top-2 -left-2 bg-black text-[9px] font-black text-white rounded-full px-1.5 py-0.5 ring-2 ring-black/40">
+            {session.model.take_private_fee}🪙
+          </span>
+        )}
+      </motion.button>
 
       <GiftDrawer
         open={showGift}

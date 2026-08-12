@@ -2086,6 +2086,19 @@ async def model_toggle_live(m=Depends(current_model)):
     return resp
 
 # ---------- Live broadcast rooms ----------
+async def _viewer_avatars(viewer_ids: list, limit: int = 3) -> list:
+    """Return up to `limit` viewer profile snapshots (id + display_name + avatar_url)
+    for stacked-bubble UI. Most recently added viewers first (end of the list)."""
+    if not viewer_ids:
+        return []
+    subset = list(viewer_ids)[-limit:][::-1]
+    docs = await db.users.find(
+        {"id": {"$in": subset}}, {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1}
+    ).to_list(limit)
+    by_id = {d["id"]: d for d in docs}
+    return [by_id[uid] for uid in subset if uid in by_id]
+
+
 @api.get("/live/{model_id}/session")
 async def get_live_session(model_id: str, user=Depends(current_user)):
     """Get details of a model's current live session for the join preview screen."""
@@ -2097,11 +2110,13 @@ async def get_live_session(model_id: str, user=Depends(current_user)):
     if not session:
         raise HTTPException(404, "Live session not found")
     already_in = user["id"] in session.get("viewers", [])
+    viewer_ids = session.get("viewers", [])
     return {
         "model": m,
         "session_id": session["id"],
         "entry_price": session.get("entry_price", LIVE_ENTRY_PRICE_DEFAULT),
-        "viewer_count": len(session.get("viewers", [])),
+        "viewer_count": len(viewer_ids),
+        "viewer_avatars": await _viewer_avatars(viewer_ids, 3),
         "goal_coins": session.get("goal_coins", 0),
         "goal_progress": session.get("goal_progress", 0),
         "already_in": already_in,
@@ -2140,6 +2155,7 @@ async def join_live(model_id: str, user=Depends(current_user)):
             "user_name": user.get("display_name") or user.get("email", "").split("@")[0],
             "coins": price,
             "viewer_count": len(current_viewers),
+            "viewer_avatars": await _viewer_avatars(current_viewers, 3),
         }
         # Attach an entry effect (7-day rental) if the user has one equipped
         try:
@@ -2187,6 +2203,7 @@ async def leave_live(model_id: str, user=Depends(current_user)):
             "model_id": model_id,
             "user_id": user["id"],
             "viewer_count": len(current_viewers),
+            "viewer_avatars": await _viewer_avatars(current_viewers, 3),
         }
         await manager.send_to_model(model_id, left_evt)
         for vid in current_viewers:
