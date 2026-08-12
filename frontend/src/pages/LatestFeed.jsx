@@ -13,7 +13,7 @@ import { api } from "@/lib/api";
 export default function LatestFeed() {
   const nav = useNavigate();
   const [posts, setPosts] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [done, setDone] = useState(false);
   const sentinelRef = useRef(null);
   const skipRef = useRef(0);
@@ -25,7 +25,11 @@ export default function LatestFeed() {
       const { data } = await api.get(`/timeline/latest?limit=15&skip=${skipRef.current}`);
       if (!data || data.length === 0) { setDone(true); return; }
       skipRef.current += data.length;
-      setPosts((p) => [...p, ...data]);
+      setPosts((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        const fresh = data.filter((p) => p && p.id && !seen.has(p.id));
+        return [...prev, ...fresh];
+      });
     } catch {}
     finally { setLoading(false); }
   }, [loading, done]);

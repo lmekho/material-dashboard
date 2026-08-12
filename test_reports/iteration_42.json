@@ -1,0 +1,31 @@
+{
+  "summary": "Verified all 5 regressions from Message 870. Backend pytest suite (4 tests) passed. Frontend UI verified: Latest feed renders posts (no stuck Loading), Messages tab renders conv-last rows, LiveRoom preview shows TikTok-style gradient bubble with Eye icon only (no Users/lock icons), forgot-password returns 200. Private-call gifts are correctly filtered from main thread by is_call flag.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Latest feed", "issues": ["React warning: duplicate children keys for some post IDs (0d78eacc..., 43edf090..., c9d90a1d..., 1087be98...) — likely duplicate posts entering state on repeated loadMore calls. Minor, non-blocking."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration42_regressions.py",
+    "/app/test_reports/pytest/iter42.xml"
+  ],
+  "action_items": [
+    "(Optional/minor) Dedupe posts in LatestFeed by id when appending to avoid React duplicate-key warnings on repeated pagination."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 6152 lines — should be split into routers (auth, calls, messages, live, gifts, models, admin) for maintainability.",
+    "_hydrate_translations translates full thread on every GET /messages/{id} via LiteLLM — high latency; consider caching translated_text keyed by target lang on the message doc.",
+    "LatestFeed does not dedupe posts by id when paginating (duplicate React keys logged)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration42_regressions.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "test_credentials": "demo@gomeet.com/Demo@123, mally@gomeet.com/Model@123 (used for live session)",
+  "seed_data_creation": "Toggled Mally live ON to verify LiveRoom preview, then toggled OFF to restore state. Sent 'Hello there friend' from demo->Mally/Isil to establish thread previews.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend regression suite: /app/backend/tests/test_iteration42_regressions.py. Run: `REACT_APP_BACKEND_URL=https://model-live.preview.emergentagent.com python -m pytest backend/tests/test_iteration42_regressions.py -v -n 0`. Use public URL, not internal 0.0.0.0:8001 (login can time out due to LiteLLM warm-up). To verify LiveRoom UI, first toggle a model live via POST /api/model/live/toggle (auth via /api/model/auth/login).",
+  "rca of the issue": "All 5 fixes verified: (1) LatestFeed initial loading=false lets first loadMore run — 8 posts rendered, no stuck Loading; (2) _preview_for_lang/_hydrate_translations translate previews on-the-fly — EN 'Hello there friend' -> FR 'Salut l’ami'; (3) live-viewers-preview and live-viewers use Eye icon inside gradient bubble, no Users icon, no Lock icon (grep + runtime verified); (4) GiftIn.call_id + is_call=true stored on gift msg; GET /messages/{id} filters is_call:{$ne:true} — rose sent in call had 0 leaks in main thread; (5) POST /api/auth/forgot returns 200 {ok:true} for mekhoclient1@gmail.com."
+}

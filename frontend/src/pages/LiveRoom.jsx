@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import {
-  ArrowLeft, PaperPlaneRight, Gift, Users, Coins, Heart, Broadcast, Lock, Phone,
+  ArrowLeft, PaperPlaneRight, Gift, Coins, Heart, Broadcast, Phone, Eye,
 } from "@phosphor-icons/react";
 import { useAuth } from "@/context/AuthContext";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
@@ -248,9 +248,17 @@ export default function LiveRoom() {
               <Broadcast size={14} weight="fill" className="text-white" />
               <span className="text-xs font-black text-white uppercase">Live</span>
             </div>
-            <div className="glass px-3 py-1.5 rounded-full flex items-center gap-1.5">
-              <Users size={14} weight="fill" className="text-white" />
-              <span className="text-xs font-bold text-white">{viewerCount}</span>
+            <div
+              className="relative pl-1 pr-3 py-1 rounded-full flex items-center gap-1.5 bg-black/50 backdrop-blur-md border border-white/15 shadow-[0_0_18px_rgba(255,42,157,0.25)] overflow-hidden"
+              data-testid="live-viewers-preview"
+            >
+              <span className="absolute inset-0 rounded-full pointer-events-none bg-gradient-to-r from-[#FF2A9D]/20 via-transparent to-[#F59E0B]/20 animate-pulse" />
+              <div className="relative w-6 h-6 rounded-full bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] grid place-items-center ring-1 ring-white/40">
+                <Eye size={12} weight="fill" className="text-white" />
+              </div>
+              <span className="relative text-xs font-black text-white tabular-nums">
+                {viewerCount.toLocaleString()}
+              </span>
             </div>
           </div>
           <div className="absolute inset-0 flex flex-col items-center justify-center px-8">
@@ -321,9 +329,23 @@ export default function LiveRoom() {
             <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
             <span className="text-xs font-black text-white uppercase">Live</span>
           </div>
-          <div className="glass px-3 py-1.5 rounded-full flex items-center gap-1.5" data-testid="live-viewers">
-            <Users size={14} weight="fill" className="text-white" />
-            <span className="text-xs font-bold text-white">{viewerCount}</span>
+          <div
+            className="relative pl-1 pr-3 py-1 rounded-full flex items-center gap-1.5 bg-black/50 backdrop-blur-md border border-white/15 shadow-[0_0_18px_rgba(255,42,157,0.35)] overflow-hidden"
+            data-testid="live-viewers"
+          >
+            <span className="absolute inset-0 rounded-full pointer-events-none bg-gradient-to-r from-[#FF2A9D]/25 via-transparent to-[#F59E0B]/25 animate-pulse" />
+            <motion.div
+              key={viewerCount}
+              initial={{ scale: 0.7, opacity: 0.6 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ duration: 0.25 }}
+              className="relative w-6 h-6 rounded-full bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] grid place-items-center ring-1 ring-white/40"
+            >
+              <Eye size={12} weight="fill" className="text-white" />
+            </motion.div>
+            <span className="relative text-xs font-black text-white tabular-nums">
+              {viewerCount.toLocaleString()}
+            </span>
           </div>
         </div>
       </div>

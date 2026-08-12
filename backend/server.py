@@ -721,6 +721,7 @@ class LanguageIn(BaseModel):
 
 class GiftIn(BaseModel):
     gift_id: str
+    call_id: Optional[str] = None
 
 class CallStartIn(BaseModel):
     model_id: str
@@ -2522,6 +2523,66 @@ def _preview_for(m: dict, lang: str) -> str:
         return m["translated_text"]
     return m.get("text") or ""
 
+async def _preview_for_lang(m: dict, viewer_lang: str) -> str:
+    """Async preview: guarantees the returned string is in the viewer's language.
+    If the stored translation matches, return it. Otherwise translate on-the-fly
+    (Gemini) and persist the result on the message doc for future reads."""
+    if m.get("gift_name"):
+        return f"{m.get('gift_name')} 🎁"
+    text = m.get("text") or ""
+    if not text.strip():
+        return m.get("translated_text") or ""
+    tgt = _norm_lang(viewer_lang)
+    src = _norm_lang(m.get("source_lang") or "")
+    # Original text is already in the viewer's language -> no translation needed
+    if src and src == tgt:
+        return text
+    # Stored translation already targets the viewer's language
+    if m.get("translated_text") and _norm_lang(m.get("target_lang") or "") == tgt:
+        return m["translated_text"]
+    # Per-language cache directly on the message doc
+    cache = m.get("translations") or {}
+    if tgt in cache and cache[tgt]:
+        return cache[tgt]
+    # Fallback: translate from source (or existing target) into viewer's language
+    tr = await translate_text(text, src or "en", tgt)
+    translated = tr["translated"] or text
+    try:
+        await db.messages.update_one({"id": m["id"]}, {"$set": {f"translations.{tgt}": translated}})
+    except Exception:
+        pass
+    return translated
+
+
+async def _hydrate_translations(docs: list, viewer_lang: str) -> list:
+    """Ensure every text message in `docs` has a `translated_text` field in the
+    viewer's language. Mutates docs in-place and returns them."""
+    tgt = _norm_lang(viewer_lang)
+    for d in docs:
+        if d.get("gift_name") or not d.get("text"):
+            continue
+        src = _norm_lang(d.get("source_lang") or "")
+        if src == tgt:
+            d["translated_text"] = None
+            d["target_lang"] = tgt
+            continue
+        if d.get("translated_text") and _norm_lang(d.get("target_lang") or "") == tgt:
+            continue
+        cache = d.get("translations") or {}
+        if tgt in cache and cache[tgt]:
+            d["translated_text"] = cache[tgt]
+            d["target_lang"] = tgt
+            continue
+        tr = await translate_text(d["text"], src or "en", tgt)
+        translated = tr["translated"] or d["text"]
+        d["translated_text"] = translated
+        d["target_lang"] = tgt
+        try:
+            await db.messages.update_one({"id": d["id"]}, {"$set": {f"translations.{tgt}": translated}})
+        except Exception:
+            pass
+    return docs
+
 @api.get("/model/messages")
 async def model_messages(m=Depends(current_model)):
     # group messages by user; compute unread count of user→model msgs the model
@@ -2533,7 +2594,7 @@ async def model_messages(m=Depends(current_model)):
         if uid not in conv:
             conv[uid] = {
                 "user_id": uid,
-                "last_message": _preview_for(msg, lang),
+                "last_message": await _preview_for_lang(msg, lang),
                 "last_at": msg["created_at"],
                 "unread": 0,
             }
@@ -2577,6 +2638,7 @@ async def model_get_thread(user_id: str, m=Depends(current_model)):
         {"user_id": user_id, "model_id": m["id"], "is_call": {"$ne": True}},
         {"_id": 0}
     ).sort("created_at", 1).to_list(500)
+    docs = await _hydrate_translations(docs, m.get("language") or "en")
     user = await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
     if user:
         user["is_online"] = await is_user_online(user_id)
@@ -2793,7 +2855,9 @@ async def send_gift(model_id: str, body: GiftIn, user=Depends(current_user)):
     }
     await db.gifts.insert_one(doc); doc.pop("_id", None)
 
-    # Also insert a chat message so the gift shows up in the conversation
+    # Also insert a chat message so the gift shows up in the conversation.
+    # If sent during a private call (`call_id` provided), mark as in-call so it
+    # only surfaces in the call chat overlay, not the everyday DM thread.
     msg = {
         "id": str(uuid.uuid4()),
         "user_id": user["id"],
@@ -2804,6 +2868,8 @@ async def send_gift(model_id: str, body: GiftIn, user=Depends(current_user)):
         "gift_name": gift["name"],
         "gift_emoji": gift["emoji"],
         "gift_cost": gift["cost"],
+        "is_call": bool(body.call_id),
+        "call_id": body.call_id,
         "created_at": now_iso(),
     }
     await db.messages.insert_one(msg); msg.pop("_id", None)
@@ -2814,6 +2880,8 @@ async def send_gift(model_id: str, body: GiftIn, user=Depends(current_user)):
         "from_user_id": user["id"],
         "from_user_name": user.get("display_name"),
         "text": f"{gift['emoji']} {gift['name']}",
+        "is_call": bool(body.call_id),
+        "call_id": body.call_id,
     }
     await manager.send_to_model(model_id, payload_for_model)
     # Extra broadcast so in-call gift animation fires on the model's side
@@ -2826,11 +2894,12 @@ async def send_gift(model_id: str, body: GiftIn, user=Depends(current_user)):
     }
     await manager.send_to_model(model_id, gift_event)
     await manager.send_to_user(user["id"], gift_event)
-    await send_push_to_user(model_id,
-        title=f"🎁 {user.get('display_name') or 'A fan'} sent you {gift['name']}!",
-        body=f"+{earn} coins earned",
-        data={"type": "gift", "gift_id": gift["id"]},
-    )
+    if not body.call_id:
+        await send_push_to_user(model_id,
+            title=f"🎁 {user.get('display_name') or 'A fan'} sent you {gift['name']}!",
+            body=f"+{earn} coins earned",
+            data={"type": "gift", "gift_id": gift["id"]},
+        )
     # Iter-27 · If the model is currently live, broadcast a chat tip line so
     # everyone watching sees "X tipped MODEL 🌹 Rose · 200 🪙" in the feed
     try:
@@ -3116,7 +3185,7 @@ async def list_conversations(user=Depends(current_user)):
         if mid not in conv:
             conv[mid] = {
                 "model_id": mid,
-                "last_message": _preview_for(m, lang),
+                "last_message": await _preview_for_lang(m, lang),
                 "last_at": m["created_at"],
                 "unread": 0,
             }
@@ -3164,6 +3233,7 @@ async def get_thread(model_id: str, user=Depends(current_user)):
         {"user_id": user["id"], "model_id": model_id, "is_call": {"$ne": True}},
         {"_id": 0}
     ).sort("created_at", 1).to_list(500)
+    docs = await _hydrate_translations(docs, user.get("language") or "en")
     # Auto-mark read on fetch (user opened the thread)
     await db.messages.update_many(
         {"user_id": user["id"], "model_id": model_id, "sender": "model", "read_by_user": {"$ne": True}},

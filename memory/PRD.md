@@ -8,6 +8,13 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 42 (Message-870 regression sweep) — DONE (Feb 12 2026)
+- **LatestFeed unstuck**: initial `loading` state was `true`, causing the first `loadMore()` to early-return and leave the tab in permanent loading. Flipped to `false` — feed now hydrates on mount. Also deduped posts by id when appending to fix React duplicate-key warnings on pagination.
+- **Chat previews translate on-the-fly**: added `_preview_for_lang` (async) + `_hydrate_translations` in `server.py`. Every conversation preview + full thread message is now translated into the viewer's `language` at read time (Gemini 3 Flash) and persisted under `translations.<lang>` on the message doc. Kicks in for both `/messages/conversations` (user) and `/model/messages` (model).
+- **Live viewer bubble**: TikTok-style pill with animated gradient (pink/purple), Eye icon in a small circle, tabular count, and a pulsing overlay. Applied to both the preview (paywall) and in-room top-bar. Removed `Lock` and `Users` icons — Phone icon shakes on the "Take private" button.
+- **Private-call gifts no longer leak into main DM**: `GiftIn` now accepts optional `call_id`. When present, the auto-generated chat message on `send_gift` is marked `is_call:true` + `call_id` so the main thread queries (which filter `is_call:{$ne:true}`) exclude it. Push notification also suppressed inside a call.
+- **Password reset live via Resend**: `RESEND_API_KEY` set. `mekhoclient1@gmail.com` is the test-mode recipient. Domain verification at resend.com/domains needed to deliver to any user email.
+
 ## Feb-2026 iteration 32 (Comments · Reactions · Story ring · Dashboard polish) — DONE (Feb 12 2026)
 - **Timeline Comments**: New endpoints `POST /model/posts/{id}/comments` + `GET /model/posts/{id}/comments`; inline collapsible comment thread on every Moment card with avatar + username + text bubble and a "Say something…" composer.
 - **Post Reactions**: New endpoints `POST /model/posts/{id}/react` + `GET .../reactions`. Under every Moment there's now a quick-reaction bar (🌹 ❤️ 🔥 💋 👑 😍) with per-emoji counts and an active-state highlight for the user's own reaction. One reaction per user per post (tapping same emoji toggles off, tapping a different emoji switches).

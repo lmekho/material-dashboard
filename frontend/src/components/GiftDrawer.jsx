@@ -27,7 +27,7 @@ export default function GiftDrawer({ open, onClose, modelId, inCall = false, cal
         // In a live room, gifts are broadcast to all viewers via the live endpoint
         await api.post(`/live/${modelId}/message`, { gift_id: g.id });
       } else {
-        await api.post(`/gifts/send/${modelId}`, { gift_id: g.id });
+        await api.post(`/gifts/send/${modelId}`, { gift_id: g.id, call_id: inCall ? callId : null });
       }
       // Broadcast to fan clients (in a call room they still see the fly animation)
       // No on-screen toast — the animation and coin deduction are feedback enough.
