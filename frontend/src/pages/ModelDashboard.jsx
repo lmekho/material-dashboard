@@ -391,29 +391,29 @@ export default function ModelDashboard() {
             <div className="rounded-3xl overflow-hidden relative p-6 shadow-[0_20px_60px_-20px_rgba(255,42,157,0.5)]" style={{ background: "linear-gradient(135deg, rgba(255,42,157,0.18) 0%, rgba(124,58,237,0.15) 45%, rgba(245,158,11,0.18) 100%)", border: "1px solid rgba(255,255,255,0.08)" }}>
               <div className="absolute -top-10 -right-10 w-40 h-40 rounded-full bg-[#F59E0B]/40 blur-3xl" />
               <div className="absolute -bottom-10 -left-10 w-40 h-40 rounded-full bg-[#FF2A9D]/40 blur-3xl" />
-              <p className="text-white/60 text-xs uppercase tracking-widest font-bold">Available Balance</p>
+              <p className="text-white/60 text-xs uppercase tracking-widest font-bold">{t("model.overview.available_balance", "Available Balance")}</p>
               <div className="flex items-baseline gap-3 mt-2">
                 <p data-testid="earnings-coins" className="font-mono font-black text-white text-5xl">
                   {earnings.total_earnings_coins}
                 </p>
-                <span className="text-[#F59E0B] font-bold text-lg">coins</span>
+                <span className="text-[#F59E0B] font-bold text-lg">{t("profile.coins", "coins")}</span>
               </div>
               <p className="text-white/50 text-sm mt-1">
-                ≈ <span className="text-white font-bold">${usdAvailable}</span> USD ready for payout
+                ≈ <span className="text-white font-bold">${usdAvailable}</span> {t("model.overview.usd_ready", "USD ready for payout")}
               </p>
               <button
                 data-testid="btn-request-payout"
                 onClick={() => setTab("payouts")}
                 className="mt-4 h-10 px-4 rounded-full bg-white text-black font-bold text-sm inline-flex items-center gap-2"
               >
-                Request payout <ArrowRight size={14} weight="bold" />
+                {t("model.overview.request_payout", "Request payout")} <ArrowRight size={14} weight="bold" />
               </button>
             </div>
 
             <div className="grid grid-cols-3 gap-3">
-              <StatCard icon={Phone} label="Calls" value={earnings.total_calls} tid="stat-calls" />
-              <StatCard icon={VideoCamera} label="Minutes" value={earnings.total_minutes} tid="stat-minutes" />
-              <StatCard icon={Gift} label="Gifts" value={earnings.total_gifts} tid="stat-gifts" />
+              <StatCard icon={Phone} label={t("model.stat.calls", "Calls")} value={earnings.total_calls} tid="stat-calls" />
+              <StatCard icon={VideoCamera} label={t("model.stat.minutes", "Minutes")} value={earnings.total_minutes} tid="stat-minutes" />
+              <StatCard icon={Gift} label={t("model.stat.gifts", "Gifts")} value={earnings.total_gifts} tid="stat-gifts" />
             </div>
 
             <HowItWorksPanel />
@@ -588,12 +588,12 @@ export default function ModelDashboard() {
             <div className="p-5 border-b border-white/10">
               <h3 className="font-display font-bold text-lg text-white flex items-center gap-2">
                 <Warning size={20} weight="duotone" className="text-[#F59E0B]" />
-                Admin Notices
+                {t("model.notices.title", "Admin Notices")}
               </h3>
-              <p className="text-white/50 text-xs mt-0.5">Official messages from the platform team.</p>
+              <p className="text-white/50 text-xs mt-0.5">{t("model.notices.hint", "Official messages from the platform team.")}</p>
             </div>
             {adminMessages.length === 0 && (
-              <p className="text-center py-14 text-white/50">No notices from admin yet.</p>
+              <p className="text-center py-14 text-white/50">{t("model.notices.empty", "No notices from admin yet.")}</p>
             )}
             {adminMessages.map((n) => (
               <div
@@ -632,11 +632,11 @@ export default function ModelDashboard() {
         {tab === "blocked" && (
           <div className="mt-4 rounded-2xl bg-[#121217] border border-white/[0.06] overflow-hidden">
             <div className="p-5 border-b border-white/10">
-              <h3 className="font-display font-bold text-lg text-white">Blocked users</h3>
-              <p className="text-white/50 text-xs mt-0.5">Users you've blocked can't message or call you.</p>
+              <h3 className="font-display font-bold text-lg text-white">{t("model.blocked.title", "Blocked users")}</h3>
+              <p className="text-white/50 text-xs mt-0.5">{t("model.blocked.hint", "Users you've blocked can't message or call you.")}</p>
             </div>
             {blocks.length === 0 && (
-              <p className="text-center py-14 text-white/50">You haven't blocked anyone yet.</p>
+              <p className="text-center py-14 text-white/50">{t("model.blocked.empty", "You haven't blocked anyone yet.")}</p>
             )}
             {blocks.map((b) => (
               <div key={b.user.id} data-testid={`blocked-${b.user.id}`} className="flex items-center gap-3 px-4 py-3 border-b border-white/[0.03] last:border-0">
@@ -653,7 +653,7 @@ export default function ModelDashboard() {
                   data-testid={`unblock-${b.user.id}`}
                   onClick={() => unblockUser(b.user.id)}
                   className="h-9 px-3 rounded-full bg-white text-black font-bold text-xs"
-                >Unblock</button>
+                >{t("model.blocked.unblock", "Unblock")}</button>
               </div>
             ))}
           </div>
@@ -907,6 +907,7 @@ function StripeConnectBanner() {
 }
 
 function PayoutSection({ earnings, method, onSaveMethod, payoutCoins, setPayoutCoins, onRequest }) {
+  const { t } = useT();
   const [kind, setKind] = useState(method?.kind || "bank");
   const [bank, setBank] = useState({
     bank_name: method?.bank_name || "",
@@ -923,7 +924,7 @@ function PayoutSection({ earnings, method, onSaveMethod, payoutCoins, setPayoutC
   return (
     <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-5 space-y-4">
       <div>
-        <h3 className="font-display font-bold text-lg text-white">Payout method</h3>
+        <h3 className="font-display font-bold text-lg text-white">{t("model.payouts.method_title", "Payout method")}</h3>
         <p className="text-white/50 text-xs mt-0.5">200 coins = $1 USD · Min payout {(10000).toLocaleString()} coins (${(10000/200).toFixed(2)})</p>
       </div>
 
@@ -1063,10 +1064,11 @@ function PayoutSection({ earnings, method, onSaveMethod, payoutCoins, setPayoutC
 }
 
 function PayoutHistory({ payouts }) {
+  const { t } = useT();
   if (!payouts?.length) return null;
   return (
     <div className="rounded-2xl bg-[#121217] border border-white/[0.06] p-4">
-      <h3 className="font-display font-bold text-white mb-3">Payout history</h3>
+      <h3 className="font-display font-bold text-white mb-3">{t("model.payouts.history_title", "Payout history")}</h3>
       {payouts.map((p) => (
         <div key={p.id} data-testid={`payout-${p.id}`} className="flex items-center justify-between py-2 border-b border-white/[0.04] last:border-0">
           <div>
@@ -1522,6 +1524,7 @@ function HowItWorksPanel() {
 // on mobile Safari.
 // ─────────────────────────────────────────────────────────────────────
 function MoreTabList({ unreadNotices, blockedCount, onPick, onStudio, onSupport, onLogout }) {
+  const { t } = useT();
   const Row = ({ tid, icon: Icon, label, badge, tone = "default", onClick }) => (
     <button
       data-testid={tid}
@@ -1545,18 +1548,18 @@ function MoreTabList({ unreadNotices, blockedCount, onPick, onStudio, onSupport,
 
   return (
     <div className="mt-4 space-y-2" data-testid="model-more-tab">
-      <p className="text-white/40 text-[10px] uppercase tracking-widest font-black px-1 pb-1">Activity</p>
-      <Row tid="more-notices" icon={Bell} label="Notices" badge={unreadNotices} onClick={() => onPick("notices")} />
-      <Row tid="more-gifts" icon={Gift} label="Gifts received" onClick={() => onPick("gifts")} />
-      <Row tid="more-history" icon={ClockCounterClockwise} label="Call & gift history" onClick={() => onPick("history")} />
-      <Row tid="more-blocked" icon={Prohibit} label="Blocked users" badge={blockedCount} onClick={() => onPick("blocked")} />
+      <p className="text-white/40 text-[10px] uppercase tracking-widest font-black px-1 pb-1">{t("model.more.activity", "Activity")}</p>
+      <Row tid="more-notices" icon={Bell} label={t("model.more.notices", "Notices")} badge={unreadNotices} onClick={() => onPick("notices")} />
+      <Row tid="more-gifts" icon={Gift} label={t("model.more.gifts_received", "Gifts received")} onClick={() => onPick("gifts")} />
+      <Row tid="more-history" icon={ClockCounterClockwise} label={t("model.more.history", "Call & gift history")} onClick={() => onPick("history")} />
+      <Row tid="more-blocked" icon={Prohibit} label={t("model.more.blocked_users", "Blocked users")} badge={blockedCount} onClick={() => onPick("blocked")} />
 
-      <p className="text-white/40 text-[10px] uppercase tracking-widest font-black px-1 pt-3 pb-1">Studio</p>
-      <Row tid="more-studio" icon={Camera} label="Timeline studio" onClick={onStudio} />
-      <Row tid="more-support" icon={Ticket} label="Support & tickets" onClick={onSupport} />
+      <p className="text-white/40 text-[10px] uppercase tracking-widest font-black px-1 pt-3 pb-1">{t("model.more.studio_group", "Studio")}</p>
+      <Row tid="more-studio" icon={Camera} label={t("model.more.timeline_studio", "Timeline studio")} onClick={onStudio} />
+      <Row tid="more-support" icon={Ticket} label={t("profile.support", "Support & tickets")} onClick={onSupport} />
 
-      <p className="text-white/40 text-[10px] uppercase tracking-widest font-black px-1 pt-3 pb-1">Account</p>
-      <Row tid="more-logout" icon={SignOut} label="Sign out" tone="danger" onClick={onLogout} />
+      <p className="text-white/40 text-[10px] uppercase tracking-widest font-black px-1 pt-3 pb-1">{t("model.more.account_group", "Account")}</p>
+      <Row tid="more-logout" icon={SignOut} label={t("profile.signout", "Sign out")} tone="danger" onClick={onLogout} />
     </div>
   );
 }

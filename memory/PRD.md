@@ -289,6 +289,11 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - BroadcastRoom + LiveRoom goal moved to compact pills
 - `live_kicked` immediate teardown
 
+## Recent updates (Feb 12, 2026 — iter 43 dashboard i18n sweep)
+- Added 22 new i18n keys covering the Overview stats block, Payouts method + history headings, Notices, Blocked users, and every entry in the "More" tab list.
+- Wired `useT()` into `PayoutSection`, `PayoutHistory`, `MoreTabList`, plus the Notices/Blocked tab bodies inside ModelDashboard.
+- All 15 non-English locales (Spanish, Portuguese, French, German, Italian, Russian, Turkish, Arabic, Hindi, Indonesian, Chinese, Japanese, Korean, Dutch, Polish) now translate the entire model dashboard chrome — including "Available Balance / Coins / USD ready for payout / Request payout / Calls / Minutes / Gifts / Admin Notices / Blocked users / Unblock / Payout method / Payout history / Activity / Studio / Account / Notices / Gifts received / Call & gift history / Blocked users / Timeline studio / Support & tickets / Sign out".
+
 ## Recent updates (Feb 12, 2026 — iter 42 i18n patch)
 - **Missing model UI translations added** to all 15 non-English locales: `nav.home`, `nav.latest`, `model.nav.payouts`, `model.nav.more`, `model.tab.info`, `model.tab.moments`, `model.field.display_name`, `model.field.bio`, `model.field.private_price`, `model.field.add_photo`, `model.field.photo_gallery`, `model.field.upload_hint`, `model.field.max_private`, `model.field.earn_hint`.
 - **ModelDashboard now uses `useT()`** on the profile sub-tabs (Info / Moments), the Info form labels (Display Name / Bio / Private Show Price) and the PhotoGallery subcomponent (Photo Gallery header, Add photo button, upload hint). Bottom-nav tab labels (Home / Profile / Chat / Payouts / More) already flow through `useT()` — they now find translations in every language dictionary instead of falling back to English.
