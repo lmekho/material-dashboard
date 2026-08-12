@@ -402,14 +402,13 @@ export default function LiveRoom() {
                       ? "ring-[#FF2A9D] shadow-[0_0_16px_rgba(255,42,157,0.6)]"
                       : "ring-white/25";
                   const seed = v?.id || `ph${i}`;
-                  const frameCls = v?.frame_key ? `avatar-frame frame-${v.frame_key}` : "";
                   return (
                     <motion.div
                       key={seed}
                       initial={{ scale: 0.6, opacity: 0 }}
                       animate={{ scale: 1, opacity: 1 }}
                       transition={{ delay: i * 0.06, type: "spring", stiffness: 400, damping: 20 }}
-                      className={`relative w-8 h-8 rounded-full ring-2 ${ring} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED] ${frameCls}`}
+                      className={`relative w-8 h-8 rounded-full ring-2 ${ring} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
                     >
                       <img
                         src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`}
@@ -614,7 +613,7 @@ export default function LiveRoom() {
             "0 0 0 0 rgba(255,42,157,0)",
           ],
         }}
-        transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
+        transition={{ duration: 3.2, repeat: Infinity, ease: "easeInOut" }}
         whileTap={{ scale: 0.94 }}
         className="absolute right-3 bottom-20 z-30 h-11 pl-4 pr-2 rounded-full flex items-center gap-2 text-white font-black text-sm shadow-[0_10px_28px_rgba(124,58,237,0.55)] bg-[linear-gradient(90deg,#FF2A9D_0%,#B24BF3_55%,#7C3AED_100%)]"
         title="Take private"

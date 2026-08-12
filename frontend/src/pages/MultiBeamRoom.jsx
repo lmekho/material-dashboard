@@ -15,6 +15,7 @@ import QuickTopUp from "@/components/QuickTopUp";
 import GiftEffect from "@/components/GiftEffect";
 import EntryBeamBanner from "@/components/EntryBeamBanner";
 import TopViewersDrawer from "@/components/TopViewersDrawer";
+import ConfirmDialog from "@/components/ConfirmDialog";
 
 /**
  * Multi-beam room — chromeless full-screen page.
@@ -44,6 +45,7 @@ export default function MultiBeamRoom() {
   const [flyIn, setFlyIn] = useState(null); // {key, avatar, targetRect} — newly-occupied slot animation
   const prevSlotIdsRef = useRef({});
   const [showViewers, setShowViewers] = useState(false);
+  const [confirmState, setConfirmState] = useState({ open: false });
   const [nowTick, setNowTick] = useState(Date.now()); // for client-side slot expiry
   const [banned, setBanned] = useState(null);          // set if backend banned us
   const [textMuted, setTextMuted] = useState(false);
@@ -295,21 +297,37 @@ export default function MultiBeamRoom() {
   };
 
   const claimHost = async () => {
-    if (!window.confirm("Become host of this room for 200 🪙?")) return;
-    try {
-      await api.post(`/multi_beam/rooms/${roomId}/claim`, { kind: "host" });
-      toast.success("You're the host! Camera going live now.");
-      await load();
-      if (user) setUser({ ...user, coins: (user.coins || 0) - 200 });
-    } catch (e) { toast.error(e.response?.data?.detail || "Could not become host"); }
+    setConfirmState({
+      open: true,
+      title: "Become host?",
+      message: "Take the host seat and go on-camera for 200 🪙.",
+      confirmLabel: "Become host",
+      tone: "primary",
+      onConfirm: async () => {
+        try {
+          await api.post(`/multi_beam/rooms/${roomId}/claim`, { kind: "host" });
+          toast.success("You're the host! Camera going live now.");
+          await load();
+          if (user) setUser({ ...user, coins: (user.coins || 0) - 200 });
+        } catch (e) { toast.error(e.response?.data?.detail || "Could not become host"); }
+      },
+    });
   };
   const stepDownHost = async () => {
-    if (!window.confirm("Leave the host seat?")) return;
-    try { await api.post(`/multi_beam/rooms/${roomId}/leave?kind=host`); toast.success("You're no longer the host"); }
-    catch (e) { toast.error(e.response?.data?.detail || "Failed"); return; }
-    try { await agoraRef.current?.cleanup?.(); } catch {}
-    agoraRef.current = null;
-    await load();
+    setConfirmState({
+      open: true,
+      title: "Leave the host seat?",
+      message: "Your camera will stop and the seat will open for someone else.",
+      confirmLabel: "Leave seat",
+      tone: "warning",
+      onConfirm: async () => {
+        try { await api.post(`/multi_beam/rooms/${roomId}/leave?kind=host`); toast.success("You're no longer the host"); }
+        catch (e) { toast.error(e.response?.data?.detail || "Failed"); return; }
+        try { await agoraRef.current?.cleanup?.(); } catch {}
+        agoraRef.current = null;
+        await load();
+      },
+    });
   };
   const toggleMute = async () => {
     const s = agoraRef.current;
@@ -336,19 +354,23 @@ export default function MultiBeamRoom() {
     setCamOff(!camOff);
   };
 
-  const invitePrivate = async (modelId) => {
-    if (!window.confirm(
-      "Invite this model to a private video call?\n\n" +
-      "• 40 🪙/min for the first 3 minutes\n" +
-      "• Then regular 120 🪙/min\n\n" +
-      "You'll be charged 40 🪙 now for the first minute."
-    )) return;
-    try {
-      const { data } = await api.post(`/multi_beam/rooms/${roomId}/invite_private/${modelId}`);
-      toast.success("Invite sent — jumping into the call…");
-      sessionStorage.setItem(`gm_agora_${data.call_id}`, JSON.stringify(data.agora));
-      nav(`/app/call/${data.call_id}`);
-    } catch (e) { toast.error(e.response?.data?.detail || "Failed to invite"); }
+  const invitePrivate = async (modelId, modelName) => {
+    setConfirmState({
+      open: true,
+      title: `Take ${modelName || "her"} private?`,
+      message:
+        "• 40 🪙/min for the first 3 minutes\n• Then 120 🪙/min\n\nYou'll be charged 40 🪙 now to start the call.",
+      confirmLabel: "Start private call",
+      tone: "primary",
+      onConfirm: async () => {
+        try {
+          const { data } = await api.post(`/multi_beam/rooms/${roomId}/invite_private/${modelId}`);
+          toast.success("Invite sent — jumping into the call…");
+          sessionStorage.setItem(`gm_agora_${data.call_id}`, JSON.stringify(data.agora));
+          nav(`/app/call/${data.call_id}`);
+        } catch (e) { toast.error(e.response?.data?.detail || "Failed to invite"); }
+      },
+    });
   };
 
   const doGift = async (gift) => {
@@ -471,40 +493,31 @@ export default function MultiBeamRoom() {
 
       {/* Video grid — scrollable region */}
       <div className="absolute inset-0 pt-16 pb-40 overflow-y-auto">
-        {/* Compact host + admin row */}
-        <div className="grid grid-cols-2 gap-2 p-2">
-          {[
-            { s: hostSlot, kind: "host", label: "Boss", icon: Crown, color: "from-[#F59E0B] to-[#B45309]" },
-            { s: adminSlot, kind: "admin", label: "Admin", icon: Star, color: "from-[#FF2A9D] to-[#7A1FA2]" },
-          ].map(({ s, kind, label, icon: Icon, color }) => (
+        {/* Unified 3-column grid: host + admin + 6 model tiles all same size */}
+        <div className="grid grid-cols-3 gap-2 p-2">
+          {/* Host tile */}
+          {(() => {
+            const kind = "host";
+            const label = "Boss";
+            const Icon = Crown;
+            const color = "from-[#F59E0B] to-[#B45309]";
+            const s = hostSlot;
+            return (
             <div
-              key={kind}
-              data-testid={`mb-${kind}-tile`}
-              onClick={() => kind === "admin" && s ? selectSlot(s, "admin") : null}
-              className={`h-24 rounded-2xl bg-gradient-to-b ${color} p-1.5 relative overflow-hidden ${kind === "admin" && s ? "cursor-pointer" : ""}`}
+              key="host"
+              data-testid="mb-host-tile"
+              className={`aspect-square rounded-2xl bg-gradient-to-b ${color} p-1.5 relative overflow-hidden`}
             >
               {s ? (
                 <>
                   <div ref={(el) => { if (el) tilesRef.current[kind] = el; }} className="absolute inset-0 rounded-2xl bg-black overflow-hidden" />
-                  {/* Camera-off overlay — shows occupant photo until they turn cam back on */}
-                  {((kind === "host" && isUserHost && camOff) || (s.agora_uid && camOffUids[s.agora_uid])) && (
+                  {((isUserHost && camOff) || (s.agora_uid && camOffUids[s.agora_uid])) && (
                     <div data-testid={`mb-${kind}-camoff`} className="absolute inset-0 z-10 bg-black grid place-items-center">
-                      {s.occupant?.frame_key ? (
-                        <span className={`avatar-frame frame-${s.occupant.frame_key} inline-block`} style={{ width: 56, height: 56 }}>
-                          <img
-                            src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
-                            alt=""
-                            className="rounded-full object-cover"
-                            style={{ width: 56, height: 56 }}
-                          />
-                        </span>
-                      ) : (
-                        <img
-                          src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
-                          alt=""
-                          className="w-14 h-14 rounded-full object-cover border-2 border-white/20"
-                        />
-                      )}
+                      <img
+                        src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
+                        alt=""
+                        className="w-16 h-16 rounded-full object-cover border-2 border-white/20"
+                      />
                     </div>
                   )}
                   <div className="absolute top-1 left-1 flex items-center gap-1 bg-black/70 rounded-full px-1.5 py-0.5 z-20">
@@ -515,7 +528,7 @@ export default function MultiBeamRoom() {
                     {s.occupant?.display_name || s.occupant?.name || "…"}
                   </div>
                 </>
-              ) : kind === "host" ? (
+              ) : (
                 <button data-testid="mb-claim-host" onClick={claimHost} className="absolute inset-0 grid place-items-center bg-black/40 hover:bg-black/25">
                   <div className="text-center">
                     <Crown size={22} weight="fill" className="text-white mx-auto" />
@@ -523,6 +536,45 @@ export default function MultiBeamRoom() {
                     <p className="text-white/80 text-[9px]">200 🪙</p>
                   </div>
                 </button>
+              )}
+            </div>
+            );
+          })()}
+
+          {/* Admin tile */}
+          {(() => {
+            const s = adminSlot;
+            const kind = "admin";
+            const label = "Admin";
+            const Icon = Star;
+            const color = "from-[#FF2A9D] to-[#7A1FA2]";
+            return (
+            <div
+              key="admin"
+              data-testid="mb-admin-tile"
+              onClick={() => s ? selectSlot(s, "admin") : null}
+              className={`aspect-square rounded-2xl bg-gradient-to-b ${color} p-1.5 relative overflow-hidden ${s ? "cursor-pointer" : ""}`}
+            >
+              {s ? (
+                <>
+                  <div ref={(el) => { if (el) tilesRef.current[kind] = el; }} className="absolute inset-0 rounded-2xl bg-black overflow-hidden" />
+                  {s.agora_uid && camOffUids[s.agora_uid] && (
+                    <div data-testid={`mb-${kind}-camoff`} className="absolute inset-0 z-10 bg-black grid place-items-center">
+                      <img
+                        src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
+                        alt=""
+                        className="w-16 h-16 rounded-full object-cover border-2 border-white/20"
+                      />
+                    </div>
+                  )}
+                  <div className="absolute top-1 left-1 flex items-center gap-1 bg-black/70 rounded-full px-1.5 py-0.5 z-20">
+                    <Icon size={9} weight="fill" className="text-white" />
+                    <span className="text-[9px] font-black">{label}</span>
+                  </div>
+                  <div className="absolute bottom-1 left-1 right-1 text-[10px] text-white text-center bg-black/60 rounded z-20 truncate px-1">
+                    {s.occupant?.display_name || s.occupant?.name || "…"}
+                  </div>
+                </>
               ) : (
                 <div data-testid="mb-admin-empty" className="absolute inset-0 grid place-items-center bg-black/40 text-center px-2">
                   <div>
@@ -532,11 +584,10 @@ export default function MultiBeamRoom() {
                 </div>
               )}
             </div>
-          ))}
-        </div>
+            );
+          })()}
 
-        {/* 6 model tiles */}
-        <div className="grid grid-cols-3 gap-2 p-2">
+          {/* 6 model tiles */}
           {modelSlots.map((s, i) => (
             <div
               key={i}
@@ -696,7 +747,7 @@ export default function MultiBeamRoom() {
             {selectedKind === "model" ? (
               <button
                 data-testid="mb-invite-private"
-                onClick={() => invitePrivate(selected.occupant_id)}
+                onClick={() => invitePrivate(selected.occupant_id, selected.occupant?.name || selected.occupant?.display_name)}
                 className="h-12 rounded-full bg-[#00E676] text-black font-black inline-flex flex-col items-center justify-center gap-0"
               >
                 <span className="inline-flex items-center gap-1"><VideoCamera size={16} weight="fill" /> Private call</span>
@@ -726,6 +777,15 @@ export default function MultiBeamRoom() {
         onClose={() => setShowViewers(false)}
         endpoint={`/multi_beam/rooms/${roomId}/top_viewers`}
         onSendGift={() => setShowGift(true)}
+      />
+      <ConfirmDialog
+        open={confirmState.open}
+        onClose={() => setConfirmState({ open: false })}
+        onConfirm={confirmState.onConfirm}
+        title={confirmState.title}
+        message={confirmState.message}
+        confirmLabel={confirmState.confirmLabel}
+        tone={confirmState.tone}
       />
       {/* Fly-in avatar when a slot becomes newly occupied */}
       <AnimatePresence>

@@ -8,6 +8,14 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 49 (10-item batch · unified MB grid, themed dialogs, follower live-alerts, TikTok gifts) — DONE (Feb 12 2026)
+- **MB tile grid unified**: Host + Admin + 6 model slots all render as a single 3-column `aspect-square` grid — no more `h-24` host row. Applied to both `MultiBeamRoom.jsx` and `ModelMultiBeam.jsx`.
+- **Every remaining `window.confirm` is now the themed `ConfirmDialog`**: Block model, Watch Live, Take Private (from MB), Unlock paid media, Claim Host, Step down Host. Danger/warning/primary tones with icon slots.
+- **MB viewer bubble ranked**: `mb_get_room` now ranks the top 3 avatars by weekly gift spend to any seated model (falls back to recency). Attaches active `frame_key`. Removed `avatar-frame` class from tiny 32px LiveRoom bubbles so images perfectly fill the circle.
+- **Follower live-alerts**: `model_toggle_live` now fans out both a `followed_model_live` WS event and a `send_push_to_user` push to every `db.follows` row. App-level React handler pops a tap-to-join toast with the model's avatar; on tab-hidden it also fires an OS notification.
+- **Private-call pill pulse** on LiveRoom slowed from 1.8 s → 3.2 s for a calmer glow that isn't epilepsy-inducing.
+- **Big-cat gift TikTok upgrade**: `gift-effect-bigcat` now includes a radial screen flash, camera-shake wrapper, dust puffs, paw-print streaks, and 22 floating pink butterflies/hearts drifting upward with per-particle glow — closely mimics TikTok's Lion effect.
+
 ## Feb-2026 iteration 48 (10-item regression sweep · translations · private-call chat · Guardian · themed dialogs) — DONE (Feb 12 2026)
 **Data / functional fixes**
 - **MB card viewer counter now updates** — `_mb_room_state` computes `viewer_count` from `mb_presence` rows (30-second cutoff) instead of a stale cached field. Both the room list and detail endpoints return the same real-time number.

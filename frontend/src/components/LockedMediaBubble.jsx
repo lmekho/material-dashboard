@@ -4,6 +4,7 @@ import { Lock, Coin, Play, X, CheckCircle } from "@phosphor-icons/react";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
+import ConfirmDialog from "@/components/ConfirmDialog";
 
 /**
  * Renders a paid pic/video message. Three states:
@@ -19,6 +20,7 @@ export default function LockedMediaBubble({ mediaId, isMine }) {
   const [media, setMedia] = useState(null);
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [askUnlock, setAskUnlock] = useState(false);
   const { refreshUser, refreshWallet } = useAuth();
 
   const load = async () => {
@@ -30,16 +32,18 @@ export default function LockedMediaBubble({ mediaId, isMine }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mediaId]);
 
-  const unlock = async () => {
+  const requestUnlock = () => {
     if (!media || busy) return;
-    if (!window.confirm(`Unlock this ${media.media_type} for ${media.price_coins} 🪙?`)) return;
+    setAskUnlock(true);
+  };
+  const confirmUnlock = async () => {
+    if (!media || busy) return;
     setBusy(true);
     try {
       const { data } = await api.post(`/locked_media/${mediaId}/unlock`);
       setMedia(data);
       toast.success("Unlocked!");
       refreshWallet?.(); refreshUser?.();
-      // Instantly expand so the user sees the media at full size
       setExpanded(true);
     } catch (e) {
       toast.error(e?.response?.data?.detail || "Unlock failed");
@@ -155,9 +159,10 @@ export default function LockedMediaBubble({ mediaId, isMine }) {
 
   // Locked state — buyer sees an "unlock" CTA; model sees a preview only.
   return (
+    <>
     <button
       data-testid={`locked-media-unlock-${mediaId}`}
-      onClick={unlock}
+      onClick={requestUnlock}
       disabled={busy || isMine}
       className={`relative p-3 rounded-2xl ${bgTone} shadow-lg max-w-[260px] text-left`}
     >
@@ -172,5 +177,16 @@ export default function LockedMediaBubble({ mediaId, isMine }) {
         {isMine ? `${media.price_coins} 🪙 · paid ${media.media_type}` : `Unlock for ${media.price_coins} 🪙`}
       </p>
     </button>
+    <ConfirmDialog
+      open={askUnlock}
+      onClose={() => setAskUnlock(false)}
+      onConfirm={confirmUnlock}
+      title={`Unlock this ${media.media_type}?`}
+      message={`This will deduct ${media.price_coins} 🪙 from your wallet. You'll be able to view it right away.`}
+      confirmLabel={`Unlock for ${media.price_coins} 🪙`}
+      tone="primary"
+      icon={<Lock size={26} weight="fill" />}
+    />
+    </>
   );
 }

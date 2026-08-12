@@ -74,28 +74,85 @@ export default function GiftEffect({ gift }) {
     );
   }
 
-  // ── BIG CAT PROWL (Tiger / Panther) ────────────────────────────────────
+  // ── BIG CAT PROWL (Tiger / Panther / Lion) — TikTok-style w/ butterflies + flash ─
   if (name.includes("tiger") || name.includes("panther") || name.includes("lion") || emoji === "🐅" || emoji === "🐆" || emoji === "🦁") {
     return (
       <div className="fixed inset-0 pointer-events-none z-40 grid place-items-center overflow-hidden" data-testid="gift-effect-bigcat">
+        {/* Screen flash */}
         <motion.div
-          initial={{ x: "-110vw", scale: 0.9, opacity: 0, rotate: 0 }}
-          animate={{ x: "110vw", scale: [null, 1.6, 1.2], opacity: [null, 1, 1, 0], rotate: [null, 4, -4, 0] }}
-          transition={{ duration: 2.2, ease: "easeInOut" }}
-          className="text-9xl"
-          style={{ filter: "drop-shadow(0 0 30px #F59E0B)" }}
-        >{emoji}</motion.div>
-        {/* Paw prints */}
-        {Array.from({ length: 5 }).map((_, i) => (
+          initial={{ opacity: 0 }}
+          animate={{ opacity: [0, 0.55, 0] }}
+          transition={{ duration: 0.9, times: [0, 0.35, 1] }}
+          className="absolute inset-0"
+          style={{ background: "radial-gradient(ellipse at center, #FFB800 0%, #FF2A9D 40%, transparent 70%)" }}
+        />
+        {/* Camera-shake wrapper */}
+        <motion.div
+          initial={{ x: 0, y: 0 }}
+          animate={{ x: [0, -8, 8, -6, 6, 0], y: [0, 4, -4, 2, -2, 0] }}
+          transition={{ duration: 0.9, delay: 0.4, ease: "easeInOut" }}
+          className="absolute inset-0"
+        >
           <motion.div
-            key={i}
-            initial={{ x: "-110vw", opacity: 0 }}
-            animate={{ x: `${-90 + i * 45}vw`, opacity: [0, 0.6, 0] }}
-            transition={{ duration: 2, delay: 0.1 * i }}
+            initial={{ x: "-115vw", scale: 1.4, opacity: 0, rotate: 0 }}
+            animate={{ x: "115vw", scale: [null, 2.2, 1.8], opacity: [null, 1, 1, 0], rotate: [null, 6, -6, 0] }}
+            transition={{ duration: 2.2, ease: "easeInOut" }}
+            className="absolute top-1/2 left-0 -translate-y-1/2 text-[240px] leading-none"
+            style={{ filter: "drop-shadow(0 0 40px #F59E0B) drop-shadow(0 0 80px #FF2A9D)" }}
+          >{emoji}</motion.div>
+        </motion.div>
+        {/* Dust trail */}
+        {Array.from({ length: 16 }).map((_, i) => (
+          <motion.div
+            key={`dust-${i}`}
+            initial={{ x: "-110vw", y: 0, opacity: 0, scale: 0.6 }}
+            animate={{
+              x: `${-90 + i * 12}vw`,
+              y: 40 + Math.random() * 60,
+              opacity: [0, 0.7, 0],
+              scale: [null, 1.4, 0.7],
+            }}
+            transition={{ duration: 1.6, delay: 0.15 + i * 0.05, ease: "easeOut" }}
             className="absolute text-3xl"
-            style={{ top: `${55 + (i % 2) * 6}%` }}
+            style={{ top: `${55 + (i % 3) * 5}%` }}
+          >💨</motion.div>
+        ))}
+        {/* Paw prints */}
+        {Array.from({ length: 6 }).map((_, i) => (
+          <motion.div
+            key={`paw-${i}`}
+            initial={{ x: "-110vw", opacity: 0 }}
+            animate={{ x: `${-90 + i * 40}vw`, opacity: [0, 0.8, 0] }}
+            transition={{ duration: 2, delay: 0.1 * i }}
+            className="absolute text-4xl"
+            style={{ top: `${60 + (i % 2) * 6}%` }}
           >🐾</motion.div>
         ))}
+        {/* Pink butterflies floating up (matches TikTok pink-butterfly overlay) */}
+        {Array.from({ length: 22 }).map((_, i) => {
+          const startX = Math.random() * 100;
+          const drift = -12 + Math.random() * 24;
+          const size = 20 + Math.random() * 22;
+          const emojiPick = Math.random() < 0.6 ? "🦋" : Math.random() < 0.5 ? "💗" : "✨";
+          return (
+            <motion.div
+              key={`bfly-${i}`}
+              initial={{ x: `${startX}vw`, y: "110vh", rotate: 0, opacity: 0 }}
+              animate={{
+                y: "-20vh",
+                x: [`${startX}vw`, `${startX + drift / 2}vw`, `${startX + drift}vw`],
+                rotate: [0, 10, -10, 0],
+                opacity: [0, 1, 1, 0],
+              }}
+              transition={{ duration: 2.4 + Math.random(), delay: Math.random() * 0.6, ease: "easeOut" }}
+              style={{
+                position: "absolute",
+                fontSize: size,
+                filter: "drop-shadow(0 0 10px #FF2A9D)",
+              }}
+            >{emojiPick}</motion.div>
+          );
+        })}
       </div>
     );
   }

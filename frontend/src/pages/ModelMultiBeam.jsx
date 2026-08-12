@@ -615,35 +615,23 @@ export default function ModelMultiBeam() {
         </div>
       </header>
 
-      {/* Host + Admin row (compact) */}
-      <div className="grid grid-cols-2 gap-2 p-2 pt-16">
+      {/* Unified 3-column grid: host + admin + 6 model tiles all same size */}
+      <div className="grid grid-cols-3 gap-2 p-2 pt-16">
         {[
           { s: hostSlot, kind: "host", label: "Boss", icon: Crown, color: "from-[#F59E0B] to-[#B45309]" },
           { s: adminSlot, kind: "admin", label: "Admin", icon: Star, color: "from-[#FF2A9D] to-[#7A1FA2]" },
         ].map(({ s, kind, label, icon: Icon, color }) => (
-          <div key={kind} data-testid={`mb-model-${kind}-tile`} className={`h-24 rounded-2xl bg-gradient-to-b ${color} p-1.5 relative overflow-hidden`}>
+          <div key={kind} data-testid={`mb-model-${kind}-tile`} className={`aspect-square rounded-2xl bg-gradient-to-b ${color} p-1.5 relative overflow-hidden`}>
             {s ? (
               <>
                 <div ref={(el) => { if (el) tilesRef.current[kind] = el; if (el && isSeatedAdmin && kind === "admin") localTileRef.current = el; }} className="absolute inset-0 rounded-2xl bg-black overflow-hidden" />
-                {/* Camera-off overlay — shows occupant photo until they turn cam back on */}
                 {((kind === "admin" && isSeatedAdmin && camOff) || (s.agora_uid && camOffUids[s.agora_uid])) && (
                   <div data-testid={`mb-model-${kind}-camoff`} className="absolute inset-0 z-10 bg-black grid place-items-center">
-                    {s.occupant?.frame_key ? (
-                      <span className={`avatar-frame frame-${s.occupant.frame_key} inline-block`} style={{ width: 56, height: 56 }}>
-                        <img
-                          src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
-                          alt=""
-                          className="rounded-full object-cover"
-                          style={{ width: 56, height: 56 }}
-                        />
-                      </span>
-                    ) : (
-                      <img
-                        src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
-                        alt=""
-                        className="w-14 h-14 rounded-full object-cover border-2 border-white/20"
-                      />
-                    )}
+                    <img
+                      src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
+                      alt=""
+                      className="w-16 h-16 rounded-full object-cover border-2 border-white/20"
+                    />
                   </div>
                 )}
                 <div className="absolute top-1 left-1 flex items-center gap-1 bg-black/70 rounded-full px-1.5 py-0.5 z-20">
@@ -671,10 +659,8 @@ export default function ModelMultiBeam() {
             )}
           </div>
         ))}
-      </div>
 
-      {/* 6 model tiles */}
-      <div className="grid grid-cols-3 gap-2 p-2">
+        {/* 6 model tiles inline */}
         {modelSlots.map((s, i) => {
           const isMine = isOnStage && mySlot?.slot_index === i;
           return (

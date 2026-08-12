@@ -9,6 +9,7 @@ import { motion } from "framer-motion";
 import GiftDrawer from "@/components/GiftDrawer";
 import ReportDialog from "@/components/ReportDialog";
 import ModelTimeline from "@/components/ModelTimeline";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import { toast } from "sonner";
 
 export default function ModelProfile() {
@@ -22,6 +23,7 @@ export default function ModelProfile() {
   const [followBusy, setFollowBusy] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [isBlocked, setIsBlocked] = useState(false);
+  const [confirmState, setConfirmState] = useState({ open: false });
 
   useEffect(() => {
     const lang = (typeof navigator !== "undefined" && (navigator.language || "en")).split("-")[0];
@@ -46,20 +48,28 @@ export default function ModelProfile() {
   };
 
   const toggleBlock = async () => {
-    try {
-      if (isBlocked) {
+    if (isBlocked) {
+      try {
         await api.delete(`/me/block/${modelId}`);
         setIsBlocked(false);
         toast.success(`Unblocked ${model.name}`);
-      } else {
-        if (!window.confirm(`Block ${model.name}? They won't be able to call or message you.`)) return;
-        await api.post(`/me/block/${modelId}`);
-        setIsBlocked(true);
-        toast.success(`Blocked ${model.name}`);
-      }
-    } catch (e) {
-      toast.error("Failed to update block");
+      } catch { toast.error("Failed to update block"); }
+      return;
     }
+    setConfirmState({
+      open: true,
+      title: `Block ${model.name}?`,
+      message: "They won't be able to call or message you until you unblock them.",
+      confirmLabel: "Block",
+      tone: "danger",
+      onConfirm: async () => {
+        try {
+          await api.post(`/me/block/${modelId}`);
+          setIsBlocked(true);
+          toast.success(`Blocked ${model.name}`);
+        } catch { toast.error("Failed to block"); }
+      },
+    });
   };
 
   const toggleFriend = async () => {
@@ -240,9 +250,14 @@ export default function ModelProfile() {
           data-testid="profile-call"
           onClick={() => {
             if (model.is_live) {
-              if (window.confirm(`${model.name} is broadcasting live. Join her live room to watch or take her private?`)) {
-                nav(`/app/live/${modelId}`);
-              }
+              setConfirmState({
+                open: true,
+                title: `${model.name} is LIVE right now`,
+                message: "Join her live room to watch — you can also take her private from inside.",
+                confirmLabel: "Watch Live",
+                tone: "primary",
+                onConfirm: () => nav(`/app/live/${modelId}`),
+              });
               return;
             }
             if (model.is_busy) { toast.error(`${model.name} is in another call — try again in a bit`); return; }
@@ -264,6 +279,15 @@ export default function ModelProfile() {
         targetKind="model"
         targetId={modelId}
         targetName={model.name}
+      />
+      <ConfirmDialog
+        open={confirmState.open}
+        onClose={() => setConfirmState({ open: false })}
+        onConfirm={confirmState.onConfirm}
+        title={confirmState.title}
+        message={confirmState.message}
+        confirmLabel={confirmState.confirmLabel}
+        tone={confirmState.tone}
       />
     </div>
   );

@@ -91,6 +91,28 @@ function ProtectedShell({ hideChrome = false }) {
         localStorage.removeItem("gm_token");
         window.location.href = "/login";
       }, 1500);
+    } else if (event.type === "followed_model_live") {
+      // Tap-to-join toast — one of the user's followed models just went LIVE
+      toast(
+        <div className="flex items-center gap-3">
+          <img
+            src={event.photo_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${event.model_id}`}
+            alt=""
+            className="w-10 h-10 rounded-full object-cover ring-2 ring-[#FF2A9D]"
+          />
+          <div>
+            <p className="font-black">🔴 {event.model_name} is LIVE</p>
+            <p className="text-xs opacity-70">Tap to join her live room</p>
+          </div>
+        </div>,
+        {
+          duration: 8000,
+          onClick: () => nav(`/app/live/${event.model_id}`),
+        }
+      );
+      if (document.hidden) {
+        showOsNotification(`🔴 ${event.model_name} is LIVE`, "Tap to join her live room");
+      }
     }
   });
 

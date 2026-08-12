@@ -2070,6 +2070,28 @@ async def model_toggle_live(m=Depends(current_model)):
         "model_name": m.get("name"),
         "photo_url": m.get("photo_url"),
     })
+    # Personal live-start alert to every follower — fills up the live room fast
+    if new_status:
+        follows = await db.follows.find({"model_id": m["id"]}, {"_id": 0, "user_id": 1}).to_list(5000)
+        for f in follows:
+            uid = f.get("user_id")
+            if not uid:
+                continue
+            await manager.send_to_user(uid, {
+                "type": "followed_model_live",
+                "model_id": m["id"],
+                "model_name": m.get("name"),
+                "photo_url": m.get("photo_url"),
+            })
+            try:
+                await send_push_to_user(
+                    uid,
+                    title=f"🔴 {m.get('name') or 'Your favorite'} is LIVE",
+                    body="Tap to join her live show now",
+                    data={"type": "live", "model_id": m["id"]},
+                )
+            except Exception:
+                pass
     resp = {"is_live": new_status, "is_online": updates.get("is_online", m.get("is_online", True))}
     if new_status:
         uid = int(str(uuid.uuid4().int)[:9])
@@ -4571,13 +4593,38 @@ async def mb_get_room(room_id: str, request: Request, authorization: Optional[st
             ids.append(sid)
         if len(ids) >= 6:
             break
-    avatars = []
+    # TikTok-style top viewer bubbles for MB (ranked by gifts to seated models
+    # this week, then falls back to most-recent presence). Includes frame_key
+    # so premium avatar frames render in the top-bar bubbles.
+    slot_docs = await db.multi_beam_slots.find({"room_id": room_id}, {"_id": 0, "occupant_id": 1, "kind": 1}).to_list(20)
+    model_ids = [s.get("occupant_id") for s in slot_docs if s.get("occupant_id") and s.get("kind") != "admin"]
+    ranked_ids: list = []
+    if model_ids and ids:
+        agg = await db.gifts.aggregate([
+            {"$match": {"model_id": {"$in": model_ids}, "user_id": {"$in": ids}}},
+            {"$group": {"_id": "$user_id", "total": {"$sum": "$cost"}}},
+            {"$sort": {"total": -1}},
+            {"$limit": 3},
+        ]).to_list(3)
+        ranked_ids = [r["_id"] for r in agg]
     for uid in ids:
-        u = await db.users.find_one({"id": uid}, {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1})
-        if u:
-            avatars.append(u)
-        if len(avatars) >= 2:
+        if uid not in ranked_ids:
+            ranked_ids.append(uid)
+        if len(ranked_ids) >= 3:
             break
+    ranked_ids = ranked_ids[:3]
+    avatars = []
+    for uid in ranked_ids:
+        u = await db.users.find_one({"id": uid}, {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1})
+        if not u:
+            continue
+        try:
+            cos = await _get_active_cosmetics(uid)
+            if cos.get("frame"):
+                u["frame_key"] = cos["frame"].get("asset_key")
+        except Exception:
+            pass
+        avatars.append(u)
     state["viewer_avatars"] = avatars
     # Provide Agora creds so the caller can join as audience
     uid = int(str(uuid.uuid4().int)[:9])
