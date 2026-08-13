@@ -45,6 +45,7 @@ import Store from "@/pages/Store";
 import MyBag from "@/pages/MyBag";
 import PwaInstallPrompt from "@/components/PwaInstallPrompt";
 import ModelMultiBeam from "@/pages/ModelMultiBeam";
+import useBackGuard from "@/lib/useBackGuard";
 
 function ProtectedShell({ hideChrome = false }) {
   const { user, loading } = useAuth();
@@ -53,6 +54,9 @@ function ProtectedShell({ hideChrome = false }) {
   const [modelCall, setModelCall] = useState(null);
   const ringStopRef = useRef(null);
   const { bump } = useUnread();
+  // Two-step exit: Android/browser back on nested pages sends the user to
+  // their home tab first, so they don't accidentally leave the site.
+  useBackGuard(user?.role);
 
   // Request browser notification permission once per user
   useEffect(() => {
