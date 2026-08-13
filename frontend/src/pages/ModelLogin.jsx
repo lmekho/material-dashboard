@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { motion } from "framer-motion";
@@ -11,11 +11,20 @@ import { useT } from "@/lib/i18n";
 
 export default function ModelLogin() {
   const nav = useNavigate();
-  const { setSession } = useAuth();
+  const { setSession, user, loading: authLoading } = useAuth();
   const { setLang } = useT();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // If a model is already signed in (e.g. Android back navigated here), skip
+  // straight back into the dashboard instead of showing the login form.
+  useEffect(() => {
+    if (authLoading) return;
+    if (user?.role === "model") {
+      nav(user.kyc_status !== "approved" ? "/model/onboarding" : "/model/dashboard", { replace: true });
+    }
+  }, [authLoading, user, nav]);
 
   const submit = async (e) => {
     e.preventDefault();

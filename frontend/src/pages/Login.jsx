@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
@@ -12,13 +12,22 @@ import { useT } from "@/lib/i18n";
 
 export default function Login() {
   const nav = useNavigate();
-  const { setSession } = useAuth();
+  const { setSession, user, loading: authLoading } = useAuth();
   const { setLang } = useT();
   const [mode, setMode] = useState("login"); // login|register
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // If an already-signed-in user (or model / admin) lands here (Android back
+  // navigating over the login screen), skip straight to their home.
+  useEffect(() => {
+    if (authLoading || !user) return;
+    if (user.role === "admin") nav("/admin", { replace: true });
+    else if (user.role === "model") nav(user.kyc_status !== "approved" ? "/model/onboarding" : "/model/dashboard", { replace: true });
+    else nav("/app/discover", { replace: true });
+  }, [authLoading, user, nav]);
 
   const handleEmail = async (e) => {
     e.preventDefault();
