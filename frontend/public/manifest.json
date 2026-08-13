@@ -1,0 +1,23 @@
+{
+  "name": "Mekho — Video Call & Live",
+  "short_name": "Mekho",
+  "description": "Video call and go live with your favorite models. Send gifts, chat live, and connect worldwide.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0B0B10",
+  "theme_color": "#FF2A9D",
+  "categories": ["social", "entertainment", "lifestyle"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-192-maskable.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Live", "url": "/app/live", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Discover", "url": "/app/discover", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Messages", "url": "/app/messages", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
