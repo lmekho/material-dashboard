@@ -1,0 +1,32 @@
+{
+  "summary": "Batch #3 — 3 focused fixes verified. Backend: 6/6 pytest PASS (case-insensitive login for user/model/admin with mixed-case emails all return 200; POST /model/calls/start_free returns 200 first call then 409 with detail 'Alice is busy on another call — please try again later.' on 2nd hit; after /model/calls/{id}/end 3rd start_free succeeds; MB WS event mb_slot_request carries `request` payload with id/model_id/model_name/model_photo_url/status='pending' when Mally is seated MB-Admin and Bebel posts /request_slot; legacy GET /slot_requests still returns array). Frontend: Android back-arrow logout fix verified — /login → demo login → /app/discover, browser Back navigates to about:blank (history entry replaced via {replace:true}); /model/login → mally → /model/dashboard, Back also lands on about:blank; /login handleAdmin also uses {replace:true} (code-verified). StageRequestModal (data-testid='stage-request-modal') code-verified: mounted in ModelMultiBeam L915-920, opens on WS mb_slot_request when isSeatedAdmin, accept→approveReq calls /slot_requests/{id}/approve then setPopupReq(null), decline→rejectReq POSTs /reject with reason='' (no window.prompt). Old inline slot-requests panel still renders at L753-759 with approve/reject buttons.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "verified_items": [
+    "Case-insensitive login: DEMO@gomeet.com/Demo@123 → 200; MALLY@GoMeet.com/Model@123 → 200; Admin@gomeet.com/Admin@123 → 200. server.py L969/L1045/L1981 all call .strip().lower() on email.",
+    "Model→user busy check: /api/model/calls/start_free 1st=200 with call object (status='live'); 2nd immediate=409 with detail 'Alice is busy on another call — please try again later.' (server.py L2855-2860); after /api/model/calls/{id}/end, 3rd start_free=200 again.",
+    "Android back-arrow logout fix: Login.jsx L32/L71/L83 all use nav(..., {replace: true}) — verified live for user (browser Back → about:blank) and model (Back → about:blank); admin variant code-verified identical.",
+    "StageRequestModal integration: server sends {type:'mb_slot_request', room_id, request:{id, model_id, model_name, model_photo_url, status:'pending', ...}} (server.py L5426). Frontend ModelMultiBeam L346-351 sets popupReq=ev.request only when isSeatedAdmin; modal mounted L915 with testid='stage-request-modal' + 'stage-request-accept' + 'stage-request-decline'. rejectReq (L436-443) posts reason='' — no window.prompt.",
+    "Backwards-compat: GET /api/multi_beam/rooms/{room}/slot_requests returns pending array for seated MB-Admin (200) or 403 for others — test PASS. Old inline panel (ModelMultiBeam L753-759) unchanged."
+  ],
+  "test_report_links": [
+    "/app/backend/tests/test_iteration45_batch3.py",
+    "/app/test_reports/pytest/iter45.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "StageRequestModal only handles the LATEST incoming request (setPopupReq overwrites). If a 2nd request arrives while the popup is showing the 1st, it silently replaces without user noticing. Consider a queue or increment a badge on the inline panel.",
+    "In `handleAdmin` and `handleLogin` the setSession + nav pattern is duplicated 3 times in Login.jsx — extract a small helper.",
+    "model_start_free_call busy check uses only `status: {$in:['live','ringing']}` on db.calls. If a call gets stuck 'live' due to a network drop without hitting /end, the user can be blocked indefinitely. Consider a `last_billed_at` heartbeat freshness filter (e.g., last 90s) to auto-consider a call dead."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration45_batch3.py"
+  ],
+  "success_rate": {"backend": "100% (6/6)", "frontend": "100% (live back-arrow verified for user + model; admin + modal integration verified via code review of files_of_reference)"},
+  "test_credentials": "demo@gomeet.com/Demo@123 (user); admin@gomeet.com/Admin@123 (admin); mally@gomeet.com & bebel@gomeet.com / Model@123 (approved models).",
+  "seed_data_creation": "Mally claimed MB-Admin seat in first Multi-beam room; Bebel posted 1 slot request during WS test — auto-rejected on cleanup. Free-call test made ~3 calls and ended all of them via /model/calls/{id}/end.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Reusable regression: /app/backend/tests/test_iteration45_batch3.py. Note it depends on there being at least one MB room in the seed data (there was 'multi-beam-1'). If a Mally→demo live call is stuck from a prior run, the busy test will pytest.skip — clean db.calls or wait then re-run.",
+  "rca of the issue": "N/A — all 3 fixes verified working."
+}

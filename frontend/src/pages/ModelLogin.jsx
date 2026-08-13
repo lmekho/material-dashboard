@@ -28,9 +28,9 @@ export default function ModelLogin() {
       // languages via LanguagePicker persists across sessions.
       if (data.model.language) setLang(data.model.language);
       if (data.model.kyc_status !== "approved") {
-        nav("/model/onboarding");
+        nav("/model/onboarding", { replace: true });
       } else {
-        nav("/model/dashboard");
+        nav("/model/dashboard", { replace: true });
       }
     } catch (err) {
       const msg =

@@ -29,7 +29,7 @@ export default function Login() {
       const { data } = await api.post(endpoint, payload);
       setSession(data.token, data.user);
       if (data.user?.language) setLang(data.user.language);
-      nav("/app/discover");
+      nav("/app/discover", { replace: true });
     } catch (err) {
       toast.error(explainAuthError(err), { duration: 6000 });
     } finally { setLoading(false); }
@@ -68,7 +68,7 @@ export default function Login() {
         picture: `https://api.dicebear.com/7.x/avataaars/svg?seed=${mockedEmail}`,
       });
       setSession(data.token, data.user);
-      nav("/app/discover");
+      nav("/app/discover", { replace: true });
     } catch (err) {
       toast.error(explainAuthError(err), { duration: 6000 });
     } finally { setLoading(false); }
@@ -80,7 +80,7 @@ export default function Login() {
     try {
       const { data } = await api.post("/auth/admin/login", { email, password });
       setSession(data.token, data.user);
-      nav("/admin");
+      nav("/admin", { replace: true });
     } catch (err) {
       toast.error(explainAuthError(err), { duration: 6000 });
     } finally { setLoading(false); }

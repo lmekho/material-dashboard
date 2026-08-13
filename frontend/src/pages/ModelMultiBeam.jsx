@@ -12,6 +12,7 @@ import GiftEffect from "@/components/GiftEffect";
 import EntryBeamBanner from "@/components/EntryBeamBanner";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import TopViewersDrawer from "@/components/TopViewersDrawer";
+import StageRequestModal from "@/components/StageRequestModal";
 import {
   Crown, Star, Microphone, MicrophoneSlash,
   Camera, CameraSlash, Check, X, HandWaving, SignOut, PaperPlaneRight,
@@ -41,6 +42,7 @@ export default function ModelMultiBeam() {
   const [chatText, setChatText] = useState("");
   const [pendingReq, setPendingReq] = useState(null);   // my own pending slot request
   const [adminReqs, setAdminReqs] = useState([]);       // requests visible to seated mb-admin
+  const [popupReq, setPopupReq] = useState(null);       // friendly popup for a single incoming request
   const [mySlot, setMySlot] = useState(null);           // slot doc when I'm on stage
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [muted, setMuted] = useState(false);
@@ -343,6 +345,8 @@ export default function ModelMultiBeam() {
     }
     if (ev.type === "mb_slot_request" && ev.room_id === roomId && isSeatedAdmin) {
       loadAdminRequests();
+      // Show the friendly popup for THIS incoming request
+      if (ev.request) setPopupReq(ev.request);
       return;
     }
     if (ev.type === "mb_kicked" && ev.room_id === roomId) {
@@ -426,15 +430,15 @@ export default function ModelMultiBeam() {
       toast.success(`Approved ${r.model_name}`);
       loadAdminRequests();
       loadRoom();
+      setPopupReq((p) => (p && p.id === r.id ? null : p));
     } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
   };
   const rejectReq = async (r) => {
-    const reason = window.prompt("Reason (optional):", "");
-    if (reason === null) return;
     try {
-      await api.post(`/multi_beam/rooms/${roomId}/slot_requests/${r.id}/reject`, { reason });
+      await api.post(`/multi_beam/rooms/${roomId}/slot_requests/${r.id}/reject`, { reason: "" });
       toast.success("Request declined");
       loadAdminRequests();
+      setPopupReq((p) => (p && p.id === r.id ? null : p));
     } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
   };
 
@@ -907,6 +911,12 @@ export default function ModelMultiBeam() {
         message={confirmState.message}
         confirmLabel={confirmState.confirmLabel}
         tone={confirmState.tone}
+      />
+      <StageRequestModal
+        open={!!popupReq}
+        request={popupReq}
+        onAccept={(r) => approveReq(r)}
+        onDecline={(r) => rejectReq(r)}
       />
       {/* Fly-in avatar when a slot becomes newly occupied (stage approval, join) */}
       <AnimatePresence>

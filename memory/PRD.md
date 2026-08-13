@@ -8,6 +8,12 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 50 (Busy check · back-arrow logout · stage-request popup · case-insensitive email) — DONE (Feb 12 2026)
+- **Model→user call blocked when busy**: `/api/model/calls/start_free` now short-circuits with HTTP 409 "{name} is busy on another call — please try again later." when the target user has an active call. Freshness filter (`last_billed_at` within 90 s) auto-recovers from network-dropped calls so nobody gets stuck busy forever.
+- **Android back-arrow no longer signs out**: All post-login `nav(...)` calls in `Login.jsx`, `ModelLogin.jsx`, and admin flow now use `{ replace: true }`, so pressing the browser/system Back from the app root doesn't return to the login screen.
+- **MB-Admin friendly stage-request popup**: New `StageRequestModal` component with the requesting model's avatar + name + green "Bring her up" / neutral "Decline" buttons, opens automatically on WS `mb_slot_request` events. `rejectReq` no longer uses `window.prompt`.
+- **Case-insensitive email login**: user, model, and admin login endpoints all `.strip().lower()` the email before DB lookup so `Bebel@gomeet.com` matches the stored `bebel@gomeet.com`.
+
 ## Feb-2026 iteration 49 (10-item batch · unified MB grid, themed dialogs, follower live-alerts, TikTok gifts) — DONE (Feb 12 2026)
 - **MB tile grid unified**: Host + Admin + 6 model slots all render as a single 3-column `aspect-square` grid — no more `h-24` host row. Applied to both `MultiBeamRoom.jsx` and `ModelMultiBeam.jsx`.
 - **Every remaining `window.confirm` is now the themed `ConfirmDialog`**: Block model, Watch Live, Take Private (from MB), Unlock paid media, Claim Host, Step down Host. Danger/warning/primary tones with icon slots.

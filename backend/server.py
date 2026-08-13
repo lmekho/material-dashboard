@@ -2850,6 +2850,20 @@ async def model_start_free_call(body: dict, m=Depends(current_model)):
     user = await db.users.find_one({"id": user_id})
     if not user:
         raise HTTPException(404, "User not found")
+    # Block model→user call if the user is already in a live call, so the fan
+    # doesn't get two rings at once. To avoid getting stuck on network-dropped
+    # calls, require a `last_billed_at` heartbeat within the last 90 s.
+    stale_before = int(time.time()) - 90
+    busy = await db.calls.find_one({
+        "user_id": user_id,
+        "status": {"$in": ["live", "ringing"]},
+        "$or": [
+            {"last_billed_at": {"$gte": stale_before}},
+            {"last_billed_at": {"$exists": False}, "started_at_ts": {"$gte": stale_before}},
+        ],
+    })
+    if busy:
+        raise HTTPException(409, f"{user.get('display_name') or 'This user'} is busy on another call — please try again later.")
     call = {
         "id": str(uuid.uuid4()),
         "user_id": user_id,
