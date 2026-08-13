@@ -966,7 +966,7 @@ async def login(body: LoginIn, request: Request):
     block = await is_ip_blocked(ip, geo.get("asn"))
     if block:
         raise HTTPException(403, f"Access denied · IP blocked ({block.get('reason') or 'security policy'})")
-    user = await db.users.find_one({"email": body.email})
+    user = await db.users.find_one({"email": (body.email or "").strip().lower()})
     if not user or not verify_pw(body.password, user.get("password_hash", "")):
         raise HTTPException(401, "Invalid credentials")
     if user.get("role") == "admin":
@@ -1042,7 +1042,7 @@ async def admin_login(body: AdminLoginIn, request: Request):
     block = await is_ip_blocked(ip, geo.get("asn"))
     if block:
         raise HTTPException(403, f"Access denied · IP blocked ({block.get('reason') or 'security policy'})")
-    user = await db.users.find_one({"email": body.email, "role": "admin"})
+    user = await db.users.find_one({"email": (body.email or "").strip().lower(), "role": "admin"})
     if not user or not verify_pw(body.password, user.get("password_hash", "")):
         raise HTTPException(401, "Invalid admin credentials")
     token = sign_token({"sub": user["id"], "role": "admin"})
@@ -1977,7 +1977,9 @@ async def model_login(body: ModelLoginIn, request: Request):
     block = await is_ip_blocked(ip, geo.get("asn"))
     if block:
         raise HTTPException(403, f"Access denied · IP blocked ({block.get('reason') or 'security policy'})")
-    m = await db.models.find_one({"login_email": body.email})
+    # Normalize email so `Bebel@gomeet.com`, `BEBEL@gomeet.com`, and `bebel@gomeet.com` all match.
+    login_email = (body.email or "").strip().lower()
+    m = await db.models.find_one({"login_email": login_email})
     if not m or not verify_pw(body.password, m.get("password_hash", "")):
         raise HTTPException(401, "Invalid model credentials")
     if m.get("is_disabled"):
