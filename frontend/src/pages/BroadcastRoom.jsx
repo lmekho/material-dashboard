@@ -88,7 +88,7 @@ export default function BroadcastRoom() {
         const live = await hydrateState();
         if (!live) {
           toast.error("You're not broadcasting");
-          nav("/model/dashboard");
+          nav("/model/dashboard", { replace: true });
           return;
         }
         s = { ...live, model_id: myModelId };
@@ -192,7 +192,7 @@ export default function BroadcastRoom() {
         setFlying({ emoji: event.entry_effect.emoji, name: event.entry_effect.name, id: Date.now() });
         setTimeout(() => setFlying(null), 2400);
         setEntryBeam({ userName: event.user_name || "Someone", emoji: event.entry_effect.emoji, assetKey: event.entry_effect.asset_key });
-        setTimeout(() => setEntryBeam(null), 2600);
+        setTimeout(() => setEntryBeam(null), 4200);
       }
       loadViewers();
     } else if (event.type === "live_viewer_left") {
@@ -315,7 +315,10 @@ export default function BroadcastRoom() {
     try { await agoraRef.current?.cleanup?.(); } catch {}
     try { await api.post("/model/live/toggle"); } catch {}
     toast.success(`Broadcast ended · +${earnings} coins earned`);
-    nav("/model/dashboard");
+    // replace:true so the ended live route is REMOVED from history —
+    // otherwise Android/back from a subsequent chat re-opens the closed
+    // live room (reported bug from Msg 1019).
+    nav("/model/dashboard", { replace: true });
   };
 
   const sendText = async () => {

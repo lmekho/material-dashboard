@@ -2195,12 +2195,19 @@ async def live_top_viewers(model_id: str, period: str = "all", user=Depends(curr
     ).to_list(200)
     rows = []
     for d in docs:
-        rows.append({
+        row = {
             "id": d["id"],
             "display_name": d.get("display_name") or "Anon",
             "avatar_url": d.get("avatar_url"),
             "gift_coins": totals.get(d["id"], 0),
-        })
+        }
+        try:
+            cos = await _get_active_cosmetics(d["id"])
+            if cos.get("frame"):
+                row["frame_key"] = cos["frame"].get("asset_key")
+        except Exception:
+            pass
+        rows.append(row)
     rows.sort(key=lambda r: r["gift_coins"], reverse=True)
     return {"viewers": rows[:50], "period": period}
 
@@ -4762,7 +4769,12 @@ async def mb_leave_viewer(room_id: str, body: MBHeartbeatIn):
 async def mb_top_viewers(room_id: str, period: str = "all"):
     """TikTok-style ranked viewers for a multi-beam room. Ranks by gift spend to
     any of the model occupants currently seated in the room. `period=weekly`
-    scopes to the current week (Guardian leaderboard)."""
+    scopes to the current week (Guardian leaderboard).
+
+    Bug fix (iter-51): also includes every MODEL currently seated on stage
+    (host + models, excluding the admin) so the seated MB Admin can moderate
+    them (mute / ban session) directly from the viewer-ranking drawer.
+    """
     room = await db.multi_beam_rooms.find_one({"id": room_id}, {"_id": 0})
     if not room:
         raise HTTPException(404, "Room not found")
@@ -4772,38 +4784,78 @@ async def mb_top_viewers(room_id: str, period: str = "all"):
         {"_id": 0, "subject_id": 1},
     ).to_list(500)
     viewer_ids = list({r.get("subject_id") for r in rows if r.get("subject_id")})
-    if not viewer_ids:
-        return {"viewers": [], "period": period}
     slot_docs = await db.multi_beam_slots.find({"room_id": room_id}, {"_id": 0, "occupant_id": 1, "kind": 1}).to_list(20)
-    model_ids = [s.get("occupant_id") for s in slot_docs if s.get("occupant_id") and s.get("kind") != "admin"]
-    agg_match = {"user_id": {"$in": viewer_ids}}
-    if model_ids:
-        agg_match["model_id"] = {"$in": model_ids}
-    if period == "weekly":
-        now = datetime.now(timezone.utc)
-        start_of_week = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
-        agg_match["created_at"] = {"$gte": start_of_week.isoformat()}
-    agg = await db.gifts.aggregate([
-        {"$match": agg_match},
-        {"$group": {"_id": "$user_id", "total": {"$sum": "$cost"}}},
-        {"$sort": {"total": -1}},
-    ]).to_list(200)
-    totals = {r["_id"]: int(r["total"]) for r in agg}
-    docs = await db.users.find(
-        {"id": {"$in": viewer_ids}},
-        {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1}
-    ).to_list(500)
-    rows_out = [
-        {
-            "id": d["id"],
-            "display_name": d.get("display_name") or "Anon",
-            "avatar_url": d.get("avatar_url"),
-            "gift_coins": totals.get(d["id"], 0),
-        }
-        for d in docs
-    ]
-    rows_out.sort(key=lambda r: r["gift_coins"], reverse=True)
-    return {"viewers": rows_out[:50], "period": period}
+    # Models seated on stage (host + regular models, NOT the admin) — included
+    # in the ranking rows so the seated MB admin can moderate them, AND used
+    # as the target-model filter for gift totals.
+    stage_model_ids = [s.get("occupant_id") for s in slot_docs if s.get("occupant_id") and s.get("kind") != "admin"]
+
+    if not viewer_ids and not stage_model_ids:
+        return {"viewers": [], "period": period}
+
+    # Gift totals aggregated once — only over the current viewer set (users).
+    totals: dict[str, int] = {}
+    if viewer_ids:
+        agg_match = {"user_id": {"$in": viewer_ids}}
+        if stage_model_ids:
+            agg_match["model_id"] = {"$in": stage_model_ids}
+        if period == "weekly":
+            now = datetime.now(timezone.utc)
+            start_of_week = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+            agg_match["created_at"] = {"$gte": start_of_week.isoformat()}
+        agg = await db.gifts.aggregate([
+            {"$match": agg_match},
+            {"$group": {"_id": "$user_id", "total": {"$sum": "$cost"}}},
+            {"$sort": {"total": -1}},
+        ]).to_list(200)
+        totals = {r["_id"]: int(r["total"]) for r in agg}
+
+    rows_out: list = []
+    if viewer_ids:
+        user_docs = await db.users.find(
+            {"id": {"$in": viewer_ids}},
+            {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1}
+        ).to_list(500)
+        rows_out.extend([
+            {
+                "id": d["id"],
+                "display_name": d.get("display_name") or "Anon",
+                "avatar_url": d.get("avatar_url"),
+                "gift_coins": totals.get(d["id"], 0),
+                "kind": "user",
+            }
+            for d in user_docs
+        ])
+    if stage_model_ids:
+        model_docs = await db.models.find(
+            {"id": {"$in": stage_model_ids}},
+            {"_id": 0, "id": 1, "name": 1, "photo_url": 1}
+        ).to_list(20)
+        rows_out.extend([
+            {
+                "id": d["id"],
+                "display_name": d.get("name") or "Model",
+                "avatar_url": d.get("photo_url"),
+                "gift_coins": 0,
+                "kind": "model",
+                "on_stage": True,
+            }
+            for d in model_docs
+        ])
+
+    # Frame_key hydration (only for users — models don't equip cosmetic frames)
+    for r in rows_out:
+        if r.get("kind") != "user":
+            continue
+        try:
+            cos = await _get_active_cosmetics(r["id"])
+            if cos.get("frame"):
+                r["frame_key"] = cos["frame"].get("asset_key")
+        except Exception:
+            pass
+
+    rows_out.sort(key=lambda r: (0 if r.get("on_stage") else 1, -r["gift_coins"]))
+    return {"viewers": rows_out[:60], "period": period}
 
 
 @api.get("/multi_beam/rooms/{room_id}/viewers")

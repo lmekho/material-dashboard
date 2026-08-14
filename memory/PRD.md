@@ -8,6 +8,17 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 52 (10-bug batch: chat nav + MB moderation + entry animation + gift wiring) — DONE (Feb 14 2026)
+- **Chat back navigation**: Chat header arrow (data-testid=chat-back) now `nav('/app/discover',{replace:true})` (home tab); hardware back on `/app/chat/*` routes to `/app/messages` (chat list) via `useBackGuard`.
+- **BroadcastRoom nav-stack fix**: `endBroadcast` and unauthorized fallback now `nav('/model/dashboard',{replace:true})` so pressing back from a subsequent chat doesn't reopen the closed live room.
+- **MB Admin can now see seated models in viewer ranking + moderate**: `/api/multi_beam/rooms/{room_id}/top_viewers` includes seated non-admin models with `kind='model' + on_stage=True` so the MB admin's TopViewersDrawer surfaces them.
+- **Send Gift from MB Viewer Ranking wired**: `MultiBeamRoom.onSendGift` auto-selects first seated model (host → then first model slot → then admin slot) so the gift picker opens with a valid recipient. Falls back to a friendly toast when nobody is on stage.
+- **Entry animation slowed**: `EntryBeamBanner` spring softened to `stiffness:35, damping:16`; MB `flyIn` duration bumped `0.85s→1.4s`; entry beam auto-hide bumped `2600ms→4200ms` across all 4 rooms (LiveRoom, BroadcastRoom, MultiBeamRoom, ModelMultiBeam).
+- **Avatar frames in Viewer Ranking rows**: `TopViewersDrawer` now wraps each row avatar in `avatar-frame frame-<key>` when the viewer has one; backend `/multi_beam/rooms/{id}/top_viewers` + `/live/{id}/top_viewers` hydrate `frame_key` per row.
+- **On-stage badge**: Model rows in ranking show a pink `ON STAGE` pill.
+- **Verified** — iteration_47.json → backend 4/4 PASS + frontend nav flows PASS. Build compiles cleanly.
+
+
 ## Feb-2026 iteration 51 (Private-call themed popup · avatar frames on bubbles · unmute · first-viewer MB avatar · chat scroll · security patch) — DONE (Feb 14 2026)
 - **Themed "Take Private" confirmation** — New `PrivateCallConfirm.jsx` component replaces the generic ConfirmDialog for the Live-room Private CTA. Pink→purple gradient hero with model avatar, pulsing halo, floating hearts backdrop, itemized price rows (entry + per-min), total pill and gradient "Start private · N 🪙" button. Test IDs: `private-confirm-dialog` / `-per-min` / `-total` / `-cancel` / `-ok`.
 - **Avatar frames render on top-bar bubbles** — LiveRoom, MultiBeamRoom, and ModelMultiBeam viewer bubbles now conditionally wrap in `avatar-frame frame-<key>` when the viewer has an equipped frame; falls back to the ranked-color ring when no frame is present.

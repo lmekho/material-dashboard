@@ -142,7 +142,7 @@ export default function MultiBeamRoom() {
           const el = tilesRef.current[tileKey];
           const rect = el?.getBoundingClientRect?.();
           if (rect) setFlyIn({ key: `${key}-${s.occupant.id}-${Date.now()}`, avatar, targetRect: rect });
-          setTimeout(() => setFlyIn(null), 900);
+          setTimeout(() => setFlyIn(null), 1500);
         }, 50);
       }
     }
@@ -282,7 +282,7 @@ export default function MultiBeamRoom() {
       setTimeout(() => setFlyingGift(null), 2400);
       // Iter-28: TikTok-style beam banner
       setEntryBeam({ userName: ev.user_name || "Someone", emoji: ev.emoji, assetKey: ev.asset_key });
-      setTimeout(() => setEntryBeam(null), 2600);
+      setTimeout(() => setEntryBeam(null), 4200);
       return;
     }
     if (!ev.type.startsWith("mb_")) return;
@@ -779,7 +779,25 @@ export default function MultiBeamRoom() {
         open={showViewers}
         onClose={() => setShowViewers(false)}
         endpoint={`/multi_beam/rooms/${roomId}/top_viewers`}
-        onSendGift={() => setShowGift(true)}
+        onSendGift={() => {
+          // Auto-select the first seated model so Gift from viewer-ranking
+          // has a recipient (bug from Msg 1019: send gift silently failed
+          // because `selected` was null). Prefers host → then first model slot.
+          if (!selected) {
+            const target =
+              (hostSlot?.occupant_id ? hostSlot : null) ||
+              modelSlots.find((s) => s?.occupant_id) ||
+              (adminSlot?.occupant_id ? adminSlot : null);
+            if (target) {
+              setSelected(target);
+              setSelectedKind(target.kind);
+            } else {
+              toast.info("No one on stage yet — invite a model first!");
+              return;
+            }
+          }
+          setShowGift(true);
+        }}
       />
       <ConfirmDialog
         open={confirmState.open}
@@ -814,7 +832,7 @@ export default function MultiBeamRoom() {
               opacity: 1, scale: 1, rotate: 720,
             }}
             exit={{ opacity: 0, scale: 0.6 }}
-            transition={{ duration: 0.85, ease: [0.34, 1.56, 0.64, 1] }}
+            transition={{ duration: 1.4, ease: [0.34, 1.56, 0.64, 1] }}
             style={{ boxShadow: "0 0 40px rgba(255,42,157,0.9), 0 0 80px rgba(245,158,11,0.6)", border: "3px solid #FF2A9D" }}
           />
         )}

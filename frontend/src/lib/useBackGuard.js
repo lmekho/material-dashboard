@@ -12,8 +12,12 @@ import { useLocation, useNavigate } from "react-router-dom";
 const USER_HOME = "/app/discover";
 const MODEL_HOME = "/model/dashboard";
 const ADMIN_HOME = "/admin";
+const USER_MESSAGES = "/app/messages";
 
 function homeFor(role, pathname) {
+  // When inside a chat THREAD (user side), back returns to the Chat tab list —
+  // NOT the home tab. This matches iOS/Instagram back semantics.
+  if (pathname.startsWith("/app/chat/")) return USER_MESSAGES;
   if (pathname.startsWith("/model")) return MODEL_HOME;
   if (pathname.startsWith("/admin")) return ADMIN_HOME;
   if (role === "model") return MODEL_HOME;

@@ -122,18 +122,35 @@ export default function TopViewersDrawer({ open, onClose, modelId, endpoint, onS
                     >
                       {i + 1}
                     </span>
-                    <img
-                      src={
-                        v.avatar_url ||
-                        `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.id}`
-                      }
-                      alt=""
-                      className="w-12 h-12 rounded-full object-cover ring-2 ring-neutral-100"
-                      onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.id}`; }}
-                    />
+                    {v.frame_key ? (
+                      <span
+                        className={`avatar-frame frame-${v.frame_key} inline-block`}
+                        style={{ width: 48, height: 48 }}
+                      >
+                        <img
+                          src={v.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.id}`}
+                          alt=""
+                          className="rounded-full object-cover"
+                          style={{ width: 48, height: 48 }}
+                          onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.id}`; }}
+                        />
+                      </span>
+                    ) : (
+                      <img
+                        src={v.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.id}`}
+                        alt=""
+                        className="w-12 h-12 rounded-full object-cover ring-2 ring-neutral-100"
+                        onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.id}`; }}
+                      />
+                    )}
                     <div className="flex-1 min-w-0">
                       <p className="font-black text-neutral-900 truncate">
                         {v.display_name}
+                        {v.on_stage && (
+                          <span className="ml-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-black bg-[#FF2A9D] text-white uppercase tracking-wide">
+                            On stage
+                          </span>
+                        )}
                       </p>
                       <div className="flex items-center gap-1.5 mt-0.5">
                         <span

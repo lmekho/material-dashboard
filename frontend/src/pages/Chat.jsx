@@ -137,7 +137,13 @@ export default function Chat() {
     <div className="fixed inset-0 max-w-[480px] mx-auto flex flex-col bg-[#050507]">
       {/* Header */}
       <header className="glass px-3 py-3 flex items-center gap-2 z-10">
-        <button data-testid="chat-back" onClick={() => nav(-1)} className="w-9 h-9 grid place-items-center rounded-full hover:bg-white/10">
+        <button
+          data-testid="chat-back"
+          onClick={() => nav("/app/discover", { replace: true })}
+          className="w-9 h-9 grid place-items-center rounded-full hover:bg-white/10"
+          aria-label="Back to home"
+          title="Home"
+        >
           <ArrowLeft size={20} className="text-white" />
         </button>
         <img src={thread.model.photo_url} alt={thread.model.name} className={`w-10 h-10 rounded-full object-cover ring-2 ${thread.model.is_online ? "ring-[#00E676]/70" : "ring-white/20"}`} />

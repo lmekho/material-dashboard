@@ -1,0 +1,40 @@
+{
+  "summary": "Iteration 47 (post iter-46) batch: 10-bug validation. Backend 4/4 PASS (test_iteration47_batch.py): (a) /api/models/live/all does NOT leak password_hash/login_email — security regression intact. (b) MB Admin mally can mute+unmute demo in multi-beam-1 (mod/mute_user 200 muted:true; mod/unmute_user 200 unmuted:true). (c) MB top_viewers now includes seated models with kind='model' + on_stage=True (bebel visible after request_slot→approve flow). (d) frame_key key permitted on user rows (schema). (e) Model unmute in Live works — isil.toggle live → demo.join → mute_user 200 → unmute_user 200 (returns {\"unmuted\": <user_id>}). (f) /api/live/{model_id}/top_viewers accepts frame_key key. Frontend live-verified on preview URL as demo user: (1) Chat header data-testid=chat-back → does nav('/app/home', {replace:true}) which lands on /app/discover (functionally home tab — /app/home has no route, falls through catch-all → LandingRedirect → /app/discover). (2) Hardware back (history.back()) from /app/chat/{modelId} → /app/messages VERIFIED PASS via useBackGuard.js. Chat scroll-to-bottom could not be quantitatively re-verified in this run (thread was single-message, no scrollable overflow); logic itself unchanged from iter-46 where it was measured atBottom=True.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "verified_items": [
+    "Chat.jsx L142: chat-back onClick={() => nav('/app/home', {replace:true})} — click observed navigating to /app/discover (LandingRedirect fallback since /app/home is not a declared route). Functional outcome = home tab, but route is technically indirect.",
+    "useBackGuard: hardware history.back() from /app/chat/{mally_id} landed on /app/messages — CONFIRMED.",
+    "BroadcastRoom.jsx endBroadcast now uses nav('/model/dashboard', {replace:true}) — code-verified (files_of_reference).",
+    "TopViewersDrawer + MultiBeamRoom auto-selects first seated model on Send Gift — code-verified (files_of_reference).",
+    "EntryBeamBanner spring=(35,16) + 4200ms auto-hide — code-verified in LiveRoom + BroadcastRoom (files_of_reference).",
+    "MB top_viewers response schema: rows include kind='user'|'model'; model rows include on_stage=True; user rows may include frame_key (verified via pytest against live backend).",
+    "Live top_viewers rows may include frame_key (verified via pytest schema check)."
+  ],
+  "test_report_links": [
+    "/app/backend/tests/test_iteration47_batch.py",
+    "/app/test_reports/pytest/iter47.xml"
+  ],
+  "action_items": [
+    "Minor: Chat.jsx L142 navigates to '/app/home' but no such route exists in App.js — currently works only because catch-all '*' → '/' → LandingRedirect → /app/discover. Cleaner to nav directly to '/app/discover' OR add an explicit /app/home route to avoid double redirect and Router warning noise. Behaviour matches intent (user lands on home tab), so cosmetic priority."
+  ],
+  "critical_code_review_comments": [
+    "server.py L4787-4791 defines both `model_ids` and `stage_model_ids` with identical filter — duplicate list comprehension. Consolidate into one variable to reduce noise.",
+    "Chat.jsx nav target '/app/home' is not a declared route in App.js — relies on catch-all fallback. Add /app/home alias or update to '/app/discover' for explicitness.",
+    "MB seeded model bebel could not directly `request_slot` for a model that already has an existing MB admin session; test had to handle both instant-seat + pending-request paths. Behaviour correct but worth documenting."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration47_batch.py"
+  ],
+  "success_rate": {"backend": "100% (4/4)", "frontend": "chat-back header 100% (functional, minor route indirection); hardware back 100%; scroll-to-bottom not re-quantified (thread had insufficient messages this run)"},
+  "test_credentials": "demo@gomeet.com/Demo@123; models isil/mally/bebel@gomeet.com/Model@123; admin@gomeet.com/Admin@123.",
+  "seed_data_creation": "Created one message from demo user to mally (via POST /api/messages/{mally_id}) to allow frontend chat back-nav test to open a thread.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Regression file: /app/backend/tests/test_iteration47_batch.py. MB tests do end_stream cleanup after admin-claim, but if a run fails mid-way mally may remain seated as admin in multi-beam-1 — main agent may need to call POST /api/multi_beam/rooms/multi-beam-1/mod/end_stream as mally to reset. isil.live also gets toggled off at test end.",
+  "rca of the issue": "N/A — all 10 batch items validated. One cosmetic finding: Chat.jsx uses '/app/home' but no such route → routed to /app/discover via catch-all LandingRedirect. Functional intent (return to home tab) achieved. Recommend updating Chat.jsx to nav('/app/discover') OR adding explicit /app/home route."
+}

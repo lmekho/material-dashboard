@@ -129,7 +129,7 @@ export default function LiveRoom() {
           emoji: event.entry_effect.emoji,
           assetKey: event.entry_effect.asset_key,
         });
-        setTimeout(() => setEntryBeam(null), 2600);
+        setTimeout(() => setEntryBeam(null), 4200);
       }
     } else if (event.type === "live_viewer_left") {
       if (typeof event.viewer_count === "number") setViewerCount(event.viewer_count);
