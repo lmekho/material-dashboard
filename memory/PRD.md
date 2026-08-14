@@ -8,6 +8,15 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 51 (Private-call themed popup · avatar frames on bubbles · unmute · first-viewer MB avatar · chat scroll · security patch) — DONE (Feb 14 2026)
+- **Themed "Take Private" confirmation** — New `PrivateCallConfirm.jsx` component replaces the generic ConfirmDialog for the Live-room Private CTA. Pink→purple gradient hero with model avatar, pulsing halo, floating hearts backdrop, itemized price rows (entry + per-min), total pill and gradient "Start private · N 🪙" button. Test IDs: `private-confirm-dialog` / `-per-min` / `-total` / `-cancel` / `-ok`.
+- **Avatar frames render on top-bar bubbles** — LiveRoom, MultiBeamRoom, and ModelMultiBeam viewer bubbles now conditionally wrap in `avatar-frame frame-<key>` when the viewer has an equipped frame; falls back to the ranked-color ring when no frame is present.
+- **BroadcastRoom "Manage viewers" gains Unmute** — New `unmuteViewer` handler POSTs to `/api/model/live/unmute_user/{uid}`; drawer now shows Mute + Unmute + Ban buttons per row (data-testids `mute-viewer-{id}`, `unmute-viewer-{id}`, `ban-viewer-{id}`).
+- **First joining MB viewer avatar updates instantly** — Refactored `_mb_viewer_bubbles(room_id)` shared helper is reused by `mb_get_room`, `mb_heartbeat`, and `mb_leave_viewer` so every `mb_viewer_count` WS event now carries a fresh `viewer_avatars` payload. ModelMultiBeam + MultiBeamRoom merge it into `room` state so the model side updates on the FIRST user join.
+- **Chat auto-scroll to bottom on thread open** — Both `Chat.jsx` (user) and `ModelMessagesTab.jsx` (model) now scroll via `requestAnimationFrame` (double-nested to guarantee post-commit) and a `useEffect` on `messages.length`. Covers first open, incoming WS, and optimistic-send cases.
+- **Security patch (from iter-46 code-review finding)** — `GET /api/models/live/all`, `GET /api/models`, `GET /api/models/{id}`, `GET /api/live/sessions`, and `/models/super_new_stars` now project out `password_hash`, `login_email`, and `kyc_docs`. These sensitive fields were being returned to any authenticated user.
+
+
 ## Feb-2026 iteration 50 (Busy check · back-arrow logout · stage-request popup · case-insensitive email) — DONE (Feb 12 2026)
 - **Model→user call blocked when busy**: `/api/model/calls/start_free` now short-circuits with HTTP 409 "{name} is busy on another call — please try again later." when the target user has an active call. Freshness filter (`last_billed_at` within 90 s) auto-recovers from network-dropped calls so nobody gets stuck busy forever.
 - **Android back-arrow no longer signs out**: All post-login `nav(...)` calls in `Login.jsx`, `ModelLogin.jsx`, and admin flow now use `{ replace: true }`, so pressing the browser/system Back from the app root doesn't return to the login screen.

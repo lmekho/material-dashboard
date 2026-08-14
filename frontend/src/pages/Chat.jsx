@@ -26,8 +26,17 @@ export default function Chat() {
   const { refresh: refreshUnread } = useUnread();
 
   const loadTokenRef = useRef(0);
-  const scrollToBottom = () => {
-    setTimeout(() => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }), 50);
+  const scrollToBottom = (smooth = true) => {
+    // Use rAF so we scroll AFTER React has committed the new messages to the DOM.
+    // A raw setTimeout can fire before the layout has grown to include the new
+    // messages, which leaves the pane stuck near the top on first open.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const el = scrollRef.current;
+        if (!el) return;
+        el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+      });
+    });
   };
 
   const load = useCallback(async () => {
@@ -38,7 +47,6 @@ export default function Chat() {
     // (this was flashing user messages that had just been typed).
     if (myToken !== loadTokenRef.current) return;
     setThread(data);
-    scrollToBottom();
     refreshUnread?.();
   }, [modelId, refreshUnread]);
 
@@ -46,6 +54,12 @@ export default function Chat() {
     load();
     api.get(`/friends/${modelId}/status`).then((r) => setIsFriend(r.data.is_friend));
   }, [modelId, load]);
+
+  // Auto-scroll to bottom whenever the message count changes — covers
+  // (1) first thread open, (2) incoming WS message, (3) our own optimistic send.
+  useEffect(() => {
+    scrollToBottom(false);
+  }, [thread.messages?.length]);
 
   // Real-time: reload thread when THIS model sends us a new message or the
   // model's own presence/busy state changes. We deliberately require

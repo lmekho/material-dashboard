@@ -27,6 +27,16 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
   const threadTokenRef = useRef(0);
   const unreadAdmin = adminMessages.filter((m) => !m.read).length;
 
+  const scrollToBottom = (smooth = false) => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const el = scrollRef.current;
+        if (!el) return;
+        el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+      });
+    });
+  };
+
   const loadConversations = async () => {
     const { data } = await api.get("/model/messages");
     setConversations(data);
@@ -39,10 +49,15 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
     const { data } = await api.get(`/model/messages/${userId}`);
     if (myToken !== threadTokenRef.current) return;
     setThread(data);
-    setTimeout(() => scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight), 60);
   };
 
   useEffect(() => { loadConversations(); }, []);
+
+  // Auto-scroll whenever the active thread's message count changes
+  // (first open, incoming WS, our optimistic send).
+  useEffect(() => {
+    if (active) scrollToBottom(false);
+  }, [thread.messages?.length, active]);
 
   // React to incoming user→model messages OR user presence changes from WebSocket
   useEffect(() => {

@@ -256,7 +256,7 @@ export default function MultiBeamRoom() {
       return;
     }
     if (ev.type === "mb_viewer_count" && ev.room_id === roomId) {
-      setRoom((r) => (r ? { ...r, viewer_count: ev.viewer_count } : r));
+      setRoom((r) => (r ? { ...r, viewer_count: ev.viewer_count, viewer_avatars: Array.isArray(ev.viewer_avatars) ? ev.viewer_avatars : r.viewer_avatars } : r));
       return;
     }
     if (ev.type === "mb_cam_state" && ev.room_id === roomId) {
@@ -461,15 +461,16 @@ export default function MultiBeamRoom() {
                       ? "ring-[#FF2A9D] shadow-[0_0_16px_rgba(255,42,157,0.6)]"
                       : "ring-white/25";
                   const seed = v?.id || `mbph${i}`;
+                  const frameKey = v?.frame_key;
                   return (
                     <div
                       key={seed}
-                      className={`relative w-8 h-8 rounded-full ring-2 ${ring} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
+                      className={`relative w-8 h-8 rounded-full ${frameKey ? `avatar-frame frame-${frameKey}` : `ring-2 ${ring}`} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
                     >
                       <img
                         src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`}
                         alt=""
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover rounded-full"
                         onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`; }}
                       />
                     </div>
@@ -493,8 +494,8 @@ export default function MultiBeamRoom() {
 
       {/* Video grid — scrollable region */}
       <div className="absolute inset-0 pt-16 pb-40 overflow-y-auto">
-        {/* Unified 3-column grid: host + admin + 6 model tiles all same size */}
-        <div className="grid grid-cols-3 gap-2 p-2">
+        {/* Host + Admin row (2 tiles above the model grid) */}
+        <div className="grid grid-cols-2 gap-2 p-2 pb-0">
           {/* Host tile */}
           {(() => {
             const kind = "host";
@@ -588,6 +589,8 @@ export default function MultiBeamRoom() {
           })()}
 
           {/* 6 model tiles */}
+        </div>
+        <div className="grid grid-cols-3 gap-2 p-2">
           {modelSlots.map((s, i) => (
             <div
               key={i}

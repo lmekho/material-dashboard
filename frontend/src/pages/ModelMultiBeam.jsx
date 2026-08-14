@@ -306,7 +306,7 @@ export default function ModelMultiBeam() {
       return;
     }
     if (ev.type === "mb_viewer_count" && ev.room_id === roomId) {
-      setRoom((r) => (r ? { ...r, viewer_count: ev.viewer_count } : r));
+      setRoom((r) => (r ? { ...r, viewer_count: ev.viewer_count, viewer_avatars: Array.isArray(ev.viewer_avatars) ? ev.viewer_avatars : r.viewer_avatars } : r));
       return;
     }
     if (ev.type === "mb_cam_state" && ev.room_id === roomId) {
@@ -485,6 +485,12 @@ export default function ModelMultiBeam() {
       toast.success(`Muted ${name || "user"}`);
     } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
   };
+  const unmuteUser = async (targetId, name) => {
+    try {
+      await api.post(`/multi_beam/rooms/${roomId}/mod/unmute_user/${targetId}`);
+      toast.success(`Unmuted ${name || "user"}`);
+    } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+  };
   const endStream = async () => {
     setConfirmState({
       open: true,
@@ -573,15 +579,16 @@ export default function ModelMultiBeam() {
                       ? "ring-[#FF2A9D] shadow-[0_0_16px_rgba(255,42,157,0.6)]"
                       : "ring-white/25";
                   const seed = v?.id || `mbmph${i}`;
+                  const frameKey = v?.frame_key;
                   return (
                     <div
                       key={seed}
-                      className={`relative w-8 h-8 rounded-full ring-2 ${ring} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
+                      className={`relative w-8 h-8 rounded-full ${frameKey ? `avatar-frame frame-${frameKey}` : `ring-2 ${ring}`} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
                     >
                       <img
                         src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`}
                         alt=""
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover rounded-full"
                         onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`; }}
                       />
                     </div>
@@ -619,8 +626,8 @@ export default function ModelMultiBeam() {
         </div>
       </header>
 
-      {/* Unified 3-column grid: host + admin + 6 model tiles all same size */}
-      <div className="grid grid-cols-3 gap-2 p-2 pt-16">
+      {/* Host + Admin row (2 tiles above the model grid) */}
+      <div className="grid grid-cols-2 gap-2 p-2 pt-16 pb-0">
         {[
           { s: hostSlot, kind: "host", label: "Boss", icon: Crown, color: "from-[#F59E0B] to-[#B45309]" },
           { s: adminSlot, kind: "admin", label: "Admin", icon: Star, color: "from-[#FF2A9D] to-[#7A1FA2]" },
@@ -665,6 +672,8 @@ export default function ModelMultiBeam() {
         ))}
 
         {/* 6 model tiles inline */}
+      </div>
+      <div className="grid grid-cols-3 gap-2 p-2">
         {modelSlots.map((s, i) => {
           const isMine = isOnStage && mySlot?.slot_index === i;
           return (
@@ -902,6 +911,10 @@ export default function ModelMultiBeam() {
         open={showViewers}
         onClose={() => setShowViewers(false)}
         endpoint={`/multi_beam/rooms/${roomId}/top_viewers`}
+        modMode
+        onMute={isSeatedAdmin ? (v) => muteUser(v.id, v.display_name) : undefined}
+        onUnmute={isSeatedAdmin ? (v) => unmuteUser(v.id, v.display_name) : undefined}
+        onBan={isSeatedAdmin ? (v) => banUser(v.id, v.display_name) : undefined}
       />
       <ConfirmDialog
         open={confirmState.open}

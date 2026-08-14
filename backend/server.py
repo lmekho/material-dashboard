@@ -1407,7 +1407,7 @@ async def super_new_stars(limit: int = 12):
     """Newest onboarded models — powers the 'Super New Stars' rail on Messages."""
     docs = await db.models.find(
         {"kyc_status": {"$in": ["approved", "pending", None]}},
-        {"_id": 0, "password_hash": 0},
+        {"_id": 0, "password_hash": 0, "login_email": 0, "kyc_docs": 0},
     ).sort("created_at", -1).to_list(max(limit, 1))
     return docs
 
@@ -1452,7 +1452,7 @@ async def list_models(filter: Optional[str] = None, q: Optional[str] = None, inc
             query["languages"] = {"$regex": f"^{filter}$", "$options": "i"}
     if q:
         query["name"] = {"$regex": q, "$options": "i"}
-    docs = await db.models.find(query, {"_id": 0, "password_hash": 0}).to_list(200)
+    docs = await db.models.find(query, {"_id": 0, "password_hash": 0, "login_email": 0, "kyc_docs": 0}).to_list(200)
     # Iter-32: flag models with a moment in the last 24 h so the client can
     # paint an Instagram-style story ring around their Discover card.
     day_ago = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
@@ -1470,7 +1470,7 @@ async def list_models(filter: Optional[str] = None, q: Optional[str] = None, inc
 
 @api.get("/models/{model_id}")
 async def get_model(model_id: str, lang: Optional[str] = None):
-    m = await db.models.find_one({"id": model_id}, {"_id": 0, "password_hash": 0})
+    m = await db.models.find_one({"id": model_id}, {"_id": 0, "password_hash": 0, "login_email": 0, "kyc_docs": 0})
     if not m:
         raise HTTPException(404, "Model not found")
     # Auto-translate bio + captions when `lang` differs from the model's
@@ -1533,7 +1533,12 @@ async def _bg_translate_and_cache(text: str, src: str, tgt: str, key: dict):
 
 @api.get("/models/live/all")
 async def live_models():
-    docs = await db.models.find({"is_live": True}, {"_id": 0}).to_list(100)
+    # Never expose credential fields to authenticated users. `password_hash` and
+    # `login_email` were leaking here (flagged in iter-46 code review).
+    docs = await db.models.find(
+        {"is_live": True},
+        {"_id": 0, "password_hash": 0, "login_email": 0, "kyc_docs": 0},
+    ).to_list(100)
     return docs
 
 # ---------- Admin: manage models ----------
@@ -3464,7 +3469,7 @@ async def send_message(model_id: str, body: SendMessageIn, user=Depends(current_
 # ---------- Live streams ----------
 @api.get("/live/sessions")
 async def live_sessions():
-    docs = await db.models.find({"is_live": True}, {"_id": 0, "password_hash": 0}).to_list(50)
+    docs = await db.models.find({"is_live": True}, {"_id": 0, "password_hash": 0, "login_email": 0, "kyc_docs": 0}).to_list(50)
     return docs
 
 async def _end_live_session(model_id: str, reason: str = "ended"):
@@ -4461,6 +4466,57 @@ async def _mb_room_state(room: dict):
     }
 
 
+async def _mb_viewer_bubbles(room_id: str, limit: int = 3) -> list:
+    """Compute the top viewer avatar bubbles for a Multi-beam room (ranked by
+    gift spend to any seated model this session, fallback to most recent
+    presence). Includes each viewer's active avatar `frame_key` so premium
+    frames render on the top-bar bubbles. Shared by `mb_get_room` and the
+    heartbeat/leave broadcasts so the model side updates on the FIRST join
+    without a page reload."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
+    recent_rows = await db.mb_presence.find(
+        {"room_id": room_id, "last_seen": {"$gte": cutoff}},
+        {"_id": 0, "subject_id": 1},
+    ).sort("last_seen", -1).to_list(20)
+    ids: list = []
+    for r in recent_rows:
+        sid = r.get("subject_id")
+        if sid and sid not in ids:
+            ids.append(sid)
+        if len(ids) >= 6:
+            break
+    slot_docs = await db.multi_beam_slots.find({"room_id": room_id}, {"_id": 0, "occupant_id": 1, "kind": 1}).to_list(20)
+    model_ids = [s.get("occupant_id") for s in slot_docs if s.get("occupant_id") and s.get("kind") != "admin"]
+    ranked_ids: list = []
+    if model_ids and ids:
+        agg = await db.gifts.aggregate([
+            {"$match": {"model_id": {"$in": model_ids}, "user_id": {"$in": ids}}},
+            {"$group": {"_id": "$user_id", "total": {"$sum": "$cost"}}},
+            {"$sort": {"total": -1}},
+            {"$limit": limit},
+        ]).to_list(limit)
+        ranked_ids = [r["_id"] for r in agg]
+    for uid in ids:
+        if uid not in ranked_ids:
+            ranked_ids.append(uid)
+        if len(ranked_ids) >= limit:
+            break
+    ranked_ids = ranked_ids[:limit]
+    avatars = []
+    for uid in ranked_ids:
+        u = await db.users.find_one({"id": uid}, {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1})
+        if not u:
+            continue
+        try:
+            cos = await _get_active_cosmetics(uid)
+            if cos.get("frame"):
+                u["frame_key"] = cos["frame"].get("asset_key")
+        except Exception:
+            pass
+        avatars.append(u)
+    return avatars
+
+
 async def _mb_admin_for_room(room_id: str) -> Optional[str]:
     """Return the currently-seated Multi-beam Admin's model_id for this room, or None."""
     slot = await db.multi_beam_slots.find_one({"room_id": room_id, "kind": "admin"})
@@ -4597,51 +4653,10 @@ async def mb_get_room(room_id: str, request: Request, authorization: Optional[st
     # Live viewer count = presence rows updated in the last 30 s
     cutoff = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
     state["viewer_count"] = await db.mb_presence.count_documents({"room_id": room_id, "last_seen": {"$gte": cutoff}})
-    # TikTok-style top viewer avatars for the bubble (2 most recent user-role viewers)
-    recent_rows = await db.mb_presence.find(
-        {"room_id": room_id, "last_seen": {"$gte": cutoff}},
-        {"_id": 0, "subject_id": 1},
-    ).sort("last_seen", -1).to_list(20)
-    ids = []
-    for r in recent_rows:
-        sid = r.get("subject_id")
-        if sid and sid not in ids:
-            ids.append(sid)
-        if len(ids) >= 6:
-            break
-    # TikTok-style top viewer bubbles for MB (ranked by gifts to seated models
-    # this week, then falls back to most-recent presence). Includes frame_key
-    # so premium avatar frames render in the top-bar bubbles.
-    slot_docs = await db.multi_beam_slots.find({"room_id": room_id}, {"_id": 0, "occupant_id": 1, "kind": 1}).to_list(20)
-    model_ids = [s.get("occupant_id") for s in slot_docs if s.get("occupant_id") and s.get("kind") != "admin"]
-    ranked_ids: list = []
-    if model_ids and ids:
-        agg = await db.gifts.aggregate([
-            {"$match": {"model_id": {"$in": model_ids}, "user_id": {"$in": ids}}},
-            {"$group": {"_id": "$user_id", "total": {"$sum": "$cost"}}},
-            {"$sort": {"total": -1}},
-            {"$limit": 3},
-        ]).to_list(3)
-        ranked_ids = [r["_id"] for r in agg]
-    for uid in ids:
-        if uid not in ranked_ids:
-            ranked_ids.append(uid)
-        if len(ranked_ids) >= 3:
-            break
-    ranked_ids = ranked_ids[:3]
-    avatars = []
-    for uid in ranked_ids:
-        u = await db.users.find_one({"id": uid}, {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1})
-        if not u:
-            continue
-        try:
-            cos = await _get_active_cosmetics(uid)
-            if cos.get("frame"):
-                u["frame_key"] = cos["frame"].get("asset_key")
-        except Exception:
-            pass
-        avatars.append(u)
-    state["viewer_avatars"] = avatars
+    # TikTok-style top viewer avatars for the bubble (ranked by weekly gift spend
+    # to any seated model → fallback recency). Shared helper so heartbeat +
+    # leave broadcasts stay in sync.
+    state["viewer_avatars"] = await _mb_viewer_bubbles(room_id, 3)
     # Provide Agora creds so the caller can join as audience
     uid = int(str(uuid.uuid4().int)[:9])
     state["agora"] = _mb_agora_creds(room["channel"], uid)
@@ -4684,7 +4699,8 @@ async def mb_heartbeat(room_id: str, body: MBHeartbeatIn, authorization: Optiona
     if is_new:
         cutoff = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
         count = await db.mb_presence.count_documents({"room_id": room_id, "last_seen": {"$gte": cutoff}})
-        await manager.broadcast_all({"type": "mb_viewer_count", "room_id": room_id, "viewer_count": count})
+        avatars = await _mb_viewer_bubbles(room_id, 3)
+        await manager.broadcast_all({"type": "mb_viewer_count", "room_id": room_id, "viewer_count": count, "viewer_avatars": avatars})
         # Announce the join in chat (system message) — mirrors the "X joined" toast in Live rooms
         display_name = None
         role = None
@@ -4737,7 +4753,8 @@ async def mb_leave_viewer(room_id: str, body: MBHeartbeatIn):
     if result.deleted_count:
         cutoff = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
         count = await db.mb_presence.count_documents({"room_id": room_id, "last_seen": {"$gte": cutoff}})
-        await manager.broadcast_all({"type": "mb_viewer_count", "room_id": room_id, "viewer_count": count})
+        avatars = await _mb_viewer_bubbles(room_id, 3)
+        await manager.broadcast_all({"type": "mb_viewer_count", "room_id": room_id, "viewer_count": count, "viewer_avatars": avatars})
     return {"ok": True}
 
 

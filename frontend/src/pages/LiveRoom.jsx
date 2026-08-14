@@ -14,6 +14,8 @@ import QuickTopUp from "@/components/QuickTopUp";
 import GiftEffect from "@/components/GiftEffect";
 import EntryBeamBanner from "@/components/EntryBeamBanner";
 import TopViewersDrawer from "@/components/TopViewersDrawer";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import PrivateCallConfirm from "@/components/PrivateCallConfirm";
 
 /**
  * LiveRoom (viewer). Two states:
@@ -34,6 +36,7 @@ export default function LiveRoom() {
   const [viewerCount, setViewerCount] = useState(0);
   const [viewerAvatars, setViewerAvatars] = useState([]);
   const [showTopViewers, setShowTopViewers] = useState(false);
+  const [privateConfirm, setPrivateConfirm] = useState({ open: false });
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [flying, setFlying] = useState(null);
   const [entryBeam, setEntryBeam] = useState(null); // {userName, emoji, assetKey}
@@ -402,18 +405,19 @@ export default function LiveRoom() {
                       ? "ring-[#FF2A9D] shadow-[0_0_16px_rgba(255,42,157,0.6)]"
                       : "ring-white/25";
                   const seed = v?.id || `ph${i}`;
+                  const frameKey = v?.frame_key;
                   return (
                     <motion.div
                       key={seed}
                       initial={{ scale: 0.6, opacity: 0 }}
                       animate={{ scale: 1, opacity: 1 }}
                       transition={{ delay: i * 0.06, type: "spring", stiffness: 400, damping: 20 }}
-                      className={`relative w-8 h-8 rounded-full ring-2 ${ring} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
+                      className={`relative w-8 h-8 rounded-full ${frameKey ? `avatar-frame frame-${frameKey}` : `ring-2 ${ring}`} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
                     >
                       <img
                         src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`}
                         alt=""
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover rounded-full"
                         onError={(e) => {
                           e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`;
                         }}
@@ -588,21 +592,7 @@ export default function LiveRoom() {
       {/* TikTok-style "Private" pill CTA — sits above the composer on the right */}
       <motion.button
         data-testid="live-take-private"
-        onClick={async () => {
-          const takeFee = session.model?.take_private_fee || 0;
-          const perMin = session.model?.private_price_per_min || 240;
-          const total = takeFee + perMin;
-          const desc = takeFee > 0
-            ? `Take ${session.model?.name} PRIVATE?\n\n• ${takeFee} 🪙 one-time take fee\n• Then ${perMin} 🪙 /min\n\nYou'll be charged ${total} 🪙 now to start.`
-            : `Take ${session.model?.name} PRIVATE?\n\n• ${perMin} 🪙 /min\n\nYou'll be charged ${perMin} 🪙 now for the first minute.`;
-          if (!window.confirm(desc)) return;
-          try {
-            const { data } = await api.post(`/live/${modelId}/private_request`);
-            toast.success("Taking her private…");
-            sessionStorage.setItem(`gm_agora_${data.id}`, JSON.stringify(data.agora));
-            nav(`/app/call/${data.id}`);
-          } catch (e) { toast.error(e.response?.data?.detail || "Failed to take private"); }
-        }}
+        onClick={() => setPrivateConfirm({ open: true })}
         initial={{ scale: 0.9, opacity: 0 }}
         animate={{
           scale: [1, 1.04, 1],
@@ -650,6 +640,30 @@ export default function LiveRoom() {
         onClose={() => setShowTopViewers(false)}
         modelId={modelId}
         onSendGift={() => setShowGift(true)}
+      />
+      <ConfirmDialog
+        open={privateConfirm.open && !!privateConfirm.title}
+        onClose={() => setPrivateConfirm({ open: false })}
+        onConfirm={privateConfirm.onConfirm}
+        title={privateConfirm.title}
+        message={privateConfirm.message}
+        confirmLabel={privateConfirm.confirmLabel}
+        tone={privateConfirm.tone}
+      />
+      <PrivateCallConfirm
+        open={privateConfirm.open && !privateConfirm.title}
+        onClose={() => setPrivateConfirm({ open: false })}
+        model={session?.model}
+        takeFee={session?.model?.take_private_fee || 0}
+        perMin={session?.model?.private_price_per_min || 240}
+        onConfirm={async () => {
+          try {
+            const { data } = await api.post(`/live/${modelId}/private_request`);
+            toast.success("Taking her private…");
+            sessionStorage.setItem(`gm_agora_${data.id}`, JSON.stringify(data.agora));
+            nav(`/app/call/${data.id}`);
+          } catch (e) { toast.error(e.response?.data?.detail || "Failed to take private"); }
+        }}
       />
     </div>
   );

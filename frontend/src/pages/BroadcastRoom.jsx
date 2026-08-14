@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 import {
   X, Broadcast, Users, Coins, Heart, PaperPlaneRight, Sparkle,
-  Microphone, MicrophoneSlash, Prohibit, SpeakerSimpleSlash, Target,
+  Microphone, MicrophoneSlash, Prohibit, SpeakerSimpleSlash, SpeakerHigh, Target,
 } from "@phosphor-icons/react";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import { joinAgoraChannel } from "@/lib/agora";
@@ -297,6 +297,14 @@ export default function BroadcastRoom() {
     setShowViewerMenu(null);
   };
 
+  const unmuteViewer = async (uid, name) => {
+    try {
+      await api.post(`/model/live/unmute_user/${uid}`);
+      toast.success(`Unmuted ${name}`);
+      setShowViewerMenu(null);
+    } catch (e) { toast.error(e?.response?.data?.detail || "Failed"); }
+  };
+
   useEffect(() => {
     if (feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight;
   }, [feed]);
@@ -566,6 +574,11 @@ export default function BroadcastRoom() {
                     onClick={() => muteViewer(v.id, v.display_name || v.email)}
                     className="h-9 px-3 rounded-full bg-neutral-100 text-neutral-700 text-xs font-black inline-flex items-center gap-1"
                   ><SpeakerSimpleSlash size={12} weight="fill" /> Mute</button>
+                  <button
+                    data-testid={`unmute-viewer-${v.id}`}
+                    onClick={() => unmuteViewer(v.id, v.display_name || v.email)}
+                    className="h-9 px-3 rounded-full bg-neutral-200 text-neutral-800 text-xs font-black inline-flex items-center gap-1"
+                  ><SpeakerHigh size={12} weight="fill" /> Unmute</button>
                   <button
                     data-testid={`ban-viewer-${v.id}`}
                     onClick={() => banViewer(v.id, v.display_name || v.email)}

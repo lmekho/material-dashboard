@@ -8,7 +8,7 @@ import { X, Gift, Trophy, Question } from "@phosphor-icons/react";
  * Pulls `/live/{modelId}/top_viewers` -> returns `{ viewers: [{id, display_name, avatar_url, gift_coins}] }`.
  * Rows are ranked by lifetime gift spend to this model (top spenders first).
  */
-export default function TopViewersDrawer({ open, onClose, modelId, endpoint, onSendGift }) {
+export default function TopViewersDrawer({ open, onClose, modelId, endpoint, onSendGift, modMode = false, onMute, onUnmute, onBan }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState("all"); // 'all' | 'weekly' (Guardian)
@@ -153,13 +153,39 @@ export default function TopViewersDrawer({ open, onClose, modelId, endpoint, onS
                     <span className="font-black text-neutral-500 text-sm tabular-nums">
                       {v.gift_coins.toLocaleString()}
                     </span>
+                    {modMode && (onMute || onUnmute || onBan) && (
+                      <div className="flex items-center gap-1 ml-2">
+                        {onMute && (
+                          <button
+                            data-testid={`mod-mute-${v.id}`}
+                            onClick={() => onMute?.(v)}
+                            className="h-8 px-2 rounded-full bg-neutral-100 text-neutral-700 text-[11px] font-black"
+                          >Mute</button>
+                        )}
+                        {onUnmute && (
+                          <button
+                            data-testid={`mod-unmute-${v.id}`}
+                            onClick={() => onUnmute?.(v)}
+                            className="h-8 px-2 rounded-full bg-neutral-200 text-neutral-800 text-[11px] font-black"
+                          >Unmute</button>
+                        )}
+                        {onBan && (
+                          <button
+                            data-testid={`mod-ban-${v.id}`}
+                            onClick={() => onBan?.(v)}
+                            className="h-8 px-2 rounded-full bg-red-500 text-white text-[11px] font-black active:scale-95 transition-transform"
+                          >Ban</button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ))
               )}
             </div>
 
-            {/* Sticky send-gift CTA */}
-            <div className="absolute bottom-0 inset-x-0 bg-white border-t border-neutral-100 px-4 py-3 flex items-center gap-3 shadow-[0_-10px_28px_rgba(0,0,0,0.06)]">
+            {/* Sticky send-gift CTA — hidden for models (mod mode) */}
+            {!modMode && (
+              <div className="absolute bottom-0 inset-x-0 bg-white border-t border-neutral-100 px-4 py-3 flex items-center gap-3 shadow-[0_-10px_28px_rgba(0,0,0,0.06)]">
               <Gift size={20} weight="fill" className="text-[#FF2A9D]" />
               <p className="flex-1 text-neutral-800 text-sm font-bold leading-tight">
                 Send a Gift to be a top viewer
@@ -175,6 +201,7 @@ export default function TopViewersDrawer({ open, onClose, modelId, endpoint, onS
                 Send Gift
               </button>
             </div>
+            )}
           </motion.div>
         </>
       )}
