@@ -21,22 +21,30 @@ export default function Chat() {
   const [showReport, setShowReport] = useState(false);
   const [isFriend, setIsFriend] = useState(false);
   const scrollRef = useRef(null);
+  const endRef = useRef(null);
   const fileRef = useRef(null);
   const { refreshWallet } = useAuth();
   const { refresh: refreshUnread } = useUnread();
 
   const loadTokenRef = useRef(0);
-  const scrollToBottom = (smooth = true) => {
-    // Use rAF so we scroll AFTER React has committed the new messages to the DOM.
-    // A raw setTimeout can fire before the layout has grown to include the new
-    // messages, which leaves the pane stuck near the top on first open.
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        const el = scrollRef.current;
-        if (!el) return;
-        el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
-      });
-    });
+  const scrollToBottom = (smooth = false) => {
+    // Robust scroll-to-bottom (Msg 1019 recurring bug):
+    // 1. Prefer scrollIntoView on a bottom sentinel — works even when
+    //    intermediate image/locked-media bubbles are still loading and
+    //    haven't updated scrollHeight yet.
+    // 2. Additional passes at 250ms & 700ms catch the LATE image-load layout
+    //    reflows without relying on individual img.onLoad handlers.
+    const doScroll = () => {
+      if (endRef.current) {
+        try { endRef.current.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "end" }); return; } catch {}
+      }
+      const el = scrollRef.current;
+      if (!el) return;
+      el.scrollTop = el.scrollHeight;
+    };
+    requestAnimationFrame(() => requestAnimationFrame(doScroll));
+    setTimeout(doScroll, 250);
+    setTimeout(doScroll, 700);
   };
 
   const load = useCallback(async () => {
@@ -139,10 +147,10 @@ export default function Chat() {
       <header className="glass px-3 py-3 flex items-center gap-2 z-10">
         <button
           data-testid="chat-back"
-          onClick={() => nav("/app/discover", { replace: true })}
+          onClick={() => nav("/app/messages", { replace: true })}
           className="w-9 h-9 grid place-items-center rounded-full hover:bg-white/10"
-          aria-label="Back to home"
-          title="Home"
+          aria-label="Back to messages"
+          title="Messages"
         >
           <ArrowLeft size={20} className="text-white" />
         </button>
@@ -230,6 +238,8 @@ export default function Chat() {
         {thread.messages.length === 0 && (
           <p className="text-white/40 text-center py-8">Say hi to {thread.model.name} 💕</p>
         )}
+        {/* Bottom sentinel — scrollIntoView anchor for auto-scroll-to-latest. */}
+        <div ref={endRef} data-testid="chat-bottom-sentinel" />
       </div>
 
       {/* Composer */}

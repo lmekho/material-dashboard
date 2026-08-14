@@ -44,6 +44,7 @@ export default function ModelMultiBeam() {
   const [adminReqs, setAdminReqs] = useState([]);       // requests visible to seated mb-admin
   const [popupReq, setPopupReq] = useState(null);       // friendly popup for a single incoming request
   const [mySlot, setMySlot] = useState(null);           // slot doc when I'm on stage
+  const [textMuted, setTextMuted] = useState(false);    // MB-Admin muted my chat in this room
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [muted, setMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
@@ -355,6 +356,22 @@ export default function ModelMultiBeam() {
       loadRoom();
       return;
     }
+    if (ev.type === "mb_banned" && ev.room_id === roomId) {
+      // Seated model was banned — kick her out of the room entirely.
+      toast.error(ev.reason ? `Banned: ${ev.reason}` : "You've been banned from this room");
+      setTimeout(() => nav("/model/dashboard", { replace: true }), 1200);
+      return;
+    }
+    if (ev.type === "mb_muted" && ev.room_id === roomId) {
+      setTextMuted(true);
+      toast.warning("You've been muted by the Multi-beam Admin");
+      return;
+    }
+    if (ev.type === "mb_unmuted" && ev.room_id === roomId) {
+      setTextMuted(false);
+      toast.success("You've been unmuted");
+      return;
+    }
     if (ev.type === "mb_force_mute" && ev.room_id === roomId) {
       const s = agoraRef.current;
       if (s?.micTrack) { try { s.micTrack.setEnabled(false); } catch {} }
@@ -397,6 +414,7 @@ export default function ModelMultiBeam() {
 
   const sendChat = async () => {
     const t = chatText.trim(); if (!t) return;
+    if (textMuted) { toast.info("You've been muted in this room"); return; }
     setChatText("");
     try { await api.post(`/multi_beam/rooms/${roomId}/chat`, { text: t }); } catch {}
   };
@@ -580,13 +598,26 @@ export default function ModelMultiBeam() {
                       : "ring-white/25";
                   const seed = v?.id || `mbmph${i}`;
                   const frameKey = v?.frame_key;
+                  const src = v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`;
+                  if (frameKey) {
+                    return (
+                      <span key={seed} className={`avatar-frame frame-${frameKey} inline-block`} style={{ width: 32, height: 32 }}>
+                        <img
+                          src={src}
+                          alt=""
+                          className="rounded-full object-cover"
+                          onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`; }}
+                        />
+                      </span>
+                    );
+                  }
                   return (
                     <div
                       key={seed}
-                      className={`relative w-8 h-8 rounded-full ${frameKey ? `avatar-frame frame-${frameKey}` : `ring-2 ${ring}`} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
+                      className={`relative w-8 h-8 rounded-full ring-2 ${ring} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
                     >
                       <img
-                        src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`}
+                        src={src}
                         alt=""
                         className="w-full h-full object-cover rounded-full"
                         onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`; }}

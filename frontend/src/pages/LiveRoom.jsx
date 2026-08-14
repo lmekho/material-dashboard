@@ -149,6 +149,11 @@ export default function LiveRoom() {
     } else if (event.type === "live_muted" && event.model_id === modelId) {
       setMuted(true);
       toast.warning("You've been muted by the model — gifts still work");
+    } else if (event.type === "live_unmuted" && event.model_id === modelId) {
+      // Bug fix Msg 1063 — clear the "You are muted" banner immediately when
+      // the model unmutes the viewer, no refresh required.
+      setMuted(false);
+      toast.success("You've been unmuted — welcome back!");
     } else if (event.type === "live_goal_progress" && event.model_id === modelId) {
       setGoalCoins(event.goal_coins);
       setGoalProgress(event.goal_progress);
@@ -406,22 +411,36 @@ export default function LiveRoom() {
                       : "ring-white/25";
                   const seed = v?.id || `ph${i}`;
                   const frameKey = v?.frame_key;
+                  const src = v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`;
                   return (
                     <motion.div
                       key={seed}
                       initial={{ scale: 0.6, opacity: 0 }}
                       animate={{ scale: 1, opacity: 1 }}
                       transition={{ delay: i * 0.06, type: "spring", stiffness: 400, damping: 20 }}
-                      className={`relative w-8 h-8 rounded-full ${frameKey ? `avatar-frame frame-${frameKey}` : `ring-2 ${ring}`} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
+                      className="relative"
                     >
-                      <img
-                        src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`}
-                        alt=""
-                        className="w-full h-full object-cover rounded-full"
-                        onError={(e) => {
-                          e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`;
-                        }}
-                      />
+                      {frameKey ? (
+                        // Frame wrapper: NO overflow-hidden so the animated
+                        // ::before decoration (crown/glow) isn't clipped.
+                        <span className={`avatar-frame frame-${frameKey} inline-block`} style={{ width: 32, height: 32 }}>
+                          <img
+                            src={src}
+                            alt=""
+                            className="rounded-full object-cover"
+                            onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`; }}
+                          />
+                        </span>
+                      ) : (
+                        <div className={`w-8 h-8 rounded-full ring-2 ${ring} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}>
+                          <img
+                            src={src}
+                            alt=""
+                            className="w-full h-full object-cover rounded-full"
+                            onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`; }}
+                          />
+                        </div>
+                      )}
                     </motion.div>
                   );
                 })}

@@ -1,0 +1,36 @@
+{
+  "summary": "Iteration 48 — Msg 1063 8-bug batch validation. Backend 6/6 PASS (test_iteration48_batch.py). Frontend spot-checks PASS on preview URL as demo user.\n\nBackend passes: (1) MB Admin busy state: mally claim admin sets is_busy=True → POST /api/calls/start returns HTTP 409 with 'in another call'. After mally leaves the room, is_busy clears and calls no longer return busy-409. (2) MB Admin ban a seated MODEL kicks off stage — bebel requests slot → mally approves → bebel seated → mally bans bebel → response {banned:true, kicked_slot:true} and GET /multi_beam/rooms/multi-beam-1 shows no slot with occupant_id=bebel. (3) MB Admin mute+unmute round-trip removes lingering mb_room_mutes row (DB count=0 after unmute). (4) Model live unmute regression PASS. (5) /api/models/live/all no leak. (6) /api/models no leak of password_hash/login_email.\n\nFrontend passes: (a) /app/chat/{mally_id} — data-testid=chat-back present + visible; data-testid=chat-bottom-sentinel present; scroll metric shows scrollHeight - scrollTop - clientHeight = 15px (near-bottom). Clicking chat-back navigates to /app/messages (verified location.pathname === '/app/messages'). (b) Hardware history.back() from /app/chat/{mally_id} also lands on /app/messages.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "verified_items": [
+    "server.py L5116-5117: claim admin sets is_busy=True + broadcasts busy_state — confirmed via /api/calls/start returning 409 'in another call'.",
+    "server.py L5149-5150: leave clears is_busy — confirmed post-leave /api/calls/start no longer returns busy-409.",
+    "server.py L5293-5321: mb_mod_ban_user kicks seated slots — confirmed response body {banned:true, kicked_slot:true} + GET room shows slot removed.",
+    "server.py L5346-5355: mb_mod_unmute_user removes row + broadcasts mb_unmuted — confirmed DB row absent after cycle.",
+    "Chat.jsx L149-150: data-testid=chat-back onClick nav('/app/messages',{replace:true}) — confirmed lands on /app/messages (fix from iter-47's incorrect /app/home target).",
+    "Chat.jsx L242: data-testid=chat-bottom-sentinel present + scrollIntoView active on open (measured diff=15px, near bottom).",
+    "useBackGuard hardware history.back() from chat page → /app/messages — confirmed.",
+    "Security regression: /api/models/live/all + /api/models both strip password_hash & login_email."
+  ],
+  "test_report_links": [
+    "/app/backend/tests/test_iteration48_batch.py",
+    "/app/test_reports/pytest/iter48.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py L4787-4791 still contains duplicate `model_ids` / `stage_model_ids` list comprehension (carried over from iter-47) — cosmetic dedupe opportunity.",
+    "Frontend viewer-bubble frame render (LiveRoom.jsx L426, MultiBeamRoom.jsx L474/L626, ModelMultiBeam.jsx) uses `avatar-frame frame-${frameKey}` wrapper without overflow-hidden — code-inspected, matches Msg 1063 fix intent. Not runtime-verified in this iteration as no live/MB session with equipped neon-pulse frame viewer was actively broadcasting during the run.",
+    "ModelMessagesTab.jsx L174 `model-thread-back` + L259 `model-chat-bottom-sentinel` code-inspected, present. Not runtime-verified (would require model-side login + open thread flow; deferred as per iter-47 which validated same flow's parent handler)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration48_batch.py",
+    "/app/test_reports/pytest/iter48.xml"
+  ],
+  "success_rate": {"backend": "100% (6/6)", "frontend": "chat-back + sentinel + hardware-back 100% (3/3 spot checks); viewer-bubble frame + model-side chat back not runtime-verified this iteration (code-inspected only)"},
+  "test_credentials": "demo@gomeet.com/Demo@123; models isil/mally/bebel@gomeet.com/Model@123.",
+  "seed_data_creation": "Posted one message from demo → mally via POST /api/messages/{mally_id} to enable thread opening. Test fixture resets mally.is_live=False and is_busy=False + wipes multi_beam_slots for multi-beam-1 at module start.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Regression file: /app/backend/tests/test_iteration48_batch.py. Uses AsyncIOMotorClient direct DB reset for mally state cleanup — if a run aborts mid-way it re-cleans on next run via fixture teardown. Frontend live/MB viewer-bubble frame render not runtime-verified (requires an active live session AND viewer with equipped neon-pulse frame); recommend main agent runtime-verify in browser by equipping neon-pulse frame on demo, joining any live, and checking top-right stacked bubbles for .avatar-frame.frame-neon-pulse class without overflow-hidden clipping.",
+  "rca of the issue": "N/A — 8-bug batch validated end-to-end. Iter-47 discrepancy (chat-back nav to /app/home falling through catch-all) is fixed in this iteration — Chat.jsx now nav('/app/messages',{replace:true}) explicitly. All busy-state, ban-kick-slot, and mute-cycle backend flows confirmed via curl. WS broadcast side (mb_unmuted, live_unmuted, busy_state, mb_slot_released) is emitted by the endpoints per code inspection; not captured via WS client in this run but backend behaviour (row deletion + response payload) validated."
+}

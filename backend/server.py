@@ -2527,6 +2527,9 @@ async def model_unmute_user_in_live(user_id: str, m=Depends(current_model)):
     if not sid:
         raise HTTPException(400, "Not currently live")
     await db.live_sessions.update_one({"id": sid}, {"$pull": {"muted_users": user_id}})
+    # Fire WS so the viewer's "You are muted" banner clears without a refresh
+    # (bug from Msg 1063 — mute cleared server-side but banner stuck).
+    await manager.send_to_user(user_id, {"type": "live_unmuted", "model_id": m["id"]})
     return {"unmuted": user_id}
 
 @api.get("/live/{model_id}/check")
@@ -5107,6 +5110,11 @@ async def mb_claim_slot(room_id: str, body: MBClaimIn, request: Request, authori
     }
     await db.multi_beam_slots.insert_one(slot); slot.pop("_id", None)
     slot["agora"] = _mb_agora_creds(room["channel"], uid)
+    # Mark the MB Admin as busy so incoming private-call attempts return 409
+    # ("in another call") while she is managing the room — same treatment as
+    # models who are hosting a Live broadcast (bug from Msg 1063).
+    await db.models.update_one({"id": subject_id}, {"$set": {"is_busy": True}})
+    await manager.broadcast_all({"type": "busy_state", "model_id": subject_id, "is_busy": True})
     await manager.broadcast_all({"type": "mb_admin_changed", "room_id": room_id, "admin_id": subject_id})
     return slot
 
@@ -5136,6 +5144,10 @@ async def mb_leave(room_id: str, kind: Optional[str] = None, authorization: Opti
             {"room_id": room_id, "status": "pending"},
             {"$set": {"status": "expired"}},
         )
+        # Clear the MB Admin's busy flag so users can call her again
+        # (set when she claimed the admin seat above).
+        await db.models.update_one({"id": subject_id}, {"$set": {"is_busy": False}})
+        await manager.broadcast_all({"type": "busy_state", "model_id": subject_id, "is_busy": False})
         await manager.broadcast_all({"type": "mb_room_ended", "room_id": room_id, "reason": "admin_left"})
         return {"released": 1, "room_ended": True}
     q = {"room_id": room_id, "occupant_id": subject_id}
@@ -5280,7 +5292,12 @@ class MBBanIn(BaseModel):
 
 @api.post("/multi_beam/rooms/{room_id}/mod/ban_user/{user_id}")
 async def mb_mod_ban_user(room_id: str, user_id: str, body: MBBanIn, m=Depends(current_model)):
+    """Ban a user OR a MODEL from the room for this session. Also kicks the
+    target off any seated slot they're currently occupying (bug from Msg 1063
+    — banning a seated model must remove them from stage, not just mute them)."""
     await _require_seated_mb_admin(room_id, m["id"])
+    if user_id == m["id"]:
+        raise HTTPException(400, "Cannot ban yourself")
     await db.mb_room_bans.update_one(
         {"room_id": room_id, "user_id": user_id},
         {"$set": {
@@ -5290,12 +5307,18 @@ async def mb_mod_ban_user(room_id: str, user_id: str, body: MBBanIn, m=Depends(c
         }},
         upsert=True,
     )
-    # Kick from viewer count + any host slot
+    # Kick the target off any seated slot and clear their viewer session
+    kicked_slots = await db.multi_beam_slots.find({"room_id": room_id, "occupant_id": user_id}, {"_id": 0, "slot_index": 1, "kind": 1}).to_list(10)
     await db.multi_beam_slots.delete_many({"room_id": room_id, "occupant_id": user_id})
     await db.mb_viewers.delete_many({"room_id": room_id, "user_id": user_id})
+    # Fire both channels — the target could be a MODEL (seated) or a plain USER
     await manager.send_to_user(user_id, {"type": "mb_banned", "room_id": room_id, "reason": body.reason or ""})
-    await manager.broadcast_all({"type": "mb_slot_released", "room_id": room_id})
-    return {"banned": True}
+    await manager.send_to_model(user_id, {"type": "mb_banned", "room_id": room_id, "reason": body.reason or ""})
+    for s in kicked_slots:
+        await manager.broadcast_all({"type": "mb_slot_released", "room_id": room_id, "slot_index": s.get("slot_index")})
+    if not kicked_slots:
+        await manager.broadcast_all({"type": "mb_slot_released", "room_id": room_id})
+    return {"banned": True, "kicked_slot": bool(kicked_slots)}
 
 
 @api.post("/multi_beam/rooms/{room_id}/mod/unban_user/{user_id}")
@@ -5307,6 +5330,8 @@ async def mb_mod_unban_user(room_id: str, user_id: str, m=Depends(current_model)
 
 @api.post("/multi_beam/rooms/{room_id}/mod/mute_user/{user_id}")
 async def mb_mod_mute_user(room_id: str, user_id: str, m=Depends(current_model)):
+    """Mute a user or MODEL in this room's chat. Fires WS on BOTH channels so
+    seated models also receive the mute event (bug from Msg 1063)."""
     await _require_seated_mb_admin(room_id, m["id"])
     await db.mb_room_mutes.update_one(
         {"room_id": room_id, "user_id": user_id},
@@ -5314,13 +5339,19 @@ async def mb_mod_mute_user(room_id: str, user_id: str, m=Depends(current_model))
         upsert=True,
     )
     await manager.send_to_user(user_id, {"type": "mb_muted", "room_id": room_id})
+    await manager.send_to_model(user_id, {"type": "mb_muted", "room_id": room_id})
     return {"muted": True}
 
 
 @api.post("/multi_beam/rooms/{room_id}/mod/unmute_user/{user_id}")
 async def mb_mod_unmute_user(room_id: str, user_id: str, m=Depends(current_model)):
+    """Unmute a user or MODEL in this room's chat. Fires a `mb_unmuted` WS
+    event on both channels so the target's "You are muted" banner clears
+    without a manual refresh (bug from Msg 1063)."""
     await _require_seated_mb_admin(room_id, m["id"])
     await db.mb_room_mutes.delete_one({"room_id": room_id, "user_id": user_id})
+    await manager.send_to_user(user_id, {"type": "mb_unmuted", "room_id": room_id})
+    await manager.send_to_model(user_id, {"type": "mb_unmuted", "room_id": room_id})
     return {"unmuted": True}
 
 
@@ -5342,6 +5373,9 @@ async def mb_mod_end_stream(room_id: str, m=Depends(current_model)):
         {"room_id": room_id, "status": "pending"},
         {"$set": {"status": "expired"}},
     )
+    # Clear the admin's busy flag so users can reach her again
+    await db.models.update_one({"id": m["id"]}, {"$set": {"is_busy": False}})
+    await manager.broadcast_all({"type": "busy_state", "model_id": m["id"], "is_busy": False})
     await manager.broadcast_all({"type": "mb_room_ended", "room_id": room_id})
     return {"ended": True}
 

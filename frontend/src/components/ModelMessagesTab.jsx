@@ -24,17 +24,23 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
   const [reportOpen, setReportOpen] = useState(false);
   const [lockedOpen, setLockedOpen] = useState(false);
   const scrollRef = useRef(null);
+  const endRef = useRef(null);
   const threadTokenRef = useRef(0);
   const unreadAdmin = adminMessages.filter((m) => !m.read).length;
 
   const scrollToBottom = (smooth = false) => {
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        const el = scrollRef.current;
-        if (!el) return;
-        el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
-      });
-    });
+    // Robust scroll — sentinel scrollIntoView + late-image reflow passes.
+    const doScroll = () => {
+      if (endRef.current) {
+        try { endRef.current.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "end" }); return; } catch {}
+      }
+      const el = scrollRef.current;
+      if (!el) return;
+      el.scrollTop = el.scrollHeight;
+    };
+    requestAnimationFrame(() => requestAnimationFrame(doScroll));
+    setTimeout(doScroll, 250);
+    setTimeout(doScroll, 700);
   };
 
   const loadConversations = async () => {
@@ -89,6 +95,10 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
 
   const openThread = async (conv) => {
     setActive(conv);
+    // Push a history state so the Android back button on the model side
+    // returns to the conversation LIST (matches user-side chat semantics).
+    // The listener below intercepts popstate and calls setActive(null).
+    try { window.history.pushState({ modelThread: conv.user_id }, ""); } catch {}
     await loadThread(conv.user_id);
     // Mark thread as read on the server so the badge / bold state clears
     try {
@@ -96,6 +106,17 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
       setConversations((cs) => cs.map((c) => c.user_id === conv.user_id ? { ...c, unread: 0 } : c));
     } catch {}
   };
+
+  // Model-side chat threads live inside /model/dashboard as internal state
+  // (no router route), so useBackGuard can't help — we hook popstate directly.
+  // When the model taps hardware back with an open thread, close the thread
+  // instead of navigating away from the dashboard.
+  useEffect(() => {
+    if (!active) return;
+    const onPop = () => setActive(null);
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [active]);
 
   const send = async () => {
     if (!text.trim() || !active) return;
@@ -235,6 +256,7 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
             );
           })}
           {thread.messages.length === 0 && <p className="text-center text-white/40 py-8">Say hi 💬</p>}
+          <div ref={endRef} data-testid="model-chat-bottom-sentinel" />
         </div>
 
         <div className="px-3 py-3 border-t border-white/10 flex items-center gap-2">

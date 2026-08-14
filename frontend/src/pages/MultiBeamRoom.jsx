@@ -250,6 +250,12 @@ export default function MultiBeamRoom() {
       toast.warning("You've been muted by the Multi-beam Admin");
       return;
     }
+    if (ev.type === "mb_unmuted" && ev.room_id === roomId) {
+      // Bug fix Msg 1063 — clear the muted banner instantly on unmute.
+      setTextMuted(false);
+      toast.success("You've been unmuted");
+      return;
+    }
     if (ev.type === "mb_room_ended" && ev.room_id === roomId) {
       toast("This Multi-beam room has ended");
       setTimeout(() => nav("/app/live"), 1500);
@@ -462,13 +468,26 @@ export default function MultiBeamRoom() {
                       : "ring-white/25";
                   const seed = v?.id || `mbph${i}`;
                   const frameKey = v?.frame_key;
+                  const src = v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`;
+                  if (frameKey) {
+                    return (
+                      <span key={seed} className={`avatar-frame frame-${frameKey} inline-block`} style={{ width: 32, height: 32 }}>
+                        <img
+                          src={src}
+                          alt=""
+                          className="rounded-full object-cover"
+                          onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`; }}
+                        />
+                      </span>
+                    );
+                  }
                   return (
                     <div
                       key={seed}
-                      className={`relative w-8 h-8 rounded-full ${frameKey ? `avatar-frame frame-${frameKey}` : `ring-2 ${ring}`} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
+                      className={`relative w-8 h-8 rounded-full ring-2 ${ring} overflow-hidden bg-gradient-to-br from-[#FF2A9D] to-[#7C3AED]`}
                     >
                       <img
-                        src={v?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`}
+                        src={src}
                         alt=""
                         className="w-full h-full object-cover rounded-full"
                         onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`; }}

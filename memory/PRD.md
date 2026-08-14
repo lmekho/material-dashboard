@@ -8,6 +8,18 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 53 (Msg 1063 8-bug batch: MB Admin busy + ban-kicks-model + WS-driven unmute) — DONE (Feb 14 2026)
+- **MB Admin is now "busy" like she's live** — claiming an admin seat sets `models.is_busy=True` + broadcasts `busy_state`, so `POST /api/calls/start` returns HTTP 409 "in another call" while she is managing a room. Leaving the seat (voluntarily or via `mod/end_stream`) clears it.
+- **MB Admin can ban a seated MODEL — she is kicked off stage** — `mb_mod_ban_user` now deletes any occupant slot(s) for the target and fires `mb_slot_released` per slot; sends `mb_banned` on both user AND model channels. ModelMultiBeam listens for `mb_banned` and navigates back to dashboard with a toast.
+- **MB Admin mute + unmute now round-trips via WS** — `mb_mod_mute_user` fires `mb_muted` on both channels; `mb_mod_unmute_user` fires `mb_unmuted` on both channels. Viewer + seated-model UIs both clear the "You are muted" banner without a refresh.
+- **Live "You are muted" banner now disappears on unmute** — `/api/model/live/unmute_user/{uid}` fires `live_unmuted` WS; LiveRoom listens and clears the muted overlay + toasts "You've been unmuted".
+- **Chat header arrow both sides → chat tab** — `Chat.jsx` header now `nav('/app/messages',{replace:true})`; ModelMessagesTab's inner `model-thread-back` already returned to conv list.
+- **Model-side hardware back inside a chat thread → chat tab** — `openThread` now `history.pushState({modelThread:userId})` and a `popstate` listener calls `setActive(null)` so Android back closes the thread instead of the whole dashboard.
+- **Top-right viewer bubble frames render properly** — LiveRoom + MultiBeamRoom + ModelMultiBeam viewer bubbles now use a `<span className='avatar-frame frame-<key>'>` wrapper WITHOUT the outer `overflow-hidden`, so the frame's `::before` decoration (crown/glow) isn't clipped by the tiny 32px circle.
+- **Chat scroll-to-latest hardened** — added bottom sentinel `<div ref={endRef} data-testid='chat-bottom-sentinel'>`; `scrollToBottom` uses `endRef.scrollIntoView` with 250ms + 700ms follow-up passes to catch late image reflows from LockedMedia/Image bubbles.
+- **Verified** — `/app/test_reports/iteration_48.json`: backend 6/6 PASS (test_iteration48_batch.py), frontend spot checks 3/3 PASS (chat-back nav, hardware history.back, sentinel scroll). Prod build compiles clean.
+
+
 ## Feb-2026 iteration 52 (10-bug batch: chat nav + MB moderation + entry animation + gift wiring) — DONE (Feb 14 2026)
 - **Chat back navigation**: Chat header arrow (data-testid=chat-back) now `nav('/app/discover',{replace:true})` (home tab); hardware back on `/app/chat/*` routes to `/app/messages` (chat list) via `useBackGuard`.
 - **BroadcastRoom nav-stack fix**: `endBroadcast` and unauthorized fallback now `nav('/model/dashboard',{replace:true})` so pressing back from a subsequent chat doesn't reopen the closed live room.
