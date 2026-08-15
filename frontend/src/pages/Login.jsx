@@ -51,36 +51,14 @@ export default function Login() {
     return "Network error — the server didn't respond. Please retry or use email login.";
   };
 
-  const handleGoogle = async () => {
-    setLoading(true);
-    // MOCK Google auth — in production, integrate Google Identity Services.
-    // Persist a fake identity per browser so the same person keeps the same account
-    // (fixes "everyone shows up as Google User" in live-room chat).
-    let mockedEmail = localStorage.getItem("gm_mock_google_email");
-    let mockedName = localStorage.getItem("gm_mock_google_name");
-    if (!mockedEmail) {
-      const seed = Math.floor(Math.random() * 900000) + 100000; // 6-digit
-      const funNames = [
-        "Alex", "Jordan", "Taylor", "Casey", "Riley", "Morgan",
-        "Sam", "Jamie", "Sky", "Quinn", "River", "Reese",
-      ];
-      const nick = funNames[Math.floor(Math.random() * funNames.length)];
-      mockedEmail = `${nick.toLowerCase()}.${seed}@gmail.com`;
-      mockedName = `${nick} ${seed.toString().slice(-3)}`;
-      localStorage.setItem("gm_mock_google_email", mockedEmail);
-      localStorage.setItem("gm_mock_google_name", mockedName);
-    }
-    try {
-      const { data } = await api.post("/auth/google", {
-        email: mockedEmail,
-        name: mockedName,
-        picture: `https://api.dicebear.com/7.x/avataaars/svg?seed=${mockedEmail}`,
-      });
-      setSession(data.token, data.user);
-      nav("/app/discover", { replace: true });
-    } catch (err) {
-      toast.error(explainAuthError(err), { duration: 6000 });
-    } finally { setLoading(false); }
+  const handleGoogle = () => {
+    // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
+    // Emergent-managed Google/Gmail login. The user lands back at
+    // `${origin}/app/auth/callback#session_id=<uuid>`; AuthCallback.jsx picks
+    // up the fragment, exchanges it via /api/auth/emergent/session, and issues
+    // our regular JWT.
+    const redirectUrl = window.location.origin + "/app/auth/callback";
+    window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
   };
 
   const handleAdmin = async (e) => {

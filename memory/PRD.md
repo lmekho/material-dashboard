@@ -8,6 +8,14 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 55 (Real Gmail sign-in via Emergent-managed Google Auth) — DONE (Feb 14 2026)
+- **Removed mocked Google button** — Login.jsx `handleGoogle` no longer fabricates a `${nick}.${seed}@gmail.com` email. It now redirects to `https://auth.emergentagent.com/?redirect=<origin>/app/auth/callback` (dynamic origin — no hardcoded URLs).
+- **New AuthCallback.jsx** — mounted at `/app/auth/callback`. Reads `session_id` from `useLocation().hash`, POSTs to `/api/auth/emergent/session`, stores our JWT via existing `setSession`, navigates to `/app/discover`. `useRef` StrictMode guard prevents double-consumption.
+- **New backend endpoint** `POST /api/auth/emergent/session` — server-side call to `https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data` with `X-Session-ID`, upserts users by email (links returning email/password users so they don't get a duplicate row), refreshes IP + country + avatar, returns `{token, user}` matching the existing auth pipeline.
+- **Auth playbook saved** — `/app/auth_testing.md` per Emergent Auth integration playbook.
+- **Verified** — `POST /api/auth/emergent/session` returns 422 on missing body, 401 with friendly message on invalid session id. Frontend build compiles clean.
+
+
 ## Feb-2026 iteration 54 (Msg 1085 8-bug batch: gift picker · admin reset · unread badge · mid-call recharge · purchase history) — DONE (Feb 14 2026)
 - **Admin reset-password black screen** — new `/api/admin/models/list` admin-only endpoint returns `login_email`; AdminPanel L87+L154 switched to it. Iter-46 security patch had stripped `login_email` from public `/api/models` which starved the reset UI.
 - **MB entry animation slowed further** — EntryBeamBanner spring `26/18/1.3`; auto-hide bumped to **6000ms** across LiveRoom + BroadcastRoom + MultiBeamRoom + ModelMultiBeam; flyIn tile animation to **2.2s**.

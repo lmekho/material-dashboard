@@ -1035,6 +1035,98 @@ async def google_login(body: GoogleIn, request: Request):
     user.pop("password_hash", None); user.pop("_id", None)
     return {"token": token, "user": user}
 
+
+class EmergentSessionIn(BaseModel):
+    session_id: str
+
+
+@api.post("/auth/emergent/session")
+async def emergent_google_session(body: EmergentSessionIn, request: Request):
+    """Emergent-managed Google Auth callback exchange.
+
+    Frontend sends the `session_id` it received in the URL fragment after the
+    Google flow (`.../app/auth/callback#session_id=<uuid>`). This handler calls
+    the Emergent auth service server-to-server to resolve the session into a
+    verified email / name / picture, then upserts our own user + returns a JWT
+    that plugs into the existing auth pipeline. If the user already exists by
+    email (e.g. they originally signed up via password), we link the accounts
+    instead of creating a duplicate row.
+    """
+    if not body.session_id or len(body.session_id) < 8:
+        raise HTTPException(400, "Missing session_id")
+    ip = client_ip(request)
+    geo = geolocate_ip(ip)
+    block = await is_ip_blocked(ip, geo.get("asn"))
+    if block:
+        raise HTTPException(403, f"Access denied · IP blocked ({block.get('reason') or 'security policy'})")
+
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
+                headers={"X-Session-ID": body.session_id},
+            )
+        if resp.status_code != 200:
+            logger.warning(f"[emergent-auth] resolve failed status={resp.status_code} body={resp.text[:200]}")
+            raise HTTPException(401, "Google sign-in failed. Please try again.")
+        data = resp.json()
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning(f"[emergent-auth] resolve exception: {e}")
+        raise HTTPException(502, "Auth provider is unreachable. Please try again shortly.")
+
+    email = (data.get("email") or "").strip().lower()
+    name = data.get("name") or (email.split("@")[0] if email else "New User")
+    picture = data.get("picture") or f"https://api.dicebear.com/7.x/avataaars/svg?seed={email}"
+    if not email:
+        raise HTTPException(401, "Google did not return an email — please retry.")
+
+    user = await db.users.find_one({"email": email})
+    if not user:
+        user = {
+            "id": str(uuid.uuid4()),
+            "email": email,
+            "role": "user",
+            "display_name": name,
+            "avatar_url": picture,
+            "coins": SIGNUP_BONUS,
+            "provider": "google",
+            "signup_ip": geo["ip"],
+            "last_ip": geo["ip"],
+            "last_seen_at": now_iso(),
+            "country": geo["country"],
+            "country_code": geo["country_code"],
+            "city": geo["city"],
+            "signup_asn": geo.get("asn"),
+            "signup_isp": geo.get("isp"),
+            "created_at": now_iso(),
+        }
+        await db.users.insert_one(user)
+    else:
+        # Existing account — link Google as an additional provider and refresh
+        # location fingerprint (parity with /auth/google).
+        updates = {"last_ip": geo["ip"], "last_seen_at": now_iso()}
+        if geo["country_code"] and not user.get("country_code"):
+            updates.update({"country": geo["country"], "country_code": geo["country_code"], "city": geo["city"]})
+        if not user.get("avatar_url"):
+            updates["avatar_url"] = picture
+        if picture and picture != user.get("avatar_url") and user.get("provider") == "google":
+            # Refresh avatar if user's still Google-only
+            updates["avatar_url"] = picture
+        await db.users.update_one({"id": user["id"]}, {"$set": updates})
+        user.update(updates)
+
+    if user.get("is_disabled"):
+        raise HTTPException(403, user.get("disabled_reason") or "Your account has been disabled. Please contact support.")
+
+    token = sign_token({"sub": user["id"], "role": user.get("role", "user")})
+    user.pop("password_hash", None)
+    user.pop("_id", None)
+    return {"token": token, "user": user}
+
+
 @api.post("/auth/admin/login")
 async def admin_login(body: AdminLoginIn, request: Request):
     ip = client_ip(request)

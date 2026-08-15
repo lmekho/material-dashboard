@@ -11,6 +11,7 @@ import { UnreadProvider, useUnread } from "@/context/UnreadContext";
 import { LangProvider } from "@/lib/i18n";
 
 import Login from "@/pages/Login";
+import AuthCallback from "@/pages/AuthCallback";
 import Discover from "@/pages/Discover";
 import Live from "@/pages/Live";
 import LiveRoom from "@/pages/LiveRoom";
@@ -209,6 +210,7 @@ function App() {
         <Routes>
           <Route path="/" element={<LandingRedirect />} />
           <Route path="/login" element={<Login />} />
+          <Route path="/app/auth/callback" element={<AuthCallback />} />
           <Route path="/model/login" element={<ModelLogin />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
