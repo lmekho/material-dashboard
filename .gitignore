@@ -128,3 +128,9 @@ frontend/node_modules/.cache/default-development/76.pack
 frontend/node_modules/.cache/default-development/80.pack
 frontend/node_modules/.cache/default-development/10.pack
 frontend/node_modules/.cache/default-development/4.pack
+.env
+.env.*
+*.env
+credentials.json
+*.key
+.credentials
