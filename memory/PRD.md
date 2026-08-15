@@ -8,6 +8,17 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 56 (Native Google Sign-In / GIS — no Emergent branding) — DONE (Feb 14 2026)
+- **User feedback**: The Emergent Auth consent screen showed the Emergent logo. Switched to **native Google Identity Services** so the consent screen is 100% Google-branded.
+- **`@react-oauth/google` v0.13.5** added to package.json. `<GoogleOAuthProvider clientId={...}>` wraps the whole app in `App.js`.
+- **Login.jsx** — replaced the custom "Sign in with Google" button with `<GoogleLogin theme="filled_black" text="signin_with" shape="pill" size="large" width="320">`. `handleGoogle` now receives the GIS `credentialResponse` (contains `credential` = id_token JWT) and POSTs `{id_token}` to existing `/api/auth/google`.
+- **Backend already had id_token verification** (server.py L996-1003) — it now verifies via `google.oauth2.id_token.verify_oauth2_token()` since `GOOGLE_CLIENT_ID` env is populated.
+- **Client ID configured**: `GOOGLE_CLIENT_ID` in backend/.env + `REACT_APP_GOOGLE_CLIENT_ID` in frontend/.env (both = `992136814249-jek6te6mnuv4vu86uifmm7tl61mlf05d.apps.googleusercontent.com`).
+- **Google Cloud Console setup required** (user completed): OAuth Client ID Web app with Authorized JavaScript Origins = preview URL + `https://live-model-connect.emergent.host`.
+- Emergent Auth code path (AuthCallback + /api/auth/emergent/session) kept in place but no longer wired to the button — harmless dead code.
+- Verified: GSI iframe renders with `client_id=992...`, backend picks up env, frontend build compiles clean.
+
+
 ## Feb-2026 iteration 55 (Real Gmail sign-in via Emergent-managed Google Auth) — DONE (Feb 14 2026)
 - **Removed mocked Google button** — Login.jsx `handleGoogle` no longer fabricates a `${nick}.${seed}@gmail.com` email. It now redirects to `https://auth.emergentagent.com/?redirect=<origin>/app/auth/callback` (dynamic origin — no hardcoded URLs).
 - **New AuthCallback.jsx** — mounted at `/app/auth/callback`. Reads `session_id` from `useLocation().hash`, POSTs to `/api/auth/emergent/session`, stores our JWT via existing `setSession`, navigates to `/app/discover`. `useRef` StrictMode guard prevents double-consumption.

@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation, useNavigat
 import { Toaster, toast } from "sonner";
 import "@/App.css";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
+import { GoogleOAuthProvider } from "@react-oauth/google";
 import { useAppWebSocket } from "@/lib/useAppWebSocket";
 import { api } from "@/lib/api";
 import { playRingtone } from "@/lib/ringtone";
@@ -200,7 +201,13 @@ function LandingRedirect() {
 }
 
 function App() {
+  // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
+  // Native Google Sign-In (Google Identity Services). The button is fully
+  // Google-branded (no Emergent logo); GIS runs on the user's device and
+  // returns an id_token JWT that our backend verifies via GOOGLE_CLIENT_ID.
+  const gid = process.env.REACT_APP_GOOGLE_CLIENT_ID;
   return (
+    <GoogleOAuthProvider clientId={gid || ""}>
     <AuthProvider>
       <UnreadProvider>
         <LangProvider>
@@ -265,6 +272,7 @@ function App() {
         </LangProvider>
       </UnreadProvider>
     </AuthProvider>
+    </GoogleOAuthProvider>
   );
 }
 

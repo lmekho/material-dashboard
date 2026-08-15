@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { GoogleLogo, Envelope, DeviceMobile } from "@phosphor-icons/react";
+import { GoogleLogin } from "@react-oauth/google";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { useT } from "@/lib/i18n";
@@ -51,14 +52,24 @@ export default function Login() {
     return "Network error — the server didn't respond. Please retry or use email login.";
   };
 
-  const handleGoogle = () => {
+  const handleGoogle = async (credentialResponse) => {
+    // Native Google Identity Services callback — receives a signed id_token
+    // (JWT) from Google. Backend verifies the signature via GOOGLE_CLIENT_ID
+    // (server.py L996) and links or creates the user by verified email.
     // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
-    // Emergent-managed Google/Gmail login. The user lands back at
-    // `${origin}/app/auth/callback#session_id=<uuid>`; AuthCallback.jsx picks
-    // up the fragment, exchanges it via /api/auth/emergent/session, and issues
-    // our regular JWT.
-    const redirectUrl = window.location.origin + "/app/auth/callback";
-    window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+    const idToken = credentialResponse?.credential;
+    if (!idToken) {
+      toast.error("Google didn't return a credential — please retry.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const { data } = await api.post("/auth/google", { id_token: idToken });
+      setSession(data.token, data.user);
+      nav("/app/discover", { replace: true });
+    } catch (err) {
+      toast.error(explainAuthError(err), { duration: 6000 });
+    } finally { setLoading(false); }
   };
 
   const handleAdmin = async (e) => {
@@ -106,15 +117,22 @@ export default function Login() {
         </TabsList>
 
         <TabsContent value="user" className="mt-6 space-y-4">
-          <button
-            data-testid="btn-google-signin"
-            onClick={handleGoogle}
-            disabled={loading}
-            className="w-full h-12 rounded-full bg-white text-black font-bold flex items-center justify-center gap-3 active:scale-[0.98] transition-transform"
-          >
-            <GoogleLogo size={22} weight="bold" />
-            Sign in with Google
-          </button>
+          {/* Native Google button — served by Google Identity Services.
+              Renders fully Google-branded (no Emergent logo on consent).
+              REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR
+              REDIRECT URLS, THIS BREAKS THE AUTH. */}
+          <div data-testid="btn-google-signin" className="w-full flex justify-center">
+            <GoogleLogin
+              onSuccess={handleGoogle}
+              onError={() => toast.error("Google sign-in failed — please retry.")}
+              theme="filled_black"
+              text="signin_with"
+              shape="pill"
+              size="large"
+              width="320"
+              useOneTap={false}
+            />
+          </div>
 
           <div className="flex items-center gap-3 text-white/40 text-xs">
             <div className="flex-1 h-px bg-white/10" />
