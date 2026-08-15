@@ -664,7 +664,7 @@ class LoginIn(BaseModel):
 
 class GoogleIn(BaseModel):
     id_token: Optional[str] = None
-    email: EmailStr
+    email: Optional[EmailStr] = None
     name: Optional[str] = None
     picture: Optional[str] = None
 
@@ -993,22 +993,34 @@ async def google_login(body: GoogleIn, request: Request):
     if block:
         raise HTTPException(403, f"Access denied · IP blocked ({block.get('reason') or 'security policy'})")
     email = body.email
-    if GOOGLE_CLIENT_ID and body.id_token:
+    name = body.name
+    picture = body.picture
+    if body.id_token:
+        # Native Google Identity Services (client-side) flow — the id_token is
+        # a signed JWT from Google. Verify server-side so we trust the identity
+        # instead of the client-declared body fields.
+        if not GOOGLE_CLIENT_ID:
+            raise HTTPException(500, "Google Sign-In not configured on this server. Please contact support.")
         try:
             from google.oauth2 import id_token as gid
             from google.auth.transport import requests as greq
             info = gid.verify_oauth2_token(body.id_token, greq.Request(), GOOGLE_CLIENT_ID)
-            email = info["email"]
+            email = info.get("email") or email
+            name = info.get("name") or name
+            picture = info.get("picture") or picture
         except Exception as e:
-            logger.warning(f"Google verify failed, falling back to mock: {e}")
+            logger.warning(f"[auth/google] id_token verify failed: {e}")
+            raise HTTPException(401, "Google sign-in failed — the token was invalid or expired. Please try again.")
+    if not email:
+        raise HTTPException(400, "Google sign-in did not return an email. Please try a different Google account.")
     user = await db.users.find_one({"email": email})
     if not user:
         user = {
             "id": str(uuid.uuid4()),
             "email": email,
             "role": "user",
-            "display_name": body.name or email.split("@")[0],
-            "avatar_url": body.picture or f"https://api.dicebear.com/7.x/avataaars/svg?seed={email}",
+            "display_name": name or email.split("@")[0],
+            "avatar_url": picture or f"https://api.dicebear.com/7.x/avataaars/svg?seed={email}",
             "coins": SIGNUP_BONUS,
             "provider": "google",
             "signup_ip": geo["ip"],

@@ -46,7 +46,14 @@ export default function Login() {
   };
 
   const explainAuthError = (err) => {
-    if (err?.response?.data?.detail) return String(err.response.data.detail);
+    const detail = err?.response?.data?.detail;
+    if (detail) {
+      // Pydantic returns arrays of {msg,loc,...}; String(array) would give
+      // "[object Object]". Extract readable messages instead.
+      if (typeof detail === "string") return detail;
+      if (Array.isArray(detail)) return detail.map((d) => d?.msg || JSON.stringify(d)).join("; ");
+      if (typeof detail === "object") return detail.msg || JSON.stringify(detail);
+    }
     if (err?.response) return `Login failed (HTTP ${err.response.status}). Try again in a minute.`;
     if (err?.message?.match(/network|timeout|cors/i)) return `Network error — check your connection. If Google or our servers are blocked in your country, try email login instead.`;
     return "Network error — the server didn't respond. Please retry or use email login.";
