@@ -192,7 +192,7 @@ export default function BroadcastRoom() {
         setFlying({ emoji: event.entry_effect.emoji, name: event.entry_effect.name, id: Date.now() });
         setTimeout(() => setFlying(null), 2400);
         setEntryBeam({ userName: event.user_name || "Someone", emoji: event.entry_effect.emoji, assetKey: event.entry_effect.asset_key });
-        setTimeout(() => setEntryBeam(null), 4200);
+        setTimeout(() => setEntryBeam(null), 6000);
       }
       loadViewers();
     } else if (event.type === "live_viewer_left") {
@@ -563,12 +563,23 @@ export default function BroadcastRoom() {
               )}
               {viewers.map((v) => (
                 <div key={v.id} className="flex items-center gap-3 py-3 border-b border-neutral-100 last:border-0">
-                  <img
-                    src={v.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.id}`}
-                    alt=""
-                    className="w-12 h-12 rounded-full object-cover ring-2 ring-neutral-100"
-                    onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.id}`; }}
-                  />
+                  {v.frame_key ? (
+                    <span className={`avatar-frame frame-${v.frame_key} inline-block`} style={{ width: 48, height: 48 }}>
+                      <img
+                        src={v.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.id}`}
+                        alt=""
+                        className="rounded-full object-cover"
+                        onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.id}`; }}
+                      />
+                    </span>
+                  ) : (
+                    <img
+                      src={v.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.id}`}
+                      alt=""
+                      className="w-12 h-12 rounded-full object-cover ring-2 ring-neutral-100"
+                      onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${v.id}`; }}
+                    />
+                  )}
                   <p className="text-neutral-900 font-black flex-1 min-w-0 truncate">
                     {v.display_name || v.email}
                   </p>

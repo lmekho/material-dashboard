@@ -1542,6 +1542,17 @@ async def live_models():
     return docs
 
 # ---------- Admin: manage models ----------
+@api.get("/admin/models/list")
+async def admin_list_models(_=Depends(require_admin)):
+    """Admin-only listing that INCLUDES login_email (needed for the AdminPanel
+    reset-password modal). Public /api/models strips this field."""
+    docs = await db.models.find(
+        {},
+        {"_id": 0, "password_hash": 0, "kyc_docs": 0},
+    ).sort("created_at", -1).to_list(500)
+    return docs
+
+
 @api.post("/admin/models")
 async def admin_create_model(body: ModelCreateIn, _=Depends(require_admin)):
     data = body.model_dump()
@@ -2558,8 +2569,19 @@ async def list_live_viewers(model_id: str, m=Depends(current_model)):
     session = await db.live_sessions.find_one({"id": sid}, {"_id": 0}) if sid else None
     if not session:
         return {"count": 0, "viewers": []}
-    users = await db.users.find({"id": {"$in": session.get("viewers", [])}},
-                                 {"_id": 0, "password_hash": 0}).to_list(500)
+    users = await db.users.find(
+        {"id": {"$in": session.get("viewers", [])}},
+        {"_id": 0, "password_hash": 0}
+    ).to_list(500)
+    # Hydrate `frame_key` so the Manage-Viewers drawer can render each viewer's
+    # equipped avatar frame — matches the ranking-drawer UI (bug from Msg 1085).
+    for u in users:
+        try:
+            cos = await _get_active_cosmetics(u["id"])
+            if cos.get("frame"):
+                u["frame_key"] = cos["frame"].get("asset_key")
+        except Exception:
+            pass
     return {"count": len(users), "viewers": users}
 
 @api.post("/model/online/toggle")
@@ -2926,6 +2948,17 @@ async def model_start_free_call(body: dict, m=Depends(current_model)):
 @api.get("/wallet/me")
 async def get_wallet(user=Depends(current_user)):
     return {"coins": user.get("coins", 0)}
+
+
+@api.get("/wallet/purchases")
+async def wallet_purchases(user=Depends(current_user), limit: int = 50):
+    """Msg 1085 — history of coin-package purchases so users can review their
+    receipts under Me → Purchase History."""
+    docs = await db.transactions.find(
+        {"user_id": user["id"], "type": "topup"},
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(max(1, min(limit, 200)))
+    return docs
 
 @api.get("/wallet/packages")
 async def packages():
@@ -4599,6 +4632,13 @@ async def _mb_viewer_bubbles(room_id: str, limit: int = 3) -> list:
     for uid in ranked_ids:
         u = await db.users.find_one({"id": uid}, {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1})
         if not u:
+            # Fall back to the models table — a MODEL can join a room as a
+            # viewer (browsing before requesting a slot). Without this her
+            # avatar would render as the generic placeholder (Msg 1085 bug).
+            m = await db.models.find_one({"id": uid}, {"_id": 0, "id": 1, "name": 1, "photo_url": 1})
+            if m:
+                u = {"id": m["id"], "display_name": m.get("name") or "Model", "avatar_url": m.get("photo_url")}
+        if not u:
             continue
         try:
             cos = await _get_active_cosmetics(uid)
@@ -4902,6 +4942,7 @@ async def mb_top_viewers(room_id: str, period: str = "all"):
             {"id": {"$in": viewer_ids}},
             {"_id": 0, "id": 1, "display_name": 1, "avatar_url": 1}
         ).to_list(500)
+        found_user_ids = {d["id"] for d in user_docs}
         rows_out.extend([
             {
                 "id": d["id"],
@@ -4912,6 +4953,25 @@ async def mb_top_viewers(room_id: str, period: str = "all"):
             }
             for d in user_docs
         ])
+        # Any viewer_id NOT in users → check the models table (a MODEL browsing
+        # the room as a viewer, before requesting a slot). Msg 1085 bug fix.
+        model_viewer_ids = [uid for uid in viewer_ids if uid not in found_user_ids and uid not in (stage_model_ids or [])]
+        if model_viewer_ids:
+            m_docs = await db.models.find(
+                {"id": {"$in": model_viewer_ids}},
+                {"_id": 0, "id": 1, "name": 1, "photo_url": 1},
+            ).to_list(20)
+            rows_out.extend([
+                {
+                    "id": d["id"],
+                    "display_name": d.get("name") or "Model",
+                    "avatar_url": d.get("photo_url"),
+                    "gift_coins": 0,
+                    "kind": "model",
+                    "on_stage": False,
+                }
+                for d in m_docs
+            ])
     if stage_model_ids:
         model_docs = await db.models.find(
             {"id": {"$in": stage_model_ids}},

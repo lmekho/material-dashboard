@@ -56,6 +56,14 @@ export default function Chat() {
     if (myToken !== loadTokenRef.current) return;
     setThread(data);
     refreshUnread?.();
+    // Msg 1085 fix — the conversation-tab list caches its own per-thread
+    // unread count. Notify it that we've now read this thread so the pink
+    // "1" badge next to the model's name clears the moment the user
+    // navigates back to the Chat tab (previously they had to leave to
+    // another tab and come back to force a remount + refetch).
+    try {
+      window.dispatchEvent(new CustomEvent("gm:thread-read", { detail: { model_id: modelId } }));
+    } catch {}
   }, [modelId, refreshUnread]);
 
   useEffect(() => {

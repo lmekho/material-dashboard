@@ -25,6 +25,21 @@ export default function Messages() {
 
   useEffect(() => { loadData(); }, []);
 
+  // Msg 1085 fix — when Chat.jsx marks a thread read, immediately zero-out
+  // the local unread count for that model instead of waiting for the tab to
+  // remount. Also refetch in the background so any late incoming messages
+  // are reflected.
+  useEffect(() => {
+    const onRead = (e) => {
+      const modelId = e?.detail?.model_id;
+      if (!modelId) return;
+      setConvs((cs) => cs.map((c) => c.model_id === modelId ? { ...c, unread: 0 } : c));
+      loadData();
+    };
+    window.addEventListener("gm:thread-read", onRead);
+    return () => window.removeEventListener("gm:thread-read", onRead);
+  }, []);
+
   // Real-time refresh on incoming messages / model presence
   useAppWebSocket((event) => {
     if (!event) return;

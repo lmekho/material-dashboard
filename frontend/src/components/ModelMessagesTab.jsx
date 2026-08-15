@@ -104,6 +104,9 @@ export default function ModelMessagesTab({ wsEvent, adminMessages = [] }) {
     try {
       await api.post(`/model/messages/${conv.user_id}/read`);
       setConversations((cs) => cs.map((c) => c.user_id === conv.user_id ? { ...c, unread: 0 } : c));
+      // Msg 1085 — clear the tab-bar "Messages" badge without waiting for a
+      // tab re-mount. ModelDashboard listens for this custom event.
+      window.dispatchEvent(new CustomEvent("gm:model-thread-read", { detail: { user_id: conv.user_id } }));
     } catch {}
   };
 

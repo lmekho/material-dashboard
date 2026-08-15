@@ -84,7 +84,7 @@ export default function AdminPanel() {
     if (statsTo) statsQ.set("date_to", new Date(statsTo + "T23:59:59").toISOString());
     const [s, m, u, k, p, t, r, mba] = await Promise.all([
       api.get(`/admin/stats?${statsQ.toString()}`),
-      api.get("/models?include_offline=true"),
+      api.get("/admin/models/list"),
       api.get("/admin/users"),
       api.get("/admin/kyc/queue"),
       api.get("/admin/payouts"),
@@ -151,7 +151,7 @@ export default function AdminPanel() {
       if (!payload.login_email) delete payload.login_email;
       if (!payload.login_password) delete payload.login_password;
       await api.post("/admin/models", payload);
-      const { data } = await api.get("/models?include_offline=true"); setModels(data);
+      const { data } = await api.get("/admin/models/list"); setModels(data);
       toast.success("Model added");
       setForm({ name: "", country: "", country_code: "us", bio: "", photo_url: "", private_price_per_min: 240, languages: "English", login_email: "", login_password: "" });
     } catch (e) { toast.error(e.response?.data?.detail || "Failed"); }

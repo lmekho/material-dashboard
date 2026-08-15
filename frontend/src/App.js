@@ -24,6 +24,7 @@ import Chat from "@/pages/Chat";
 import ModelProfile from "@/pages/ModelProfile";
 import CallRoom from "@/pages/CallRoom";
 import Wallet from "@/pages/Wallet";
+import Purchases from "@/pages/Purchases";
 import Profile from "@/pages/Profile";
 import Support from "@/pages/Support";
 import AdminPanel from "@/pages/AdminPanel";
@@ -222,6 +223,7 @@ function App() {
             <Route path="/app/messages" element={<Messages />} />
             <Route path="/app/leaderboard" element={<Leaderboard />} />
             <Route path="/app/wallet" element={<Wallet />} />
+            <Route path="/app/purchases" element={<Purchases />} />
             <Route path="/app/games" element={<Games />} />
             <Route path="/app/store" element={<Store />} />
             <Route path="/app/bag" element={<MyBag />} />

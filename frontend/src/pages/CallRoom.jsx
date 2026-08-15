@@ -124,11 +124,14 @@ export default function CallRoom() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Timer + billing tick
+  // Timer + billing tick — the tick is PAUSED while a top-up drawer is open so
+  // a mid-call recharge (which happens over 30-60 s in a Stripe Checkout tab)
+  // can't accidentally end the call before the webhook credits the coins.
   useEffect(() => {
     if (!call) return;
     timerRef.current = setInterval(() => setSeconds((s) => s + 1), 1000);
     tickRef.current = setInterval(async () => {
+      if (showTopUp) return;   // <— paused during recharge (Msg 1085 fix)
       try {
         const { data } = await api.post(`/calls/${call.id}/tick`);
         if (data.ended) {
@@ -141,7 +144,7 @@ export default function CallRoom() {
     }, 15000);
     return () => { clearInterval(timerRef.current); clearInterval(tickRef.current); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [call?.id]);
+  }, [call?.id, showTopUp]);
 
   const endCall = (auto = false) => {
     if (endedRef.current) return;
@@ -269,6 +272,12 @@ export default function CallRoom() {
     if (event?.type === "call_declined" && call && event.call_id === call.id) {
       toast.info(`${call.model?.name} declined the call. ${event.refund ? `${event.refund} coins refunded.` : ""}`);
       endCall(true);
+    }
+    if (event?.type === "wallet_topup") {
+      // Msg 1085 — mid-call recharge landed. Refresh balance so the next tick
+      // sees the new coins immediately.
+      refreshWallet();
+      toast.success(`+${event.coins} coins landed — call continues`);
     }
   });
 

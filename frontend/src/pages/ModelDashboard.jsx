@@ -100,6 +100,15 @@ export default function ModelDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
+  // Msg 1085 — refresh the Messages tab-bar badge the moment ModelMessagesTab
+  // marks a thread as read (without waiting for a tab remount).
+  useEffect(() => {
+    const onRead = () => refreshUnread();
+    window.addEventListener("gm:model-thread-read", onRead);
+    return () => window.removeEventListener("gm:model-thread-read", onRead);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Polling safety net for missed incoming calls (WS may drop when tab is
   // backgrounded / screen off on mobile). Every 5s, check for any live call
   // targeting me that we haven't surfaced yet.

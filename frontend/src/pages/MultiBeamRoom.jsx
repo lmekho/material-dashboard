@@ -45,6 +45,7 @@ export default function MultiBeamRoom() {
   const [flyIn, setFlyIn] = useState(null); // {key, avatar, targetRect} — newly-occupied slot animation
   const prevSlotIdsRef = useRef({});
   const [showViewers, setShowViewers] = useState(false);
+  const [showGiftPicker, setShowGiftPicker] = useState(false); // model target picker from viewer ranking
   const [confirmState, setConfirmState] = useState({ open: false });
   const [nowTick, setNowTick] = useState(Date.now()); // for client-side slot expiry
   const [banned, setBanned] = useState(null);          // set if backend banned us
@@ -142,7 +143,7 @@ export default function MultiBeamRoom() {
           const el = tilesRef.current[tileKey];
           const rect = el?.getBoundingClientRect?.();
           if (rect) setFlyIn({ key: `${key}-${s.occupant.id}-${Date.now()}`, avatar, targetRect: rect });
-          setTimeout(() => setFlyIn(null), 1500);
+          setTimeout(() => setFlyIn(null), 2400);
         }, 50);
       }
     }
@@ -288,7 +289,7 @@ export default function MultiBeamRoom() {
       setTimeout(() => setFlyingGift(null), 2400);
       // Iter-28: TikTok-style beam banner
       setEntryBeam({ userName: ev.user_name || "Someone", emoji: ev.emoji, assetKey: ev.asset_key });
-      setTimeout(() => setEntryBeam(null), 4200);
+      setTimeout(() => setEntryBeam(null), 6000);
       return;
     }
     if (!ev.type.startsWith("mb_")) return;
@@ -799,23 +800,24 @@ export default function MultiBeamRoom() {
         onClose={() => setShowViewers(false)}
         endpoint={`/multi_beam/rooms/${roomId}/top_viewers`}
         onSendGift={() => {
-          // Auto-select the first seated model so Gift from viewer-ranking
-          // has a recipient (bug from Msg 1019: send gift silently failed
-          // because `selected` was null). Prefers host → then first model slot.
-          if (!selected) {
-            const target =
-              (hostSlot?.occupant_id ? hostSlot : null) ||
-              modelSlots.find((s) => s?.occupant_id) ||
-              (adminSlot?.occupant_id ? adminSlot : null);
-            if (target) {
-              setSelected(target);
-              setSelectedKind(target.kind);
-            } else {
-              toast.info("No one on stage yet — invite a model first!");
-              return;
-            }
+          // Msg 1085 — surface a picker so the sender chooses which model on
+          // stage receives the gift. If only ONE model is up we auto-select
+          // for convenience (previous behaviour). If none, show a toast.
+          const seated = [
+            ...(hostSlot?.occupant_id ? [hostSlot] : []),
+            ...modelSlots.filter((s) => s?.occupant_id),
+          ];
+          if (seated.length === 0) {
+            toast.info("No one on stage yet — invite a model first!");
+            return;
           }
-          setShowGift(true);
+          if (seated.length === 1) {
+            setSelected(seated[0]);
+            setSelectedKind(seated[0].kind);
+            setShowGift(true);
+            return;
+          }
+          setShowGiftPicker(true);
         }}
       />
       <ConfirmDialog
@@ -827,6 +829,68 @@ export default function MultiBeamRoom() {
         confirmLabel={confirmState.confirmLabel}
         tone={confirmState.tone}
       />
+
+      {/* Model target picker — opens from Viewer-Ranking → Send Gift when 2+
+          models are on stage (Msg 1085). Tap any tile to pick, or press Cancel. */}
+      <AnimatePresence>
+        {showGiftPicker && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm"
+              onClick={() => setShowGiftPicker(false)}
+              data-testid="mb-gift-picker-scrim"
+            />
+            <motion.div
+              initial={{ y: 40, opacity: 0, scale: 0.95 }}
+              animate={{ y: 0, opacity: 1, scale: 1 }}
+              exit={{ y: 20, opacity: 0, scale: 0.95 }}
+              transition={{ type: "spring", stiffness: 300, damping: 26 }}
+              className="fixed inset-x-0 bottom-0 z-[111] max-w-md mx-auto rounded-t-3xl bg-[#121217] border-t border-white/[0.08] p-4 pb-8"
+              data-testid="mb-gift-picker"
+            >
+              <p className="text-white font-black text-base mb-1">Choose a recipient</p>
+              <p className="text-white/50 text-[11px] mb-4">Tap the model you want to gift.</p>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  ...(hostSlot?.occupant_id ? [hostSlot] : []),
+                  ...modelSlots.filter((s) => s?.occupant_id),
+                ].map((s) => (
+                  <button
+                    key={s.id || s.slot_index}
+                    data-testid={`mb-gift-target-${s.slot_index}`}
+                    onClick={() => {
+                      setSelected(s);
+                      setSelectedKind(s.kind);
+                      setShowGiftPicker(false);
+                      setShowGift(true);
+                    }}
+                    className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/40 border border-white/10 hover:border-[#FF2A9D]/60 active:scale-95 transition-transform"
+                  >
+                    <img
+                      src={s.occupant?.photo_url || s.occupant?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id}`}
+                      alt=""
+                      className="w-14 h-14 rounded-full object-cover ring-2 ring-white/20"
+                      onError={(e) => { e.target.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${s.occupant?.id || s.slot_index}`; }}
+                    />
+                    <span className="text-white text-[11px] font-black truncate max-w-full">
+                      {s.occupant?.name || s.occupant?.display_name || "Model"}
+                    </span>
+                    <span className="text-[9px] font-bold text-white/40 uppercase tracking-widest">
+                      {s.kind === "host" ? "Host" : "Model"}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={() => setShowGiftPicker(false)}
+                className="mt-4 w-full h-11 rounded-full bg-white/5 text-white/70 font-black text-sm"
+                data-testid="mb-gift-picker-cancel"
+              >Cancel</button>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
       {/* Fly-in avatar when a slot becomes newly occupied */}
       <AnimatePresence>
         {flyIn && (
@@ -851,7 +915,7 @@ export default function MultiBeamRoom() {
               opacity: 1, scale: 1, rotate: 720,
             }}
             exit={{ opacity: 0, scale: 0.6 }}
-            transition={{ duration: 1.4, ease: [0.34, 1.56, 0.64, 1] }}
+            transition={{ duration: 2.2, ease: [0.34, 1.56, 0.64, 1] }}
             style={{ boxShadow: "0 0 40px rgba(255,42,157,0.9), 0 0 80px rgba(245,158,11,0.6)", border: "3px solid #FF2A9D" }}
           />
         )}

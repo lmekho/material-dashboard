@@ -20,7 +20,7 @@ export default function EntryBeamBanner({ userName, emoji = "✨", assetKey = nu
       initial={{ x: "-110%", opacity: 0 }}
       animate={{ x: "0%", opacity: 1 }}
       exit={{ x: "110%", opacity: 0 }}
-      transition={{ type: "spring", stiffness: 35, damping: 16, mass: 1.1 }}
+      transition={{ type: "spring", stiffness: 26, damping: 18, mass: 1.3 }}
       className="fixed left-0 right-0 z-40 pointer-events-none flex justify-center px-3"
       style={{ top: "35%" }}
       data-testid="entry-beam-banner"

@@ -8,6 +8,18 @@ Build a video-call marketplace where **users** can (a) buy coin bundles, (b) vid
 - **Model (female)** — KYC, goes live/online, receives calls & tips, earns 50%
 - **Admin** — approves KYC, manages users/models, chargebacks, IP blacklist, tickets
 
+## Feb-2026 iteration 54 (Msg 1085 8-bug batch: gift picker · admin reset · unread badge · mid-call recharge · purchase history) — DONE (Feb 14 2026)
+- **Admin reset-password black screen** — new `/api/admin/models/list` admin-only endpoint returns `login_email`; AdminPanel L87+L154 switched to it. Iter-46 security patch had stripped `login_email` from public `/api/models` which starved the reset UI.
+- **MB entry animation slowed further** — EntryBeamBanner spring `26/18/1.3`; auto-hide bumped to **6000ms** across LiveRoom + BroadcastRoom + MultiBeamRoom + ModelMultiBeam; flyIn tile animation to **2.2s**.
+- **Send Gift picker for multi-model MB** — new `mb-gift-picker` bottom sheet lists every seated host/model; auto-selects if only one is up; toast if nobody on stage.
+- **Model-side Manage-viewers frame** — `/api/live/{model_id}/viewers` now hydrates `frame_key`; BroadcastRoom drawer wraps rows in `.avatar-frame frame-<key>` when present.
+- **MB Admin can mute model + model-avatar shows** — `_mb_viewer_bubbles` + `mb_top_viewers` fall back to the models table when a viewer_id doesn't exist in users. Model viewers now render with their real photo_url + kind='model' + on_stage=false.
+- **Chat unread badge clears instantly** — `Chat.jsx` fires `gm:thread-read` custom event; `Messages.jsx` listens and zeros the local unread badge. Model side mirrors it with `gm:model-thread-read` → `ModelDashboard.refreshUnread()`.
+- **Recharge no longer kicks user out of a call** — `CallRoom.jsx` billing tick pauses while `showTopUp === true`; `wallet_topup` WS event triggers `refreshWallet()` + a "call continues" toast so the next tick sees the fresh balance.
+- **Purchase history** — new `/api/wallet/purchases` endpoint + `/app/purchases` page linked from Me → Purchase history (Receipt icon).
+- **Verified** — `/app/test_reports/iteration_49.json` → backend 10/10 PASS (1 skipped due to unrelated endpoint alias), frontend spot-checks PASS. Build compiles clean.
+
+
 ## Feb-2026 iteration 53 (Msg 1063 8-bug batch: MB Admin busy + ban-kicks-model + WS-driven unmute) — DONE (Feb 14 2026)
 - **MB Admin is now "busy" like she's live** — claiming an admin seat sets `models.is_busy=True` + broadcasts `busy_state`, so `POST /api/calls/start` returns HTTP 409 "in another call" while she is managing a room. Leaving the seat (voluntarily or via `mod/end_stream`) clears it.
 - **MB Admin can ban a seated MODEL — she is kicked off stage** — `mb_mod_ban_user` now deletes any occupant slot(s) for the target and fires `mb_slot_released` per slot; sends `mb_banned` on both user AND model channels. ModelMultiBeam listens for `mb_banned` and navigates back to dashboard with a toast.

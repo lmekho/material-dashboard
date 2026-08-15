@@ -265,7 +265,7 @@ export default function ModelMultiBeam() {
           const el = tilesRef.current[tileKey];
           const rect = el?.getBoundingClientRect?.();
           if (rect) setFlyIn({ key: `${key}-${s.occupant.id}-${Date.now()}`, avatar, targetRect: rect });
-          setTimeout(() => setFlyIn(null), 1500);
+          setTimeout(() => setFlyIn(null), 2400);
         }, 50);
       }
     }
@@ -329,7 +329,7 @@ export default function ModelMultiBeam() {
       setFlyingGift({ emoji: ev.emoji, name: ev.name, id: Date.now() });
       setTimeout(() => setFlyingGift(null), 2400);
       setEntryBeam({ userName: ev.user_name || "Someone", emoji: ev.emoji, assetKey: ev.asset_key });
-      setTimeout(() => setEntryBeam(null), 4200);
+      setTimeout(() => setEntryBeam(null), 6000);
       return;
     }
     if (ev.type === "mb_slot_approved" && ev.room_id === roomId && ev.slot) {
@@ -986,7 +986,7 @@ export default function ModelMultiBeam() {
               opacity: 1, scale: 1, rotate: 720,
             }}
             exit={{ opacity: 0, scale: 0.6 }}
-            transition={{ duration: 1.4, ease: [0.34, 1.56, 0.64, 1] }}
+            transition={{ duration: 2.2, ease: [0.34, 1.56, 0.64, 1] }}
             style={{ boxShadow: "0 0 40px rgba(255,42,157,0.9), 0 0 80px rgba(245,158,11,0.6)", border: "3px solid #FF2A9D" }}
           />
         )}
