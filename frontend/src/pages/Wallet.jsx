@@ -18,7 +18,15 @@ export default function Wallet() {
     api.get("/wallet/packages").then((r) => setPackages(r.data));
     if (params.get("success")) {
       toast.success("Top-up successful!");
+      // The Stripe webhook is what actually credits the coins — poll for up
+      // to 15s after redirect so the balance updates as soon as it lands.
+      let tries = 0;
+      const poll = setInterval(() => {
+        refreshWallet();
+        if (++tries >= 8) clearInterval(poll);
+      }, 2000);
       refreshWallet();
+      return () => clearInterval(poll);
     } else if (params.get("canceled")) {
       toast.error("Payment canceled");
     }

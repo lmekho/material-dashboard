@@ -2953,8 +2953,10 @@ async def topup(body: TopupIn, user=Depends(current_user)):
     return {"success": True, "coins": u["coins"], "added": total_coins}
 
 @api.post("/wallet/stripe/checkout")
-async def stripe_checkout(body: TopupIn, user=Depends(current_user)):
-    """Create real Stripe Checkout session (test mode). Frontend redirects to url."""
+async def stripe_checkout(body: TopupIn, request: Request, user=Depends(current_user)):
+    """Create a real Stripe Checkout session. Frontend redirects to url; coins
+    are credited by the /stripe/webhook handler after the payment settles
+    (idempotent via `stripe_session_id`)."""
     pkg = next((p for p in COIN_PACKAGES if p["id"] == body.package_id), None)
     if not pkg:
         raise HTTPException(400, "Invalid package")
@@ -2962,7 +2964,15 @@ async def stripe_checkout(body: TopupIn, user=Depends(current_user)):
         raise HTTPException(500, "Stripe not configured")
     import stripe
     stripe.api_key = STRIPE_KEY
-    frontend_url = os.environ.get("FRONTEND_URL", "https://model-live.preview.emergentagent.com")
+    # Derive the return URL from the caller's Origin so preview + production
+    # both redirect back to the correct host — override with FRONTEND_URL env
+    # if you're calling the API from a non-browser client.
+    frontend_url = (
+        os.environ.get("FRONTEND_URL")
+        or request.headers.get("origin")
+        or request.headers.get("referer", "").rstrip("/")
+        or "https://model-live.preview.emergentagent.com"
+    )
     try:
         session = stripe.checkout.Session.create(
             mode="payment",
@@ -2974,13 +2984,86 @@ async def stripe_checkout(body: TopupIn, user=Depends(current_user)):
                 },
                 "quantity": 1,
             }],
-            success_url=f"{frontend_url}/app/wallet?success=1",
+            success_url=f"{frontend_url}/app/wallet?success=1&session_id={{CHECKOUT_SESSION_ID}}",
             cancel_url=f"{frontend_url}/app/wallet?canceled=1",
             metadata={"user_id": user["id"], "package_id": body.package_id},
+            client_reference_id=user["id"],
         )
-        return {"url": session.url}
+        # Track the intent so we can reconcile if the webhook is late/missing
+        await db.stripe_sessions.insert_one({
+            "id": session.id,
+            "user_id": user["id"],
+            "package_id": body.package_id,
+            "coins": pkg["coins"] + pkg["bonus"],
+            "amount_usd": pkg["price_usd"],
+            "status": "pending",
+            "created_at": now_iso(),
+        })
+        return {"url": session.url, "session_id": session.id}
     except Exception as e:
         raise HTTPException(500, f"Stripe error: {e}")
+
+
+@api.post("/stripe/webhook")
+async def stripe_webhook(request: Request):
+    """Stripe → GoMeet callback. Credits coins on `checkout.session.completed`.
+    Idempotent — a repeated event for the same session is a no-op thanks to the
+    `stripe_sessions.status == 'credited'` guard."""
+    payload = await request.body()
+    sig = request.headers.get("stripe-signature", "")
+    secret = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
+    if not secret:
+        raise HTTPException(500, "Webhook secret not configured")
+    import stripe
+    try:
+        event = stripe.Webhook.construct_event(payload, sig, secret)
+    except Exception as e:
+        # Signature verification failed → 400 so Stripe retries with a different key
+        raise HTTPException(400, f"Invalid signature: {e}")
+
+    if event["type"] != "checkout.session.completed":
+        return {"received": True, "type": event["type"], "ignored": True}
+
+    obj = event["data"]["object"]
+    session_id = obj.get("id")
+    user_id = (obj.get("metadata") or {}).get("user_id") or obj.get("client_reference_id")
+    package_id = (obj.get("metadata") or {}).get("package_id")
+    if not user_id or not package_id:
+        logger.warning(f"[stripe] webhook missing metadata session={session_id}")
+        return {"received": True, "error": "missing_metadata"}
+
+    tracked = await db.stripe_sessions.find_one({"id": session_id})
+    if tracked and tracked.get("status") == "credited":
+        # Idempotent — Stripe retries webhook if we're slow to respond
+        return {"received": True, "already_credited": True}
+
+    pkg = next((p for p in COIN_PACKAGES if p["id"] == package_id), None)
+    if not pkg:
+        logger.warning(f"[stripe] webhook unknown package={package_id}")
+        return {"received": True, "error": "unknown_package"}
+    coins = pkg["coins"] + pkg["bonus"]
+
+    await db.users.update_one({"id": user_id}, {"$inc": {"coins": coins}})
+    await db.transactions.insert_one({
+        "id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "type": "topup",
+        "package_id": package_id,
+        "coins": coins,
+        "amount_usd": pkg["price_usd"],
+        "provider": "stripe",
+        "stripe_session_id": session_id,
+        "created_at": now_iso(),
+    })
+    await db.stripe_sessions.update_one(
+        {"id": session_id},
+        {"$set": {"status": "credited", "credited_at": now_iso()}},
+        upsert=True,
+    )
+    # Push a WS event so the user's wallet balance updates instantly
+    await manager.send_to_user(user_id, {"type": "wallet_topup", "coins": coins, "session_id": session_id})
+    logger.info(f"[stripe] credited {coins} coins to {user_id} (session={session_id})")
+    return {"received": True, "credited": coins}
 
 # ---------- Gifts ----------
 @api.get("/gifts")
